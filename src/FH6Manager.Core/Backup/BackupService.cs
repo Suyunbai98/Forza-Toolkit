@@ -13,7 +13,7 @@ namespace FH6Manager.Core.Backup;
 /// </summary>
 public sealed class BackupService
 {
-    public const string Schema = "fh6.backup/1";
+    public const string Schema = "fh6.backup/2";
     public const string ManifestEntry = "manifest.json";
     public const string SaveFolder = "ContainersRoot";
     public const string SavePrefix = SaveFolder + "/";
