@@ -53,8 +53,9 @@ public sealed class BackupServiceTests : IDisposable
 
         using var zip = ZipFile.OpenRead(summary.ArchivePath);
         Assert.NotNull(zip.GetEntry("manifest.json"));
-        Assert.NotNull(zip.GetEntry("ContainersRoot/Tuning_0001_20260101000000/Data"));
+        Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data"));
         Assert.NotNull(zip.GetEntry("恢复说明.txt"));
+        Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data"));
     }
 
     [Fact]
@@ -68,7 +69,7 @@ public sealed class BackupServiceTests : IDisposable
         Assert.True(_service.Verify("u_test").Ok);
 
         using var zip = ZipFile.OpenRead(second.ArchivePath);
-        using var stream = zip.GetEntry("ContainersRoot/Tuning_0001_20260101000000/Data")!.Open();
+        using var stream = zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data")!.Open();
         using var buffer = new MemoryStream();
         stream.CopyTo(buffer);
         Assert.Equal(new byte[] { 5, 5, 5 }, buffer.ToArray());
@@ -108,8 +109,8 @@ public sealed class BackupServiceTests : IDisposable
 
         using (var zip = ZipFile.Open(summary.ArchivePath, ZipArchiveMode.Update))
         {
-            zip.GetEntry("ContainersRoot/Tuning_0001_20260101000000/Data")!.Delete();
-            using var stream = zip.CreateEntry("ContainersRoot/Tuning_0001_20260101000000/Data").Open();
+            zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data")!.Delete();
+            using var stream = zip.CreateEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data").Open();
             stream.Write(new byte[] { 0, 0 });
         }
 

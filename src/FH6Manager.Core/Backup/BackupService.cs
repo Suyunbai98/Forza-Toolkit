@@ -16,7 +16,10 @@ public sealed class BackupService
     public const string Schema = "fh6.backup/2";
     public const string ManifestEntry = "manifest.json";
     public const string SaveFolder = "ContainersRoot";
-    public const string SavePrefix = SaveFolder + "/";
+
+    /// <summary>压缩包内存档路径前缀：&lt;存档名&gt;/&lt;版本号&gt;/ContainersRoot/</summary>
+    public static string SavePrefix(BackupManifest manifest) =>
+        $"{manifest.ProfileKey}/{manifest.VersionFolder}/{SaveFolder}/";
     public const string PlatformPrefix = "platform/";
     public const string RestoreReadmeName = "恢复说明.txt";
 
@@ -83,7 +86,9 @@ public sealed class BackupService
                 profile.Location.VersionFolder, entries.Count, total, DateTimeOffset.Now,
                 Fingerprint(entries), entries);
 
-            // 第二遍：写压缩包
+            // 第二遍：写压缩包（目录结构 = <存档名>/<版本号>/ContainersRoot/...）
+            var entryPrefix = $"{profile.Key}/{profile.Location.VersionFolder}/{SaveFolder}/";
+
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
                 WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
@@ -92,14 +97,14 @@ public sealed class BackupService
                 var written = 0;
                 foreach (var (relative, full) in files)
                 {
-                    var entry = zip.CreateEntry(SavePrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
+                    var entry = zip.CreateEntry(entryPrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
                     using var entryStream = entry.Open();
                     using var fileStream = File.OpenRead(full);
                     fileStream.CopyTo(entryStream);
                     if (++written % 50 == 0) progress?.Invoke($"打包 {written}/{files.Count} 个文件…");
                 }
 
-                CopyPlatformMetadata(profile.Location.PgsUserRoot, zip);
+                CopyTopLevelJson(profile, zip);
             }
 
             progress?.Invoke("校验压缩包…");
@@ -195,7 +200,7 @@ public sealed class BackupService
         {
             foreach (var entry in manifest.Files)
             {
-                var zipEntry = zip.GetEntry(SavePrefix + entry.Path)
+                var zipEntry = zip.GetEntry(SavePrefix(manifest) + entry.Path)
                                ?? throw new InvalidDataException("备份缺少条目: " + entry.Path);
                 var to = Path.Combine(target, entry.Path.Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -252,7 +257,7 @@ public sealed class BackupService
 
         foreach (var entry in manifest.Files)
         {
-            var zipEntry = zip.GetEntry(SavePrefix + entry.Path);
+            var zipEntry = zip.GetEntry(SavePrefix(manifest) + entry.Path);
             if (zipEntry is null)
             {
                 missing++;
@@ -314,16 +319,19 @@ public sealed class BackupService
             yield return Path.GetRelativePath(root, file);
     }
 
-    private static void CopyPlatformMetadata(string pgsRoot, ZipArchive zip)
+    private static void CopyTopLevelJson(SaveProfile profile, ZipArchive zip)
     {
         try
         {
-            foreach (var file in Directory.EnumerateFiles(pgsRoot, "*.json", SearchOption.TopDirectoryOnly))
-                WriteEntry(zip, PlatformPrefix + Path.GetFileName(file), File.ReadAllBytes(file));
+            foreach (var file in Directory.EnumerateFiles(profile.Location.PgsUserRoot, "*.json", SearchOption.TopDirectoryOnly))
+            {
+                var name = $"{profile.Key}/{Path.GetFileName(file)}";
+                WriteEntry(zip, name, File.ReadAllBytes(file));
+            }
         }
         catch (Exception)
         {
-            // 诊断副本，失败不影响备份
+            // 平台元数据缺失不影响存档本体
         }
     }
 
@@ -369,27 +377,28 @@ public sealed class BackupService
 FH6 Manager 存档备份 — 恢复说明
 ================================
 
-存档配置 : {profile.Key}
+存档     : {profile.Key}
 账号     : {profile.AccountId}
-存档版本 : v{manifest.VersionFolder}
-SaveVersion: {manifest.SaveVersion}
+版本目录 : {manifest.VersionFolder}
 备份时间 : {manifest.CreatedAt:yyyy-MM-dd HH:mm:ss}
 文件数量 : {manifest.FileCount}
 原始大小 : {manifest.TotalBytes / 1024.0 / 1024:0.0} MB
 指纹     : {manifest.Fingerprint}
 
-压缩包里是一个完整的存档目录：ContainersRoot
+压缩包结构（和手动备份一致）
+  {profile.Key}/
+    {manifest.VersionFolder}/ContainersRoot/   ← 整份存档
+    *.json                                     ← 平台元数据
 
 手动恢复（三步）
 1. 完全退出游戏。
-2. 把压缩包里的 ContainersRoot 文件夹整个复制到下面这个位置（覆盖同名文件夹）：
-   {profile.Location.PgsUserRoot}\current\
-   也就是让它变成：{profile.Location.ContainersRoot}
-3. 启动游戏。Xbox 云存档会自行处理同步。
+2. 把压缩包里的整个 {profile.Key} 文件夹复制到：
+   {profile.Location.PgsUserRoot}\..\
+   （覆盖同名文件夹；恢复后应存在 {profile.Location.PgsUserRoot}\{manifest.VersionFolder}\ContainersRoot）
+3. 启动游戏，Xbox 云存档会处理后续同步。
 
-说明
-- 备份里没有的容器在恢复时应当删除（本工具会自动做镜像删除，保证和备份完全一致）。
-- platform 文件夹是平台元数据诊断副本，恢复时不需要。
+注意
+- 工具内的“恢复存档”只覆盖 ContainersRoot，并会镜像删除多余容器，保证与备份逐字节一致。
 - 单槽位：再次备份会覆盖这个压缩包。
 """;
 }
