@@ -90,7 +90,7 @@ public partial class MainWindow : Window
         var dialog = new OpenFileDialog
         {
             Title = "选择涂装压缩包",
-            Filter = "涂装压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            Filter = "涂装压缩包 (*.zip;*.7z;*.rar;*.tar)|*.zip;*.7z;*.rar;*.tar|所有文件 (*.*)|*.*",
             Multiselect = true,
         };
 

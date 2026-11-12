@@ -62,7 +62,7 @@ FH6 Manager CLI — M0（只读）
                                列出玩家涂装（排除 BaseLivery / SoulBoundLivery）
   export <dir> [--only <容器名>] [--root <dir>]
                                批量导出涂装压缩包（每个 zip 只含一个涂装目录）
-  import <zip…> [--dry-run]    读取并导入涂装压缩包（先预览、再写入）
+  import <压缩包…> [--dry-run] 读取并导入涂装（支持 zip / 7z / rar / tar）
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）

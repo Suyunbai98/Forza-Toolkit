@@ -3,17 +3,20 @@ using System.Text.RegularExpressions;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
 using FH6Manager.Core.Save;
+using SharpCompress.Archives;
+using SharpCompress.Common;
+using SharpCompress.Readers;
 
 namespace FH6Manager.Core.Livery;
 
 public sealed record LiveryPackageFile(string RelativePath, long Bytes);
 
 /// <summary>
-/// 一个涂装压缩包（或包内一个涂装目录）的只读预览信息。
-/// 压缩包只允许包含一个 Livery_四位数_时间戳 目录及其文件，不包含说明/清单等其它内容。
+/// 一个涂装压缩包的只读预览信息。
+/// 压缩包只允许包含一个 Livery_四位数_时间戳 目录及其文件。
 /// </summary>
 public sealed record LiveryPackage(
-    string ZipPath,
+    string ArchivePath,
     string FolderName,
     string? Title,
     string? Author,
@@ -39,96 +42,130 @@ public sealed record LiveryImportResult(string FolderName, string DirectoryPath,
 
 /// <summary>
 /// 涂装压缩包的读取、导入、导出。
-/// 压缩包结构：&lt;Livery_四位数_时间戳&gt;/C_livery, header, bigThumb.webp …
+/// 读取支持 zip / 7z / rar / tar（SharpCompress），导出统一为 zip。
+/// 结构：&lt;Livery_四位数_时间戳&gt;/C_livery, header, bigThumb.webp …
 /// </summary>
 public static partial class LiveryArchive
 {
     public const string PayloadName = "C_livery";
     public const string HeaderName = "header";
 
+    public static readonly string[] SupportedExtensions = [".zip", ".7z", ".rar", ".tar"];
+
     [GeneratedRegex(@"^Livery_(\d{4})_(\d{14})$", RegexOptions.CultureInvariant)]
     private static partial Regex FolderPattern();
 
-    /// <summary>只读取、不写入。返回能识别出的涂装与错误清单。</summary>
-    public static LiveryReadResult Read(string zipPath, CarCatalog? catalog = null)
+    public static bool IsSupported(string path) =>
+        SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>只读取、不写入。</summary>
+    public static LiveryReadResult Read(string archivePath, CarCatalog? catalog = null)
     {
-        catalog ??= CarCatalog.LoadDefault();
         var packages = new List<LiveryPackage>();
         var errors = new List<string>();
+        var fileName = Path.GetFileName(archivePath);
+
+        var filesByFolder = new Dictionary<string, List<LiveryPackageFile>>(StringComparer.OrdinalIgnoreCase);
+        var blobs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
         try
         {
-            using var zip = ZipFile.OpenRead(zipPath);
-            var groups = zip.Entries
-                .Where(e => !string.IsNullOrEmpty(e.Name))
-                .GroupBy(e => e.FullName.Split('/')[0], StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            if (groups.Count == 0)
-                errors.Add($"{Path.GetFileName(zipPath)}: 压缩包为空");
-
-            foreach (var group in groups)
+            WithEntries(archivePath, reader =>
             {
-                try
+                while (reader.MoveToNextEntry())
                 {
-                    packages.Add(ReadGroup(zipPath, group.Key, group.ToList()));
+                    var entry = reader.Entry;
+                    if (entry.IsDirectory) continue;
+
+                    var full = Normalize(entry.Key);
+                    var slash = full.IndexOf('/');
+                    if (slash <= 0) continue;
+
+                    var folder = full[..slash];
+                    var relative = full[(slash + 1)..];
+                    if (relative.Length == 0) continue;
+
+                    if (!filesByFolder.TryGetValue(folder, out var list))
+                        filesByFolder[folder] = list = [];
+                    list.Add(new LiveryPackageFile(relative, entry.Size));
+
+                    if (relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
+                        relative.Equals(HeaderName, StringComparison.OrdinalIgnoreCase) ||
+                        relative.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
+                        relative.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        blobs[folder + "/" + relative] = ReadAll(reader.OpenEntryStream());
+                    }
                 }
-                catch (Exception ex)
-                {
-                    errors.Add($"{Path.GetFileName(zipPath)}/{group.Key}: {ex.Message}");
-                }
-            }
+            });
         }
         catch (Exception ex)
         {
-            errors.Add($"{Path.GetFileName(zipPath)}: 无法打开压缩包（{ex.Message}）");
+            errors.Add($"{fileName}: 无法打开压缩包（{ex.Message}）");
+            return new LiveryReadResult([], errors);
+        }
+
+        if (filesByFolder.Count == 0)
+        {
+            errors.Add($"{fileName}: 压缩包里没有文件");
+            return new LiveryReadResult([], errors);
+        }
+
+        foreach (var (folder, files) in filesByFolder)
+        {
+            try
+            {
+                packages.Add(BuildPackage(archivePath, folder, files, blobs));
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{fileName}/{folder}: {ex.Message}");
+            }
         }
 
         return new LiveryReadResult(packages, errors);
     }
 
-    private static LiveryPackage ReadGroup(string zipPath, string folder, List<ZipArchiveEntry> entries)
+    private static LiveryPackage BuildPackage(
+        string archivePath, string folder, List<LiveryPackageFile> files, Dictionary<string, byte[]> blobs)
     {
         if (!FolderPattern().IsMatch(folder))
             throw new FormatException("目录名不符合 Livery_四位数编号_时间戳");
 
-        var files = entries
-            .Select(e => new LiveryPackageFile(e.FullName[(folder.Length + 1)..], e.Length))
-            .ToList();
-
-        var payloadEntry = entries.FirstOrDefault(e => Rel(e, folder).Equals(PayloadName, StringComparison.OrdinalIgnoreCase))
-                           ?? throw new FormatException("缺少 C_livery");
-
-        if (!entries.Any(e => Rel(e, folder).Equals(HeaderName, StringComparison.OrdinalIgnoreCase)))
+        if (!files.Any(f => f.RelativePath.Equals(PayloadName, StringComparison.OrdinalIgnoreCase)))
+            throw new FormatException("缺少 C_livery");
+        if (!files.Any(f => f.RelativePath.Equals(HeaderName, StringComparison.OrdinalIgnoreCase)))
             throw new FormatException("缺少 header");
 
-        var payloadBytes = ReadAll(payloadEntry);
+        if (!blobs.TryGetValue(folder + "/" + PayloadName, out var payloadBytes))
+            throw new FormatException("无法读取 C_livery");
+
         if (!LiveryCodec.TryDecodeEnvelope(payloadBytes, out var envelope, out var decodeError) || envelope is null)
             throw new FormatException("C_livery 解包失败：" + decodeError);
 
         var doc = LiveryCodec.Parse(envelope.Payload);
-        var carId = doc.Header.CarOrdinal
-                    ?? throw new FormatException("涂装文件内没有车号");
+        var carId = doc.Header.CarOrdinal ?? throw new FormatException("涂装文件内没有车号");
 
-        var headerEntry = entries.First(e => Rel(e, folder).Equals(HeaderName, StringComparison.OrdinalIgnoreCase));
-        var header = SaveHeader.Parse(ReadAll(headerEntry));
+        blobs.TryGetValue(folder + "/" + HeaderName, out var headerBytes);
+        var header = headerBytes is null ? null : SaveHeader.Parse(headerBytes);
 
-        var thumbEntry = entries
-            .Where(e => Rel(e, folder).EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
-                        Rel(e, folder).EndsWith(".png", StringComparison.OrdinalIgnoreCase))
-            .OrderByDescending(e => Rel(e, folder).Contains("bigThumb", StringComparison.OrdinalIgnoreCase))
+        var thumbRelative = files
+            .Select(f => f.RelativePath)
+            .Where(n => n.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
+                        n.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(n => n.Contains("bigThumb", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
 
-        byte[]? thumb = thumbEntry is null ? null : ReadAll(thumbEntry);
+        blobs.TryGetValue(folder + "/" + thumbRelative, out var thumb);
 
         LiveryLibrary.TryParseName(folder, out var containerCarId, out _);
 
         return new LiveryPackage(
-            zipPath, folder,
-            header.DisplayName, header.Author, header.Description,
-            carId, containerCarId, header.CreatedAt,
+            archivePath, folder,
+            header?.DisplayName, header?.Author, header?.Description,
+            carId, containerCarId, header?.CreatedAt,
             envelope.UncompressedLength,
-            thumbEntry?.Name,
+            thumbRelative,
             thumb,
             files);
     }
@@ -155,27 +192,33 @@ public static partial class LiveryArchive
             long bytes = 0;
             var count = 0;
 
-            using (var zip = ZipFile.OpenRead(package.ZipPath))
+            WithEntries(package.ArchivePath, reader =>
             {
-                foreach (var entry in zip.Entries)
+                while (reader.MoveToNextEntry())
                 {
-                    if (string.IsNullOrEmpty(entry.Name)) continue;
-                    var name = entry.FullName;
-                    if (!name.StartsWith(package.FolderName + "/", StringComparison.OrdinalIgnoreCase)) continue;
+                    var entry = reader.Entry;
+                    if (entry.IsDirectory) continue;
 
-                    var relative = name[(package.FolderName.Length + 1)..];
+                    var full = Normalize(entry.Key);
+                    if (!full.StartsWith(package.FolderName + "/", StringComparison.OrdinalIgnoreCase)) continue;
+
+                    var relative = full[(package.FolderName.Length + 1)..];
+                    if (relative.Length == 0) continue;
+
                     var destination = Path.Combine(temp, relative);
                     if (!Path.GetFullPath(destination).StartsWith(temp, StringComparison.OrdinalIgnoreCase))
                         throw new InvalidOperationException("压缩包包含越界路径");
 
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-                    entry.ExtractToFile(destination, overwrite: true);
+                    using (var input = reader.OpenEntryStream())
+                    using (var output = File.Create(destination))
+                        input.CopyTo(output);
+
                     bytes += new FileInfo(destination).Length;
                     count++;
                 }
-            }
+            });
 
-            // 写后校验：C_livery 必须能解析且车号一致
             var payloadPath = Path.Combine(temp, PayloadName);
             if (!File.Exists(payloadPath)) throw new InvalidDataException("压缩包缺少 C_livery");
             if (!LiveryCodec.TryDecodeEnvelope(File.ReadAllBytes(payloadPath), out var envelope, out var decodeError))
@@ -196,7 +239,7 @@ public static partial class LiveryArchive
         }
     }
 
-    /// <summary>导出为压缩包：只含一个 Livery 目录及其文件。</summary>
+    /// <summary>导出为 zip：只含一个 Livery 目录及其文件。</summary>
     public static string Export(LiveryItem item, string destinationZip)
     {
         var full = Path.GetFullPath(destinationZip);
@@ -257,14 +300,51 @@ public static partial class LiveryArchive
         };
     }
 
-    private static string Rel(ZipArchiveEntry entry, string folder) =>
-        entry.FullName[(folder.Length + 1)..];
-
-    private static byte[] ReadAll(ZipArchiveEntry entry)
+    private static string Normalize(string? key)
     {
-        using var stream = entry.Open();
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
+        if (string.IsNullOrEmpty(key)) return string.Empty;
+        var s = key.Replace('\\', '/');
+        while (s.StartsWith("./", StringComparison.Ordinal)) s = s[2..];
+        return s.TrimStart('/');
+    }
+
+    private static byte[] ReadAll(Stream stream)
+    {
+        using (stream)
+        {
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            return buffer.ToArray();
+        }
+    }
+
+    /// <summary>
+    /// 统一入口：zip/tar/rar 走 ReaderFactory；7z 需要 ArchiveFactory 随机访问，
+    /// 用 ExtractAllEntries 包装成同样的 IReader。
+    /// </summary>
+    private static void WithEntries(string path, Action<IReader> action)
+    {
+        IArchive? archive = null;
+        IReader reader;
+
+        try
+        {
+            reader = ReaderFactory.OpenReader(path, new ReaderOptions());
+        }
+        catch (InvalidFormatException)
+        {
+            archive = ArchiveFactory.OpenArchive(path, new ReaderOptions());
+            reader = archive.ExtractAllEntries();
+        }
+
+        try
+        {
+            action(reader);
+        }
+        finally
+        {
+            reader.Dispose();
+            archive?.Dispose();
+        }
     }
 }
