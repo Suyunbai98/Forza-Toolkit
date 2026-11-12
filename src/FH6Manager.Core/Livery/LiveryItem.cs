@@ -1,0 +1,42 @@
+namespace FH6Manager.Core.Livery;
+
+/// <summary>
+/// 一个玩家涂装（目录名严格匹配 <c>Livery_数字_时间戳</c>）。
+/// 车号一律以 <c>C_livery</c> 内的 vlrc 头为准：容器目录名可能与之不一致。
+/// </summary>
+public sealed record LiveryItem
+{
+    public required string ContainerName { get; init; }
+    public required string DirectoryPath { get; init; }
+
+    /// <summary>目录名里的车号（仅用于对照）。</summary>
+    public required int ContainerCarId { get; init; }
+
+    /// <summary>文件内 vlrc 头的车号（权威值）。</summary>
+    public required int CarId { get; init; }
+
+    public bool CarIdMismatch => CarId != ContainerCarId;
+
+    public string? Title { get; init; }
+    public string? Description { get; init; }
+    public string? Author { get; init; }
+    public DateTimeOffset? CreatedAt { get; init; }
+    public DateTimeOffset ModifiedAt { get; init; }
+
+    public int PayloadVersion { get; init; }
+    public int SectionCount { get; init; }
+    public long PayloadBytes { get; init; }
+
+    public string? ThumbnailPath { get; init; }
+    public string? ThumbnailFileName { get; init; }
+
+    public string? CarName { get; init; }
+    public string? CarModel { get; init; }
+
+    public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? ContainerName : Title!;
+    public string CarLabel => CarName ?? $"Car #{CarId}";
+    public DateTimeOffset SortTime => CreatedAt ?? ModifiedAt;
+
+    public string SearchText =>
+        $"{DisplayTitle} {Author} {CarName} {CarModel} {ContainerName} {CarId}".ToLowerInvariant();
+}

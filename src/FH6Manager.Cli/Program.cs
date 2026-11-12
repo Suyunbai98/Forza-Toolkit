@@ -2,7 +2,9 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
+using FH6Manager.Core.Livery;
 using FH6Manager.Core.Save;
 using FH6Manager.Core.Scan;
 
@@ -28,6 +30,8 @@ internal static class Program
                 "scan" => Scan(rest),
                 "dump" => Dump(rest),
                 "roundtrip" => RoundTrip(rest),
+                "liveries" => Liveries(rest),
+                "export" => Export(rest),
                 _ => Help(),
             };
         }
@@ -50,6 +54,10 @@ FH6 Manager CLI — M0（只读）
   dump <name|prefix>           查看单个容器（header + 载荷结构 + 十六进制）
   roundtrip [--type Livery|Tuning|All]
                                解压→重压缩→比对，验证无损往返
+  liveries [--json] [--out <file>] [--root <dir>]
+                               列出玩家涂装（排除 BaseLivery / SoulBoundLivery）
+  export <dir> [--only <容器名>] [--root <dir>]
+                               把涂装导出为 .fh6livery 包（原样保留载荷）
 """);
         return 0;
     }
@@ -303,6 +311,135 @@ FH6 Manager CLI — M0（只读）
             ints.Add(BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(o)).ToString());
         Console.WriteLine("  前 16 个 int32: " + string.Join(", ", ints));
         Console.WriteLine("  " + HexPreview(data, 40));
+    }
+
+
+    private static int Liveries(string[] args)
+    {
+        var location = ResolveLocation(args, out var error);
+        if (location is null)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+
+        var catalog = CarCatalog.LoadDefault();
+        if (catalog.Count == 0)
+            Console.Error.WriteLine("[warn] 未找到 car_ids.json，车名将显示为 Car #<id>");
+
+        var items = LiveryLibrary.Scan(location, catalog);
+
+        if (args.Contains("--json"))
+        {
+            var json = JsonSerializer.Serialize(items.Select(i => new
+            {
+                container = i.ContainerName,
+                carId = i.CarId,
+                containerCarId = i.ContainerCarId,
+                carIdMismatch = i.CarIdMismatch,
+                carName = i.CarName,
+                carModel = i.CarModel,
+                title = i.DisplayTitle,
+                author = i.Author,
+                description = i.Description,
+                createdAt = i.CreatedAt?.ToString("O"),
+                payloadVersion = i.PayloadVersion,
+                sections = i.SectionCount,
+                payloadBytes = i.PayloadBytes,
+                thumbnail = i.ThumbnailFileName,
+                directory = i.DirectoryPath,
+            }), JsonOptions);
+
+            var outIndex = Array.IndexOf(args, "--out");
+            if (outIndex >= 0 && outIndex + 1 < args.Length)
+            {
+                var outPath = Path.GetFullPath(args[outIndex + 1]);
+                Directory.CreateDirectory(Path.GetDirectoryName(outPath)!);
+                File.WriteAllText(outPath, json, new UTF8Encoding(false));
+                Console.WriteLine($"JSON 已写入 {outPath}");
+            }
+            else
+            {
+                Console.WriteLine(json);
+            }
+
+            return 0;
+        }
+
+        Console.WriteLine($"涂装数量 : {items.Count}   车表: {catalog.Count} 条");
+        var mismatched = items.Count(i => i.CarIdMismatch);
+        if (mismatched > 0) Console.WriteLine($"车号不一致 : {mismatched} 个（已以文件内编号为准）");
+        Console.WriteLine();
+
+        Console.WriteLine($"{"车号",5}  {"车型",-40}{"标题",-34}{"作者",-16}{"时间",-17}{"大小",8}  图");
+        foreach (var i in items)
+        {
+            var flag = i.CarIdMismatch ? "!" : " ";
+            Console.WriteLine($"{flag}{i.CarId,4}  {Trunc(i.CarLabel, 40),-40}{Trunc(i.DisplayTitle, 34),-34}{Trunc(i.Author ?? "-", 16),-16}{i.SortTime.ToLocalTime():yyyy-MM-dd HH:mm}  {FormatBytes(i.PayloadBytes),8}  {(i.ThumbnailPath is null ? "-" : "✓")}");
+        }
+
+        return 0;
+    }
+
+
+    private static int Export(string[] args)
+    {
+        var location = ResolveLocation(args, out var error);
+        if (location is null)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+
+        var outDir = Path.GetFullPath(GetOption(args, "--out") ?? DefaultOutDir(args) ?? "_export");
+
+        var only = GetOption(args, "--only");
+        var catalog = CarCatalog.LoadDefault();
+        var items = LiveryLibrary.Scan(location, catalog);
+        if (!string.IsNullOrWhiteSpace(only))
+            items = items.Where(i => i.ContainerName.Contains(only, StringComparison.OrdinalIgnoreCase)).ToList();
+
+        if (items.Count == 0)
+        {
+            Console.Error.WriteLine("没有匹配的涂装");
+            return 1;
+        }
+
+        Directory.CreateDirectory(outDir);
+        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in items)
+        {
+            var fileName = LiveryExport.SuggestFileName(item);
+            var target = Path.Combine(outDir, fileName);
+            var n = 1;
+            while (used.Contains(target) || File.Exists(target))
+                target = Path.Combine(outDir, Path.GetFileNameWithoutExtension(fileName) + $"_{n++}" + LiveryExport.Extension);
+
+            used.Add(target);
+            var result = LiveryExport.Export(item, target);
+            Console.WriteLine($"导出 {result.FilePath}  ({FormatBytes(result.Bytes)})  sha256={result.Sha256[..16]}");
+        }
+
+        Console.WriteLine($"共 {items.Count} 个 → {outDir}");
+        return 0;
+    }
+
+    private static string? GetOption(string[] args, string name)
+    {
+        var i = Array.IndexOf(args, name);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    private static string? DefaultOutDir(string[] args)
+    {
+        for (var i = 0; i < args.Length; i++)
+        {
+            if (args[i].StartsWith("--")) { i++; continue; }
+            return args[i];
+        }
+
+        return null;
     }
 
     private static int RoundTrip(string[] args)

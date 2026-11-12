@@ -5,3 +5,5 @@ obj/
 artifacts/
 _scan/
 _backup/
+_export/
+_testroot/

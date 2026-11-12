@@ -72,6 +72,17 @@ u32  a, b（多为 1）
 section 标签实测：`yrvl` / `gyvl`。标签后跟 u32，但**该值不是简单的块长度**
 （`yrvl` 记录实际跨度与 u32 值不符），语义留待 M4 通过“改一个图层→对比”确定。
 
+## 4.1 容器名里的车号不可信
+
+实测 10 个涂装目录名与文件内编号一致，但目录名由游戏写入、可能滞后或被替换；
+**一律以 `C_livery` 内 vlrc 头 offset 16 的 u32 为准**，目录名编号只作对照。
+`LiveryLibrary` 会在不一致时给出 `CarIdMismatch`（UI 标黄）。
+
+## 4.2 导出包 `.fh6livery`
+
+zip 内含 `meta.json` + `C_livery.bin`（原始信封，未重编码）+ `header.bin` + `preview.webp`。
+导入时直接写回字节即可，避免“解压→重压缩”引入差异。
+
 ## 5. 加密边界
 
 - **明文**：`Tuning/Data`、`Livery/C_livery`、`header`、`Thumb.png`、`bigThumb.webp`

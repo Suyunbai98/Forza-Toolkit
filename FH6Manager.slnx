@@ -1,5 +1,6 @@
 <Solution>
   <Folder Name="/src/">
+    <Project Path="src/FH6Manager.App/FH6Manager.App.csproj" />
     <Project Path="src/FH6Manager.Cli/FH6Manager.Cli.csproj" />
     <Project Path="src/FH6Manager.Core/FH6Manager.Core.csproj" />
   </Folder>
