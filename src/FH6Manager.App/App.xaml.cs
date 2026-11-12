@@ -9,6 +9,7 @@ public partial class App : Application
     public static string? BackupScreenshotPath { get; private set; }
     public static string? ImportZipPath { get; private set; }
     public static string? ImportScreenshotPath { get; private set; }
+    public static bool StartInTuningMode { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -20,6 +21,7 @@ public partial class App : Application
                 case "--screenshot": ScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-backup": BackupScreenshotPath = e.Args[i + 1]; break;
                 case "--import-zip": ImportZipPath = e.Args[i + 1]; break;
+                case "--tuning": StartInTuningMode = true; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }

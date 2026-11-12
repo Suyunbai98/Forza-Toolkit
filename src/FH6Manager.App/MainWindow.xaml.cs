@@ -23,6 +23,7 @@ public partial class MainWindow : Window
         Loaded += async (_, _) =>
         {
             await _viewModel.InitializeAsync(App.RootOverride);
+            if (App.StartInTuningMode) await _viewModel.SwitchModeAsync(false);
 
             if (!string.IsNullOrWhiteSpace(App.ImportZipPath) && !string.IsNullOrWhiteSpace(App.ImportScreenshotPath))
             {
@@ -57,6 +58,29 @@ public partial class MainWindow : Window
         CaptureWindow(window, png);
         window.Close();
         Application.Current.Shutdown();
+    }
+
+    private async void OnModeLiveryClick(object sender, RoutedEventArgs e)
+    {
+        await _viewModel.SwitchModeAsync(true);
+    }
+
+    private async void OnModeTuningClick(object sender, RoutedEventArgs e)
+    {
+        await _viewModel.SwitchModeAsync(false);
+    }
+
+    private void OnTuningOpenFolderClick(object sender, RoutedEventArgs e)
+    {
+        var path = _viewModel.Tuning.Selected?.DirectoryPath;
+        if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
+        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+    }
+
+    private void OnTuningCopyNameClick(object sender, RoutedEventArgs e)
+    {
+        var name = _viewModel.Tuning.Selected?.ContainerName;
+        if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)

@@ -28,6 +28,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
                            (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant()));
     }
 
+    public TuningViewModel Tuning { get; } = new();
+
+    public string Subtitle => IsLiveryMode ? "涂装库 · LIVERIES" : "调校库 · TUNES";
+
     public ObservableCollection<LiveryCard> Items { get; }
     public ObservableCollection<SaveProfile> Profiles { get; } = [];
     public ICollectionView View { get; }
@@ -52,9 +56,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
         get => _selectedProfile;
         set
         {
-            if (!Set(ref _selectedProfile, value) || value is null || _suppressReload) return;
+            if (!Set(ref _selectedProfile, value) || value is null) return;
+
+            Tuning.Reset();
+            if (_suppressReload) return;
+
             _ = LoadLiveryAsync(value);
+            if (!IsLiveryMode) _ = Tuning.LoadAsync(value);
         }
+    }
+
+    private bool _isLiveryMode = true;
+
+    public bool IsLiveryMode
+    {
+        get => _isLiveryMode;
+        private set
+        {
+            if (!Set(ref _isLiveryMode, value)) return;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTuningMode)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Subtitle)));
+        }
+    }
+
+    public bool IsTuningMode => !_isLiveryMode;
+
+    public async Task SwitchModeAsync(bool livery)
+    {
+        IsLiveryMode = livery;
+        if (!livery && SelectedProfile is not null)
+            await Tuning.LoadAsync(SelectedProfile);
     }
 
     public string Status
@@ -176,7 +207,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             await gate.WaitAsync().ConfigureAwait(false);
             try
             {
-                var image = await Task.Run(() => ThumbnailLoader.Load(path)).ConfigureAwait(false);
+                var image = await Task.Run(() => ThumbnailLoader.Load(path, 360)).ConfigureAwait(false);
                 if (image is null) return;
 
                 await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>

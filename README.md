@@ -2,7 +2,7 @@
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前里程碑：**M2 — 涂装库 + 多存档选择 + 单槽位备份**。
+当前里程碑：**M3 — 涂装库（含导入导出）+ 调校库 + 多存档选择 + 单槽位备份**。
 
 ## 快速开始
 
@@ -86,3 +86,17 @@ dotnet run --project src/FH6Manager.Cli -- backup verify --profile <存档键>
 dotnet run --project src/FH6Manager.Cli -- backup restore --profile <存档键> --yes
 dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> --out D:\backup\fh6.zip
 ```
+
+## 调校库
+
+顶栏「涂装 / 调校」切换模块，逻辑与涂装一致，**只读、不提供导入导出**。
+
+- 收录规则：目录名严格匹配 `Tuning_<四位数车号>_<14 位时间戳>`
+- **车号以 `Data` 文件内编号为准**（offset 2 的 int32），目录名编号只作对照，不一致标黄
+- 名称 / 作者 / 描述 / 创建时间来自容器内明文 `header`
+- 详情展示：数据版本（`v3.0/3.1`）、空槽位与数值位数量、`Data` 前 96 字节十六进制
+- 缩略图用容器内 `Thumb.png`
+
+已知限制：约 25% 的 `Thumb.png` 不是 WebP，而是游戏内部的 `burG/BCXT` 纹理格式，
+暂不解析，界面显示「无预览」；其余 75% 正常显示。调校参数的字段语义（弹簧/齿比/胎压等）
+尚未逆向，当前只展示结构与原始字节。

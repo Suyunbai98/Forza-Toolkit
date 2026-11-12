@@ -25,8 +25,37 @@
           <Border Width="4" Height="34" CornerRadius="2" Background="#E4002B" Margin="0,0,12,0"/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="FH6 MANAGER" Foreground="#E6EAF2" FontSize="17" FontWeight="Bold" FontFamily="Segoe UI"/>
-            <TextBlock Text="涂装库 · LIVERIES" Foreground="#8A93A6" FontSize="11" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Subtitle}" Foreground="#8A93A6" FontSize="11" Margin="0,2,0,0"/>
           </StackPanel>
+        </StackPanel>
+
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="32,0,0,0">
+          <Button Content="涂装" Width="66" Height="32" Click="OnModeLiveryClick" FontSize="12">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsLiveryMode}" Value="True">
+                    <Setter Property="Background" Value="#E4002B"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
+          <Button Content="调校" Width="66" Height="32" Margin="8,0,0,0" Click="OnModeTuningClick" FontSize="12">
+            <Button.Style>
+              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding IsTuningMode}" Value="True">
+                    <Setter Property="Background" Value="#E4002B"/>
+                    <Setter Property="Foreground" Value="White"/>
+                    <Setter Property="BorderThickness" Value="0"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </Button.Style>
+          </Button>
         </StackPanel>
 
         <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
@@ -39,7 +68,8 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
-          <Border Background="#0C0E13" CornerRadius="8" Height="36" Width="220" VerticalAlignment="Center">
+          <Border Background="#0C0E13" CornerRadius="8" Height="36" Width="220" VerticalAlignment="Center"
+                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
             <Grid>
               <TextBlock Text="搜索标题 / 作者 / 车型" Foreground="#5B6478" FontSize="12"
                          Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False">
@@ -61,8 +91,10 @@
           </Border>
 
           <Button Content="导入" Click="OnImportClick" Margin="10,0,0,0" Width="60" Height="36"
+                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
                   Background="#E4002B" Foreground="White" BorderThickness="0"/>
           <Button Content="批量导出" Click="OnBatchExportClick" Margin="8,0,0,0" Width="78" Height="36"
+                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
                   Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
           <Button Content="刷新" Click="OnRefreshClick" Margin="10,0,0,0" Width="62" Height="36"
                   Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
@@ -73,7 +105,7 @@
     </Border>
 
     <!-- 主体 -->
-    <Grid Grid.Row="1">
+    <Grid Grid.Row="1" Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="438"/>
@@ -213,10 +245,205 @@
       </Border>
     </Grid>
 
+    <!-- 调校库 -->
+    <Grid Grid.Row="1" Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="438"/>
+      </Grid.ColumnDefinitions>
+
+      <Grid Grid.Column="0">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Orientation="Horizontal" Margin="20,16,20,4">
+          <Border Background="#0C0E13" CornerRadius="8" Height="34" Width="240">
+            <Grid>
+              <TextBlock Text="搜索调校 / 作者 / 车型" Foreground="#5B6478" FontSize="12" Margin="12,0"
+                         VerticalAlignment="Center" IsHitTestVisible="False">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Tuning.SearchText}" Value="">
+                        <Setter Property="Visibility" Value="Visible"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <TextBox Text="{Binding Tuning.SearchText, UpdateSourceTrigger=PropertyChanged}"
+                       Background="Transparent" BorderThickness="0" Foreground="#E6EAF2"
+                       CaretBrush="#E6EAF2" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
+            </Grid>
+          </Border>
+          <TextBlock Text="{Binding Tuning.Status}" Foreground="#6F788C" FontSize="11" Margin="14,0,0,0"
+                     VerticalAlignment="Center"/>
+        </StackPanel>
+
+        <ListBox Grid.Row="1" ItemsSource="{Binding Tuning.View}" SelectedItem="{Binding Tuning.Selected}"
+                 Background="Transparent" BorderThickness="0" Padding="20,12,4,20"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <WrapPanel Orientation="Horizontal"/>
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Margin" Value="0,0,16,16"/>
+              <Setter Property="Padding" Value="0"/>
+              <Setter Property="Cursor" Value="Hand"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="B" Width="250" CornerRadius="12" Background="#171B24"
+                            BorderBrush="#232838" BorderThickness="1">
+                      <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="B" Property="BorderBrush" Value="#3A4258"/>
+                      </Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="B" Property="BorderBrush" Value="#E4002B"/>
+                        <Setter TargetName="B" Property="Background" Value="#1B2130"/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel ToolTip="{Binding Tooltip}">
+                <Border Height="134" CornerRadius="11,11,0,0" Background="#0C0E13" ClipToBounds="True">
+                  <Grid>
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                    <TextBlock Text="无预览" Foreground="#3F4757" FontSize="11" HorizontalAlignment="Center"
+                               VerticalAlignment="Center">
+                      <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding HasImage}" Value="False">
+                              <Setter Property="Visibility" Value="Visible"/>
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBlock.Style>
+                    </TextBlock>
+                  </Grid>
+                </Border>
+                <StackPanel Margin="12,10,12,12">
+                  <TextBlock Text="{Binding Title}" Foreground="#E6EAF2" FontSize="14" FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding CarLabel}" Foreground="#9AA3B5" FontSize="12" Margin="0,4,0,0"
+                             TextTrimming="CharacterEllipsis"/>
+                  <Grid Margin="0,3,0,0">
+                    <TextBlock Text="{Binding Author}" Foreground="#6F788C" FontSize="11"
+                               TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding DateText}" Foreground="#4E5668" FontSize="11" HorizontalAlignment="Right"/>
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+
+      <Border Grid.Column="1" Background="#12161F" BorderBrush="#1F2433" BorderThickness="1,0,0,0">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="24,22" DataContext="{Binding Tuning.Selected}">
+            <Border CornerRadius="12" Background="#0C0E13" ClipToBounds="True" Height="228">
+              <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+            </Border>
+
+            <TextBlock Text="{Binding Title}" Foreground="#F2F5FA" FontSize="21" FontWeight="SemiBold"
+                       Margin="0,18,0,0" TextWrapping="Wrap"/>
+            <TextBlock Text="{Binding CarLabel}" Foreground="#E4002B" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding CarModel}" Foreground="#6F788C" FontSize="11" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Description}" Foreground="#9AA3B5" FontSize="12" Margin="0,12,0,0"
+                       TextWrapping="Wrap" LineHeight="19"/>
+
+            <Border Height="1" Background="#222838" Margin="0,18,0,14"/>
+
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="98"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="26"/>
+                <RowDefinition Height="26"/>
+                <RowDefinition Height="26"/>
+                <RowDefinition Height="26"/>
+                <RowDefinition Height="26"/>
+                <RowDefinition Height="26"/>
+              </Grid.RowDefinitions>
+
+              <TextBlock Grid.Row="0" Text="作者" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="1" Text="创建时间" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="2" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="3" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="4" Text="数据版本" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding VersionText}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="5" Text="结构" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SlotsText}" Foreground="#D5DBE8" FontSize="12"/>
+            </Grid>
+
+            <TextBlock Text="{Binding MismatchText}" Foreground="#FFB020" FontSize="11" TextWrapping="Wrap"
+                       Margin="0,8,0,0">
+              <TextBlock.Style>
+                <Style TargetType="TextBlock">
+                  <Setter Property="Visibility" Value="Collapsed"/>
+                  <Style.Triggers>
+                    <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                      <Setter Property="Visibility" Value="Visible"/>
+                    </DataTrigger>
+                  </Style.Triggers>
+                </Style>
+              </TextBlock.Style>
+            </TextBlock>
+
+            <TextBlock Text="Data 原始字节（前 96B）" Foreground="#4E5668" FontSize="10" Margin="0,16,0,6"/>
+            <Border Background="#0C0E13" CornerRadius="8" Padding="10">
+              <TextBlock Text="{Binding HexPreview}" FontFamily="Consolas" FontSize="10" Foreground="#7F889C"/>
+            </Border>
+
+            <TextBlock Text="{Binding ContainerName}" Foreground="#4E5668" FontSize="10" Margin="0,14,0,0"
+                       TextWrapping="Wrap"/>
+
+            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
+              <Button FontSize="13" Content="打开文件夹" Click="OnTuningOpenFolderClick" Width="112" Height="34"/>
+              <Button FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Width="112" Height="34"
+                      Margin="10,0,0,0"/>
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Border>
+    </Grid>
+
     <!-- 状态栏 -->
     <Border Grid.Row="2" Background="#151922" BorderBrush="#1F2433" BorderThickness="0,1,0,0">
       <Grid Margin="24,0">
-        <TextBlock Text="{Binding Status}" Foreground="#6F788C" FontSize="11" VerticalAlignment="Center"/>
+        <TextBlock Text="{Binding Status}" Foreground="#6F788C" FontSize="11" VerticalAlignment="Center"
+                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
+        <TextBlock Text="{Binding Tuning.Status}" Foreground="#6F788C" FontSize="11" VerticalAlignment="Center"
+                   Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}"/>
         <TextBlock Text="{Binding SaveRoot}" Foreground="#3F4757" FontSize="10" HorizontalAlignment="Right"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="760"/>
       </Grid>
