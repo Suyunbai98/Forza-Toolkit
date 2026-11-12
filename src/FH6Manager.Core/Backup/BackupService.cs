@@ -111,6 +111,7 @@ public sealed class BackupService
                     if (++written % 50 == 0) progress?.Invoke($"打包 {written}/{files.Count} 个文件…");
                 }
 
+                WriteDirectoryEntries(zip, profile, files);
                 CopyTopLevelJson(profile, zip);
             }
 
@@ -347,6 +348,39 @@ public sealed class BackupService
             yield return Path.GetRelativePath(root, file);
     }
 
+    /// <summary>
+    /// 目录条目：让压缩包和手动备份一样能直接看到目录树，
+    /// 其中 current 是平台软链接，只留一个空目录占位，不递归、不跟随。
+    /// </summary>
+    private static void WriteDirectoryEntries(ZipArchive zip, SaveProfile profile, List<(string Relative, string Full)> files)
+    {
+        var key = profile.Key;
+        var version = profile.Location.VersionFolder;
+        var dirs = new SortedSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            key + "/",
+            $"{key}/{version}/",
+            $"{key}/{version}/{SaveFolder}/",
+            $"{key}/current/",
+        };
+
+        foreach (var (relative, _) in files)
+        {
+            var dir = Path.GetDirectoryName(relative.Replace('/', '\\'));
+            while (!string.IsNullOrEmpty(dir))
+            {
+                dirs.Add($"{key}/{version}/{SaveFolder}/" + dir.Replace('\\', '/') + "/");
+                dir = Path.GetDirectoryName(dir);
+            }
+        }
+
+        foreach (var dir in dirs)
+        {
+            var entry = zip.CreateEntry(dir, CompressionLevel.NoCompression);
+            entry.ExternalAttributes = 0x10; // DOS 目录属性
+        }
+    }
+
     private static void CopyTopLevelJson(SaveProfile profile, ZipArchive zip)
     {
         try
@@ -426,6 +460,7 @@ FH6 Manager 存档备份 — 恢复说明
 3. 启动游戏，Xbox 云存档会处理后续同步。
 
 注意
+- current 是平台软链接，压缩包里只是空文件夹占位；手动恢复时请保留原目录里的 current 链接，不要用空文件夹覆盖它。
 - 工具内的“恢复存档”只覆盖 ContainersRoot，并会镜像删除多余容器，保证与备份逐字节一致。
 - 单槽位：再次备份会覆盖这个压缩包。
 """;

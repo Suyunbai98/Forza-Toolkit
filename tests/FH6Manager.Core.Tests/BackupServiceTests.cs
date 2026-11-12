@@ -54,6 +54,8 @@ public sealed class BackupServiceTests : IDisposable
         using var zip = ZipFile.OpenRead(summary.ArchivePath);
         Assert.NotNull(zip.GetEntry("manifest.json"));
         Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data"));
+        Assert.NotNull(zip.GetEntry("u_test/current/"));
+        Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Livery_0001_20260101000000/"));
         Assert.NotNull(zip.GetEntry("恢复说明.txt"));
         Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data"));
     }

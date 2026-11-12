@@ -52,6 +52,7 @@ preview.webp    游戏缩略图（可选）
   ```
   u_2535452395643360_16D460/            ← 存档名（PGS 账号目录）
     342/ContainersRoot/…                ← 整份存档
+    current                              ← 软链接占位（空目录）
     342.json / extended-342-manifest.json  ← 平台元数据
   恢复说明.txt
   manifest.json
