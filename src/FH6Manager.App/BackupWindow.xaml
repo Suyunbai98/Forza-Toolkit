@@ -28,7 +28,7 @@
           <TextBlock x:Name="BackupDetail" Foreground="#8A93A6" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
           <TextBlock x:Name="WarningText" Foreground="#FFB020" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="Collapsed"/>
-          <TextBlock Text="单槽位压缩包：同一存档再次备份会覆盖上一次（写入前完整校验，失败自动保留旧备份）。"
+          <TextBlock Text="压缩包内是完整存档目录 ContainersRoot + 恢复说明.txt；单槽位，再次备份覆盖上一次（写入前完整校验）。"
                      Foreground="#4E5668" FontSize="10" Margin="0,8,0,0" TextWrapping="Wrap"/>
         </StackPanel>
       </Border>

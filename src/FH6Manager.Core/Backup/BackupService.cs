@@ -15,9 +15,10 @@ public sealed class BackupService
 {
     public const string Schema = "fh6.backup/1";
     public const string ManifestEntry = "manifest.json";
-    public const string FilesPrefix = "files/";
+    public const string SaveFolder = "ContainersRoot";
+    public const string SavePrefix = SaveFolder + "/";
     public const string PlatformPrefix = "platform/";
-    public const string RestoreReadmeName = "README-恢复说明.txt";
+    public const string RestoreReadmeName = "恢复说明.txt";
 
     private static readonly JsonSerializerOptions Json = new()
     {
@@ -91,7 +92,7 @@ public sealed class BackupService
                 var written = 0;
                 foreach (var (relative, full) in files)
                 {
-                    var entry = zip.CreateEntry(FilesPrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
+                    var entry = zip.CreateEntry(SavePrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
                     using var entryStream = entry.Open();
                     using var fileStream = File.OpenRead(full);
                     fileStream.CopyTo(entryStream);
@@ -194,7 +195,7 @@ public sealed class BackupService
         {
             foreach (var entry in manifest.Files)
             {
-                var zipEntry = zip.GetEntry(FilesPrefix + entry.Path)
+                var zipEntry = zip.GetEntry(SavePrefix + entry.Path)
                                ?? throw new InvalidDataException("备份缺少条目: " + entry.Path);
                 var to = Path.Combine(target, entry.Path.Replace('/', '\\'));
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
@@ -251,7 +252,7 @@ public sealed class BackupService
 
         foreach (var entry in manifest.Files)
         {
-            var zipEntry = zip.GetEntry(FilesPrefix + entry.Path);
+            var zipEntry = zip.GetEntry(SavePrefix + entry.Path);
             if (zipEntry is null)
             {
                 missing++;
@@ -365,8 +366,8 @@ public sealed class BackupService
     }
 
     private static string BuildRestoreReadme(SaveProfile profile, BackupManifest manifest) => $"""
-FH6 Manager 备份 — 手工恢复说明
-==============================
+FH6 Manager 存档备份 — 恢复说明
+================================
 
 存档配置 : {profile.Key}
 账号     : {profile.AccountId}
@@ -374,18 +375,21 @@ FH6 Manager 备份 — 手工恢复说明
 SaveVersion: {manifest.SaveVersion}
 备份时间 : {manifest.CreatedAt:yyyy-MM-dd HH:mm:ss}
 文件数量 : {manifest.FileCount}
-总大小   : {manifest.TotalBytes / 1024.0 / 1024:0.0} MB
+原始大小 : {manifest.TotalBytes / 1024.0 / 1024:0.0} MB
 指纹     : {manifest.Fingerprint}
 
-手动恢复步骤（不依赖本工具）
-1. 完全退出游戏（Xbox 云存档会处理后续同步）。
-2. 用压缩软件打开本备份 zip，把 files 目录下的内容解压到：
-   {profile.Location.ContainersRoot}
-   覆盖同名文件；备份里没有的容器请删除（恢复是镜像模式）。
-3. 启动游戏；如云端有更新版本，Xbox 应用会提示选择。
+压缩包里是一个完整的存档目录：ContainersRoot
 
-注意
-- 单槽位备份：同一存档再次备份会覆盖本压缩包。
-- platform 目录是平台元数据诊断副本，恢复时不需要。
+手动恢复（三步）
+1. 完全退出游戏。
+2. 把压缩包里的 ContainersRoot 文件夹整个复制到下面这个位置（覆盖同名文件夹）：
+   {profile.Location.PgsUserRoot}\current\
+   也就是让它变成：{profile.Location.ContainersRoot}
+3. 启动游戏。Xbox 云存档会自行处理同步。
+
+说明
+- 备份里没有的容器在恢复时应当删除（本工具会自动做镜像删除，保证和备份完全一致）。
+- platform 文件夹是平台元数据诊断副本，恢复时不需要。
+- 单槽位：再次备份会覆盖这个压缩包。
 """;
 }
