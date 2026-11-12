@@ -6,10 +6,10 @@ using SkiaSharp;
 
 namespace FH6Manager.App.Services;
 
-/// <summary>PNG/WebP 解码（WPF 原生不支持 WebP，统一交给 SkiaSharp）。</summary>
+/// <summary>PNG/WebP 解码（WPF 原生不支持 WebP，统一交给 SkiaSharp），并按最大宽度缩放。</summary>
 public static class ThumbnailLoader
 {
-    public static BitmapSource? Load(string? path)
+    public static BitmapSource? Load(string? path, int maxWidth = 640)
     {
         if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
 
@@ -19,12 +19,20 @@ public static class ThumbnailLoader
             using var image = SKImage.FromEncodedData(data);
             if (image is null) return null;
 
-            using var bitmap = new SKBitmap(new SKImageInfo(image.Width, image.Height,
-                SKColorType.Bgra8888, SKAlphaType.Premul));
+            var width = image.Width;
+            var height = image.Height;
+            if (width > maxWidth)
+            {
+                height = Math.Max(1, (int)Math.Round(height * (double)maxWidth / width));
+                width = maxWidth;
+            }
+
+            using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
             using (var canvas = new SKCanvas(bitmap))
             {
                 canvas.Clear(SKColors.Transparent);
-                canvas.DrawImage(image, 0, 0);
+                canvas.DrawImage(image, new SKRect(0, 0, width, height),
+                    new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
             }
 
             var writeable = new WriteableBitmap(bitmap.Width, bitmap.Height, 96, 96, PixelFormats.Bgra32, null);

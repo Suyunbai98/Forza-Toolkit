@@ -20,7 +20,20 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
-            await _viewModel.LoadAsync(App.RootOverride);
+            await _viewModel.InitializeAsync(App.RootOverride);
+
+            if (!string.IsNullOrWhiteSpace(App.BackupScreenshotPath) && _viewModel.SelectedProfile is not null)
+            {
+                await Task.Delay(300);
+                var window = new BackupWindow(_viewModel.SelectedProfile) { Owner = this };
+                window.Show();
+                await Task.Delay(900);
+                CaptureWindow(window, App.BackupScreenshotPath!);
+                window.Close();
+                Application.Current.Shutdown();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.ScreenshotPath))
                 await CaptureAndExitAsync(App.ScreenshotPath!);
         };
@@ -28,7 +41,21 @@ public partial class MainWindow : Window
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        await _viewModel.LoadAsync(App.RootOverride);
+        await _viewModel.RefreshAsync();
+    }
+
+    private void OnBackupClick(object sender, RoutedEventArgs e)
+    {
+        var profile = _viewModel.SelectedProfile;
+        if (profile is null)
+        {
+            MessageBox.Show(this, "没有可用的存档配置。", "备份", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var window = new BackupWindow(profile) { Owner = this };
+        window.ShowDialog();
+        _ = _viewModel.RefreshAsync();
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)
@@ -69,6 +96,21 @@ public partial class MainWindow : Window
     {
         var name = _viewModel.Selected?.ContainerName;
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
+    }
+
+    private static void CaptureWindow(Window window, string path)
+    {
+        var visual = window.Content as FrameworkElement ?? window;
+        var dpi = VisualTreeHelper.GetDpi(window);
+        var width = Math.Max(1, (int)(visual.ActualWidth * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)(visual.ActualHeight * dpi.DpiScaleY));
+        var bitmap = new RenderTargetBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var encoder = new PngBitmapEncoder();
+        encoder.Frames.Add(BitmapFrame.Create(bitmap));
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        using var stream = File.Create(Path.GetFullPath(path));
+        encoder.Save(stream);
     }
 
     private async Task CaptureAndExitAsync(string path)

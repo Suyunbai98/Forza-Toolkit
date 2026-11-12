@@ -6,6 +6,7 @@ public partial class App : Application
 {
     public static string? RootOverride { get; private set; }
     public static string? ScreenshotPath { get; private set; }
+    public static string? BackupScreenshotPath { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -15,6 +16,7 @@ public partial class App : Application
             {
                 case "--root": RootOverride = e.Args[i + 1]; break;
                 case "--screenshot": ScreenshotPath = e.Args[i + 1]; break;
+                case "--screenshot-backup": BackupScreenshotPath = e.Args[i + 1]; break;
             }
         }
 

@@ -2,7 +2,7 @@
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前里程碑：**M1 — 涂装库（查看 / 搜索 / 导出）**。
+当前里程碑：**M2 — 涂装库 + 多存档选择 + 单槽位备份**。
 
 ## 快速开始
 
@@ -43,4 +43,21 @@ meta.json       车号/标题/作者/时间/校验和/导出时间
 C_livery.bin    原始信封字节（导入时直接复制，无需重编码）
 header.bin      原始 header 字节
 preview.webp    游戏缩略图（可选）
+```
+
+## 备份中心
+
+- **单槽位**：每个存档配置只保留最近一次备份，新备份通过“暂存 → 全量 SHA-256 校验 → 原子替换”覆盖旧备份；
+  新备份校验通过前旧备份不会被删除，失败自动回滚。
+- 备份位置：`我的文档\FH6Manager\Backups\<存档键>\`（本机文档目录被重定向到 D 盘，实际为 `D:\严锴\FH6Manager\Backups`）。
+- 内容：`files/`（ContainersRoot 全量镜像）+ `manifest.json`（逐文件哈希 + 指纹）+ `platform/`（平台 JSON 诊断副本）+ `README-恢复说明.txt`。
+- **恢复**：游戏运行时拒绝执行；恢复前自动把当前状态快照到 `<存档键>.prerestore`（下次成功备份后清理）；
+  恢复采用镜像模式（多余文件会被删除），完成后再逐文件校验。
+- **多存档**：主界面右上角下拉框列出本机所有 Xbox 账号存档（存档版本 / 大小 / 容器数），切换后涂装库与备份目标同步切换。
+
+```bash
+dotnet run --project src/FH6Manager.Cli -- profiles
+dotnet run --project src/FH6Manager.Cli -- backup --profile <存档键>
+dotnet run --project src/FH6Manager.Cli -- backup verify --profile <存档键>
+dotnet run --project src/FH6Manager.Cli -- backup restore --profile <存档键> --yes
 ```

@@ -1,0 +1,30 @@
+namespace FH6Manager.Core.Backup;
+
+public sealed record BackupFileEntry(string Path, long Bytes, string Sha256);
+
+public sealed record BackupManifest(
+    string Schema,
+    string ProfileKey,
+    string? AccountId,
+    string? SaveVersion,
+    string VersionFolder,
+    int FileCount,
+    long TotalBytes,
+    DateTimeOffset CreatedAt,
+    string Fingerprint,
+    IReadOnlyList<BackupFileEntry> Files);
+
+public sealed record BackupSummary(
+    string ProfileKey,
+    string Directory,
+    BackupManifest Manifest,
+    bool Exists);
+
+public sealed record BackupVerification(bool Ok, int Checked, int Missing, int Mismatched, IReadOnlyList<string> Errors)
+{
+    public override string ToString() => Ok
+        ? $"校验通过（{Checked} 个文件）"
+        : $"校验失败：缺失 {Missing}，不一致 {Mismatched}";
+}
+
+public sealed record RestoreResult(int Copied, int Deleted, int Verified, string? PreRestoreDirectory);

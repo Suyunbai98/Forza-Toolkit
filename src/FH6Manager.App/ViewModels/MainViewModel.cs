@@ -1,9 +1,10 @@
 using System.Collections.ObjectModel;
-using System.IO;
 using System.ComponentModel;
+using System.IO;
 using System.Runtime.CompilerServices;
 using System.Windows.Data;
 using FH6Manager.App.Services;
+using FH6Manager.Core.Backup;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Livery;
 using FH6Manager.Core.Save;
@@ -14,8 +15,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 {
     private string _searchText = string.Empty;
     private LiveryCard? _selected;
+    private SaveProfile? _selectedProfile;
     private string _status = "正在扫描存档…";
     private bool _busy;
+    private bool _suppressReload;
 
     public MainViewModel()
     {
@@ -26,6 +29,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public ObservableCollection<LiveryCard> Items { get; }
+    public ObservableCollection<SaveProfile> Profiles { get; } = [];
     public ICollectionView View { get; }
 
     public string SearchText
@@ -41,6 +45,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         get => _selected;
         set => Set(ref _selected, value);
+    }
+
+    public SaveProfile? SelectedProfile
+    {
+        get => _selectedProfile;
+        set
+        {
+            if (!Set(ref _selectedProfile, value) || value is null || _suppressReload) return;
+            _ = LoadLiveryAsync(value);
+        }
     }
 
     public string Status
@@ -70,53 +84,78 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => Set(ref _carCatalogCount, value);
     }
 
-    public async Task LoadAsync(string? rootOverride = null)
+    public async Task InitializeAsync(string? rootOverride = null)
     {
-        Busy = true;
-        Status = "正在扫描存档…";
+        Status = "正在查找存档…";
+        var profiles = await Task.Run(SaveProfiles.DiscoverAll);
 
-        var result = await Task.Run(() =>
+        if (!string.IsNullOrWhiteSpace(rootOverride) && Directory.Exists(rootOverride))
         {
-            SaveLocation? location;
-            if (!string.IsNullOrWhiteSpace(rootOverride) && Directory.Exists(rootOverride))
-            {
-                location = new SaveLocation
+            profiles =
+            [
+                new SaveProfile
                 {
-                    ContainersRoot = Path.GetFullPath(rootOverride),
-                    PgsUserRoot = Directory.GetParent(rootOverride!)?.FullName ?? rootOverride!,
-                    CurrentLink = Directory.GetParent(rootOverride!)?.FullName ?? rootOverride!,
-                    VersionFolder = "manual",
-                };
-            }
-            else
-            {
-                location = SaveLocator.DiscoverDefault();
-            }
+                    Key = "manual",
+                    AccountId = "manual",
+                    DisplayName = "手动目录 · " + Path.GetFileName(rootOverride.TrimEnd(Path.DirectorySeparatorChar)),
+                    Location = new SaveLocation
+                    {
+                        ContainersRoot = Path.GetFullPath(rootOverride),
+                        PgsUserRoot = Directory.GetParent(rootOverride!)?.FullName ?? rootOverride!,
+                        CurrentLink = Directory.GetParent(rootOverride!)?.FullName ?? rootOverride!,
+                        VersionFolder = "manual",
+                    },
+                    ContainerCount = 0,
+                    TotalBytes = 0,
+                    LastModified = DateTimeOffset.Now,
+                    GameRunning = false,
+                },
+            ];
+        }
 
-            if (location is null) return new LoadResult(null, CarCatalog.Empty, []);
+        Profiles.Clear();
+        foreach (var profile in profiles) Profiles.Add(profile);
 
-            var catalog = CarCatalog.LoadDefault();
-            return new LoadResult(location, catalog, LiveryLibrary.Scan(location, catalog));
-        });
+        _suppressReload = true;
+        SelectedProfile = Profiles.FirstOrDefault();
+        _suppressReload = false;
 
-        Items.Clear();
-        Selected = null;
-
-        if (result.Location is null)
+        if (SelectedProfile is null)
         {
             Busy = false;
-            Status = "未找到 FH6 存档，请确认游戏已运行过";
+            Status = "未找到 FH6 存档";
             return;
         }
 
-        SaveRoot = result.Location.ContainersRoot;
+        await LoadLiveryAsync(SelectedProfile);
+    }
+
+    public async Task RefreshAsync()
+    {
+        if (SelectedProfile is not null) await LoadLiveryAsync(SelectedProfile);
+    }
+
+    public async Task LoadLiveryAsync(SaveProfile profile)
+    {
+        Busy = true;
+        Status = $"正在扫描 {profile.DisplayName}…";
+        Items.Clear();
+        Selected = null;
+
+        var result = await Task.Run(() =>
+        {
+            var catalog = CarCatalog.LoadDefault();
+            return new LoadResult(catalog, LiveryLibrary.Scan(profile.Location, catalog));
+        });
+
         CarCatalogCount = result.Catalog.Count;
+        SaveRoot = profile.Location.ContainersRoot;
 
         foreach (var item in result.Liveries)
             Items.Add(new LiveryCard(item));
 
         var mismatched = Items.Count(i => i.Mismatch);
-        Status = $"涂装 {Items.Count} 个 · 车表 {CarCatalogCount} 条 · 存档 {result.Location.VersionFolder}" +
+        Status = $"{profile.DisplayName} · 涂装 {Items.Count} 个 · 车表 {CarCatalogCount} 条" +
                  (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
 
         Selected = Items.FirstOrDefault();
@@ -127,15 +166,34 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private async Task LoadThumbnailsAsync()
     {
-        foreach (var card in Items.ToList())
+        var cards = Items.ToList();
+        using var gate = new SemaphoreSlim(4);
+        var tasks = cards.Select(async card =>
         {
             var path = card.Item.ThumbnailPath;
-            if (path is null) continue;
-            card.Thumbnail = await Task.Run(() => ThumbnailLoader.Load(path));
-        }
+            if (path is null) return;
+
+            await gate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                var image = await Task.Run(() => ThumbnailLoader.Load(path)).ConfigureAwait(false);
+                if (image is null) return;
+
+                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                {
+                    card.Thumbnail = image;
+                });
+            }
+            finally
+            {
+                gate.Release();
+            }
+        });
+
+        await Task.WhenAll(tasks);
     }
 
-    private sealed record LoadResult(SaveLocation? Location, CarCatalog Catalog, IReadOnlyList<LiveryItem> Liveries);
+    private sealed record LoadResult(CarCatalog Catalog, IReadOnlyList<LiveryItem> Liveries);
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FH6Manager.Core.Backup;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
 using FH6Manager.Core.Livery;
@@ -32,6 +33,8 @@ internal static class Program
                 "roundtrip" => RoundTrip(rest),
                 "liveries" => Liveries(rest),
                 "export" => Export(rest),
+                "profiles" => Profiles(rest),
+                "backup" => Backup(rest),
                 _ => Help(),
             };
         }
@@ -58,6 +61,9 @@ FH6 Manager CLI — M0（只读）
                                列出玩家涂装（排除 BaseLivery / SoulBoundLivery）
   export <dir> [--only <容器名>] [--root <dir>]
                                把涂装导出为 .fh6livery 包（原样保留载荷）
+  profiles                     列出本机所有存档配置及备份状态
+  backup [verify|restore] [--profile <key>] [--target <dir>] [--yes]
+                               单槽位备份：创建/校验/恢复（覆盖上一次）
 """);
         return 0;
     }
@@ -313,6 +319,103 @@ FH6 Manager CLI — M0（只读）
         Console.WriteLine("  " + HexPreview(data, 40));
     }
 
+
+
+    private static int Profiles(string[] args)
+    {
+        var profiles = SaveProfiles.DiscoverAll();
+        if (profiles.Count == 0)
+        {
+            Console.WriteLine("未发现存档。");
+            return 1;
+        }
+
+        var service = new BackupService();
+        foreach (var profile in profiles)
+        {
+            var backup = service.Get(profile.Key);
+            Console.WriteLine(profile.Key);
+            Console.WriteLine($"  账号 {profile.AccountId} · 存档 v{profile.Location.VersionFolder} · 容器 {profile.ContainerCount} · {profile.SizeText}");
+            Console.WriteLine($"  SaveVersion {profile.Location.SaveVersion}  最近写入 {profile.LastModified.ToLocalTime():yyyy-MM-dd HH:mm}  游戏运行 {(profile.GameRunning ? "是" : "否")}");
+            Console.WriteLine(backup is null
+                ? "  备份: 无"
+                : $"  备份: {backup.Manifest.CreatedAt:yyyy-MM-dd HH:mm} · {backup.Manifest.FileCount} 文件 · {backup.Manifest.TotalBytes / 1024.0 / 1024:0.0} MB\n        {backup.Directory}");
+            Console.WriteLine();
+        }
+
+        return 0;
+    }
+
+    private static int Backup(string[] args)
+    {
+        var action = args.Length > 0 && (args[0] is "verify" or "restore") ? args[0] : "create";
+        var rest = action == "create" ? args : args[1..];
+
+        var profiles = SaveProfiles.DiscoverAll();
+        if (profiles.Count == 0)
+        {
+            Console.Error.WriteLine("未发现存档。");
+            return 1;
+        }
+
+        var key = GetOption(rest, "--profile");
+        var profile = string.IsNullOrWhiteSpace(key)
+            ? profiles.Count == 1 ? profiles[0] : null
+            : profiles.FirstOrDefault(p => p.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+
+        if (profile is null)
+        {
+            Console.Error.WriteLine("请用 --profile 指定存档：");
+            foreach (var p in profiles) Console.Error.WriteLine("  " + p.Key);
+            return 1;
+        }
+
+        var target = GetOption(rest, "--target");
+        if (!string.IsNullOrWhiteSpace(target))
+            profile = profile with
+            {
+                Location = profile.Location with { ContainersRoot = Path.GetFullPath(target) },
+            };
+
+        var service = new BackupService();
+        try
+        {
+            switch (action)
+            {
+                case "create":
+                {
+                    var summary = service.Create(profile, m => Console.WriteLine("  " + m));
+                    Console.WriteLine($"备份完成 → {summary.Directory}");
+                    Console.WriteLine($"  {summary.Manifest.FileCount} 个文件 · {summary.Manifest.TotalBytes / 1024.0 / 1024:0.0} MB · 指纹 {summary.Manifest.Fingerprint}");
+                    Console.WriteLine($"  校验: {service.Verify(profile.Key)}");
+                    return 0;
+                }
+
+                case "verify":
+                    Console.WriteLine(service.Get(profile.Key) is null ? "没有备份" : service.Verify(profile.Key).ToString());
+                    return 0;
+
+                case "restore":
+                    if (!rest.Contains("--yes"))
+                    {
+                        Console.Error.WriteLine("恢复会覆盖存档内容。确认后加 --yes。");
+                        return 1;
+                    }
+
+                    var result = service.Restore(profile, m => Console.WriteLine("  " + m));
+                    Console.WriteLine($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，校验 {result.Verified}");
+                    Console.WriteLine($"恢复前快照: {result.PreRestoreDirectory}");
+                    return 0;
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("失败: " + ex.Message);
+            return 1;
+        }
+
+        return 1;
+    }
 
     private static int Liveries(string[] args)
     {
