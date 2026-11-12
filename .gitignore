@@ -10,3 +10,8 @@ _testroot/
 _restore-zip/
 _restore-test/
 _export-backup/
+_exp/
+_exp2/
+_mixed/
+_import-test/
+_import-test2/

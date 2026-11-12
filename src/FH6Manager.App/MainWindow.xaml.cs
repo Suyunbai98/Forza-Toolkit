@@ -4,7 +4,9 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FH6Manager.App.ViewModels;
+using FH6Manager.Core.Cars;
 using FH6Manager.Core.Livery;
+using FH6Manager.Core.Save;
 using Microsoft.Win32;
 
 namespace FH6Manager.App;
@@ -22,6 +24,12 @@ public partial class MainWindow : Window
         {
             await _viewModel.InitializeAsync(App.RootOverride);
 
+            if (!string.IsNullOrWhiteSpace(App.ImportZipPath) && !string.IsNullOrWhiteSpace(App.ImportScreenshotPath))
+            {
+                await ShowImportScreenshotAsync(App.ImportZipPath!, App.ImportScreenshotPath!);
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.BackupScreenshotPath) && _viewModel.SelectedProfile is not null)
             {
                 await Task.Delay(300);
@@ -37,6 +45,18 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.ScreenshotPath))
                 await CaptureAndExitAsync(App.ScreenshotPath!);
         };
+    }
+
+    private async Task ShowImportScreenshotAsync(string zip, string png)
+    {
+        var catalog = CarCatalog.LoadDefault();
+        var read = LiveryArchive.Read(zip, catalog);
+        var window = new ImportPreviewWindow(read.Packages, read.Errors, catalog) { Owner = this };
+        window.Show();
+        await Task.Delay(900);
+        CaptureWindow(window, png);
+        window.Close();
+        Application.Current.Shutdown();
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
@@ -58,6 +78,108 @@ public partial class MainWindow : Window
         _ = _viewModel.RefreshAsync();
     }
 
+    private async void OnImportClick(object sender, RoutedEventArgs e)
+    {
+        var profile = _viewModel.SelectedProfile;
+        if (profile is null)
+        {
+            MessageBox.Show(this, "没有可用的存档配置。", "导入", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dialog = new OpenFileDialog
+        {
+            Title = "选择涂装压缩包",
+            Filter = "涂装压缩包 (*.zip)|*.zip|所有文件 (*.*)|*.*",
+            Multiselect = true,
+        };
+
+        if (dialog.ShowDialog(this) != true) return;
+
+        var catalog = CarCatalog.LoadDefault();
+        var packages = new List<LiveryPackage>();
+        var errors = new List<string>();
+
+        foreach (var file in dialog.FileNames)
+        {
+            var read = LiveryArchive.Read(file, catalog);
+            packages.AddRange(read.Packages);
+            errors.AddRange(read.Errors);
+        }
+
+        if (packages.Count == 0)
+        {
+            var detail = errors.Count > 0 ? "\n\n" + string.Join("\n", errors.Take(6)) : string.Empty;
+            MessageBox.Show(this, "未读取到涂装。" + detail, "导入", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var preview = new ImportPreviewWindow(packages, errors, catalog) { Owner = this };
+        if (preview.ShowDialog() != true) return;
+
+        if (SaveLocator.IsGameRunning())
+        {
+            MessageBox.Show(this, "游戏正在运行，请先退出游戏再导入。", "导入", MessageBoxButton.OK, MessageBoxImage.Warning);
+            return;
+        }
+
+        var ok = 0;
+        var failed = new List<string>();
+
+        foreach (var item in preview.Items)
+        {
+            try
+            {
+                LiveryArchive.Import(item.Package, profile.Location);
+                ok++;
+            }
+            catch (Exception ex)
+            {
+                failed.Add($"{item.Package.FolderName}: {ex.Message}");
+            }
+        }
+
+        var message = $"导入完成：成功 {ok} 个";
+        if (failed.Count > 0) message += $"，失败 {failed.Count} 个\n\n{string.Join("\n", failed.Take(6))}";
+        if (errors.Count > 0) message += $"\n\n另有 {errors.Count} 个文件读取失败。";
+
+        MessageBox.Show(this, message, "导入", MessageBoxButton.OK, MessageBoxImage.Information);
+        _viewModel.Status = $"导入完成：成功 {ok} / {packages.Count}";
+        await _viewModel.RefreshAsync();
+    }
+
+    private void OnBatchExportClick(object sender, RoutedEventArgs e)
+    {
+        var selected = Cards.SelectedItems.OfType<LiveryCard>().Select(c => c.Item).ToList();
+        if (selected.Count == 0)
+        {
+            var single = _viewModel.Selected?.Item;
+            if (single is null)
+            {
+                MessageBox.Show(this, "请先在列表中选择要导出的涂装（可按住 Ctrl / Shift 多选）。",
+                    "批量导出", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            selected.Add(single);
+        }
+
+        var folder = new OpenFolderDialog { Title = "选择导出目录" };
+        if (folder.ShowDialog(this) != true) return;
+
+        try
+        {
+            var written = LiveryArchive.ExportMany(selected, folder.FolderName);
+            _viewModel.Status = $"已导出 {written.Count} 个涂装 → {folder.FolderName}";
+            MessageBox.Show(this, $"导出完成：{written.Count} 个压缩包\n{folder.FolderName}",
+                "批量导出", MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)
     {
         var path = _viewModel.Selected?.DirectoryPath;
@@ -72,9 +194,9 @@ public partial class MainWindow : Window
 
         var dialog = new SaveFileDialog
         {
-            Title = "导出涂装包",
-            Filter = "FH6 涂装包 (*.fh6livery)|*.fh6livery",
-            FileName = LiveryExport.SuggestFileName(card.Item),
+            Title = "导出涂装压缩包",
+            Filter = "涂装压缩包 (*.zip)|*.zip",
+            FileName = LiveryArchive.SuggestFileName(card.Item),
             AddExtension = true,
             OverwritePrompt = true,
         };
@@ -83,8 +205,9 @@ public partial class MainWindow : Window
 
         try
         {
-            var result = LiveryExport.Export(card.Item, dialog.FileName);
-            _viewModel.Status = $"已导出 {Path.GetFileName(result.FilePath)}（{result.Bytes / 1024.0:0.0} KB）";
+            var path = LiveryArchive.Export(card.Item, dialog.FileName);
+            var size = new FileInfo(path).Length;
+            _viewModel.Status = $"已导出 {Path.GetFileName(path)}（{size / 1024.0:0.0} KB）";
         }
         catch (Exception ex)
         {

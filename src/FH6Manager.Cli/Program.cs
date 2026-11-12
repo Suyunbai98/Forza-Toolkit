@@ -33,6 +33,7 @@ internal static class Program
                 "roundtrip" => RoundTrip(rest),
                 "liveries" => Liveries(rest),
                 "export" => Export(rest),
+                "import" => Import(rest),
                 "profiles" => Profiles(rest),
                 "backup" => Backup(rest),
                 _ => Help(),
@@ -60,7 +61,8 @@ FH6 Manager CLI — M0（只读）
   liveries [--json] [--out <file>] [--root <dir>]
                                列出玩家涂装（排除 BaseLivery / SoulBoundLivery）
   export <dir> [--only <容器名>] [--root <dir>]
-                               把涂装导出为 .fh6livery 包（原样保留载荷）
+                               批量导出涂装压缩包（每个 zip 只含一个涂装目录）
+  import <zip…> [--dry-run]    读取并导入涂装压缩包（先预览、再写入）
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）
@@ -505,10 +507,8 @@ FH6 Manager CLI — M0（只读）
         }
 
         var outDir = Path.GetFullPath(GetOption(args, "--out") ?? DefaultOutDir(args) ?? "_export");
-
         var only = GetOption(args, "--only");
-        var catalog = CarCatalog.LoadDefault();
-        var items = LiveryLibrary.Scan(location, catalog);
+        var items = LiveryLibrary.Scan(location, CarCatalog.LoadDefault());
         if (!string.IsNullOrWhiteSpace(only))
             items = items.Where(i => i.ContainerName.Contains(only, StringComparison.OrdinalIgnoreCase)).ToList();
 
@@ -518,25 +518,89 @@ FH6 Manager CLI — M0（只读）
             return 1;
         }
 
-        Directory.CreateDirectory(outDir);
-        var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        foreach (var item in items)
-        {
-            var fileName = LiveryExport.SuggestFileName(item);
-            var target = Path.Combine(outDir, fileName);
-            var n = 1;
-            while (used.Contains(target) || File.Exists(target))
-                target = Path.Combine(outDir, Path.GetFileNameWithoutExtension(fileName) + $"_{n++}" + LiveryExport.Extension);
-
-            used.Add(target);
-            var result = LiveryExport.Export(item, target);
-            Console.WriteLine($"导出 {result.FilePath}  ({FormatBytes(result.Bytes)})  sha256={result.Sha256[..16]}");
-        }
+        foreach (var path in LiveryArchive.ExportMany(items, outDir))
+            Console.WriteLine($"导出 {path}  ({FormatBytes(new FileInfo(path).Length)})");
 
         Console.WriteLine($"共 {items.Count} 个 → {outDir}");
         return 0;
     }
+
+    private static int Import(string[] args)
+    {
+        var location = ResolveLocation(args, out var error);
+        if (location is null)
+        {
+            Console.Error.WriteLine(error);
+            return 1;
+        }
+
+        var zips = CollectPositionals(args, ["--root"]);
+        if (zips.Count == 0)
+        {
+            Console.Error.WriteLine("用法: import <涂装.zip…> [--dry-run] [--root <存档目录>]");
+            return 1;
+        }
+
+        var catalog = CarCatalog.LoadDefault();
+        var packages = new List<LiveryPackage>();
+        var failures = new List<string>();
+
+        foreach (var zip in zips)
+        {
+            if (!File.Exists(zip))
+            {
+                failures.Add($"{Path.GetFileName(zip)}: 文件不存在");
+                continue;
+            }
+
+            var read = LiveryArchive.Read(zip, catalog);
+            packages.AddRange(read.Packages);
+            failures.AddRange(read.Errors);
+
+            foreach (var pkg in read.Packages)
+                Console.WriteLine($"读取成功: {pkg.FolderName}  车 {pkg.CarId}  «{pkg.DisplayTitle}»  {pkg.Author}");
+        }
+
+        foreach (var failure in failures)
+            Console.Error.WriteLine("读取失败: " + failure);
+
+        if (packages.Count == 0)
+        {
+            Console.Error.WriteLine("未读取到涂装");
+            return 1;
+        }
+
+        if (args.Contains("--dry-run"))
+        {
+            Console.WriteLine($"预览完成：可导入 {packages.Count} 个，失败 {failures.Count} 个（未写入）");
+            return 0;
+        }
+
+        if (location.GameRunning || SaveLocator.IsGameRunning())
+        {
+            Console.Error.WriteLine("游戏正在运行，请先退出游戏再导入。");
+            return 1;
+        }
+
+        var ok = 0;
+        foreach (var pkg in packages)
+        {
+            try
+            {
+                var result = LiveryArchive.Import(pkg, location);
+                ok++;
+                Console.WriteLine($"导入成功: {result.FolderName}  ({FormatBytes(result.Bytes)})");
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"导入失败: {pkg.FolderName}: {ex.Message}");
+            }
+        }
+
+        Console.WriteLine($"完成：成功 {ok} / {packages.Count}，读取失败 {failures.Count}");
+        return ok == packages.Count && failures.Count == 0 ? 0 : 0;
+    }
+
 
     private static string? GetOption(string[] args, string name)
     {
@@ -553,6 +617,24 @@ FH6 Manager CLI — M0（只读）
         }
 
         return null;
+    }
+
+    private static List<string> CollectPositionals(string[] args, string[] valueOptions)
+    {
+        var list = new List<string>();
+        for (var i = 0; i < args.Length; i++)
+        {
+            var a = args[i];
+            if (a.StartsWith("--"))
+            {
+                if (valueOptions.Contains(a)) i++;
+                continue;
+            }
+
+            list.Add(a);
+        }
+
+        return list;
     }
 
     private static int RoundTrip(string[] args)

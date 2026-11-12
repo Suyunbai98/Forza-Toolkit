@@ -1,0 +1,168 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using System.Text;
+using FH6Manager.Core.Cars;
+using FH6Manager.Core.Codecs;
+using FH6Manager.Core.Livery;
+using FH6Manager.Core.Save;
+using Xunit;
+
+namespace FH6Manager.Core.Tests;
+
+public sealed class LiveryArchiveTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "fh6lv_" + Guid.NewGuid().ToString("N"));
+
+    private static byte[] BuildPayload(int car)
+    {
+        var ms = new MemoryStream();
+        ms.Write(Encoding.ASCII.GetBytes("vlrc"));
+        ms.Write(BitConverter.GetBytes(2u));
+        ms.Write(BitConverter.GetBytes(1u));
+        ms.Write(BitConverter.GetBytes(0u));
+        ms.Write(BitConverter.GetBytes((uint)car));
+        ms.Write(BitConverter.GetBytes(0u));
+        ms.Write(new byte[2]);
+
+        ms.Write(Encoding.ASCII.GetBytes("yrvl"));
+        ms.Write(BitConverter.GetBytes(4));
+        ms.Write(new byte[4]);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildHeader(string title, string author)
+    {
+        var ms = new MemoryStream();
+        void U32(uint v) => ms.Write(BitConverter.GetBytes(v));
+        void U16(ushort v) => ms.Write(BitConverter.GetBytes(v));
+        void Str(string s) { U32((uint)s.Length); ms.Write(Encoding.Unicode.GetBytes(s)); }
+
+        U32(7);
+        Str(title);
+        U32(0);
+        U16(2026); U16(1); U16(0); U16(2); U16(3); U16(4); U16(0); U16(0);
+        U32(1);
+        ms.Write(new byte[6]);
+        U16(9);
+        Str(author);
+        ms.Write(new byte[8]);
+        return ms.ToArray();
+    }
+
+    private string CreateContainer(string name, int car)
+    {
+        var dir = Path.Combine(_root, "saveA", name);
+        Directory.CreateDirectory(dir);
+        File.WriteAllBytes(Path.Combine(dir, "C_livery"), LiveryCodec.EncodeEnvelope(BuildPayload(car)));
+        File.WriteAllBytes(Path.Combine(dir, "header"), BuildHeader("Test Livery", "Tester"));
+        File.WriteAllBytes(Path.Combine(dir, "bigThumb.webp"), [1, 2, 3]);
+        return dir;
+    }
+
+    [Fact]
+    public void ExportThenReadRoundTrips()
+    {
+        var name = "Livery_0123_20260102030405";
+        var dir = CreateContainer(name, 123);
+
+        Assert.True(LiveryLibrary.TryRead(dir, CarCatalog.Empty, out var item, out var readError), readError);
+
+        var zip = Path.Combine(_root, "out", "livery.zip");
+        LiveryArchive.Export(item, zip);
+
+        using (var archive = ZipFile.OpenRead(zip))
+        {
+            var names = archive.Entries.Select(e => e.FullName).ToList();
+            Assert.Contains(name + "/C_livery", names);
+            Assert.Contains(name + "/header", names);
+            Assert.All(names, n => Assert.StartsWith(name + "/", n));
+        }
+
+        var read = LiveryArchive.Read(zip);
+        Assert.Empty(read.Errors);
+        var package = Assert.Single(read.Packages);
+        Assert.Equal(name, package.FolderName);
+        Assert.Equal(123, package.CarId);
+        Assert.Equal("Test Livery", package.Title);
+        Assert.Equal("Tester", package.Author);
+        Assert.NotNull(package.ThumbnailBytes);
+    }
+
+    [Fact]
+    public void ImportWritesContainerThatCanBeReadBack()
+    {
+        var name = "Livery_0123_20260102030405";
+        var dir = CreateContainer(name, 123);
+        Assert.True(LiveryLibrary.TryRead(dir, CarCatalog.Empty, out var item, out _));
+
+        var zip = Path.Combine(_root, "out", "livery.zip");
+        LiveryArchive.Export(item, zip);
+        var package = LiveryArchive.Read(zip).Packages.Single();
+
+        var targetRoot = Path.Combine(_root, "saveB");
+        Directory.CreateDirectory(targetRoot);
+        var result = LiveryArchive.Import(package,
+            new SaveLocation
+            {
+                ContainersRoot = targetRoot,
+                PgsUserRoot = targetRoot,
+                CurrentLink = targetRoot,
+                VersionFolder = "1",
+            });
+
+        Assert.True(Directory.Exists(Path.Combine(targetRoot, name)));
+        Assert.Equal(3, result.FilesWritten);
+        Assert.True(LiveryLibrary.TryRead(Path.Combine(targetRoot, name), CarCatalog.Empty, out var imported, out _));
+        Assert.Equal(123, imported.CarId);
+        Assert.Equal(new byte[] { 1, 2, 3 }, File.ReadAllBytes(Path.Combine(targetRoot, name, "bigThumb.webp")));
+    }
+
+    [Fact]
+    public void RejectsInvalidFolderName()
+    {
+        var zip = Path.Combine(_root, "bad.zip");
+        Directory.CreateDirectory(_root);
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            var entry = archive.CreateEntry("Livery_123_20260102030405/C_livery");
+            using var s = entry.Open();
+            s.Write(BuildPayload(123));
+        }
+
+        var read = LiveryArchive.Read(zip);
+        Assert.Empty(read.Packages);
+        Assert.Single(read.Errors);
+    }
+
+    [Fact]
+    public void RejectsMissingPayload()
+    {
+        var zip = Path.Combine(_root, "bad2.zip");
+        Directory.CreateDirectory(_root);
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            archive.CreateEntry("Livery_0123_20260102030405/header");
+        }
+
+        var read = LiveryArchive.Read(zip);
+        Assert.Empty(read.Packages);
+        Assert.Contains("C_livery", read.Errors.Single());
+    }
+
+    [Fact]
+    public void BrokenZipDoesNotThrow()
+    {
+        var zip = Path.Combine(_root, "broken.zip");
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(zip, "not a zip");
+
+        var read = LiveryArchive.Read(zip);
+        Assert.Empty(read.Packages);
+        Assert.Single(read.Errors);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+}

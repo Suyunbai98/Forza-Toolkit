@@ -36,15 +36,30 @@ dotnet run --project src/FH6Manager.Cli -- liveries     # 命令行列表
 dotnet run --project src/FH6Manager.Cli -- export _export   # 批量导出 .fh6livery
 ```
 
-导出包 `.fh6livery`（zip）：
+导出包（zip，只含一个涂装目录）：
 
 ```
-meta.json       车号/标题/作者/时间/校验和/导出时间
-C_livery.bin    原始信封字节（导入时直接复制，无需重编码）
-header.bin      原始 header 字节
-preview.webp    游戏缩略图（可选）
+Livery_2175_20261018175530/
+  C_livery
+  header
+  bigThumb.webp
 ```
 
+## 涂装导入 / 导出
+
+- **导出**：单个（详情页）或批量（列表多选 → 批量导出），每个 zip 只包含一个 `Livery_四位数编号_时间戳/` 目录及其文件，不含说明、清单等任何额外内容
+- **导入**：选择一个或多个 zip → 先读取校验（目录名格式、`C_livery` 可解析、`header` 存在、车号可读）→ 弹预览框 → 确认后写入
+  - 全部失败：提示「未读取到涂装」并列出原因
+  - 部分失败：预览成功的涂装，红色面板列出失败文件，其余可正常导入
+- **写入**：解压到临时目录 → 解析校验 → 原子替换到 `ContainersRoot/<涂装目录>`；同名覆盖；游戏运行中阻止导入
+- **批量导出**：`Ctrl/Shift` 多选卡片 → 批量导出 → 选择目录，每个涂装一个 zip
+
+```bash
+dotnet run --project src/FH6Manager.Cli -- export _export          # 导出全部
+dotnet run --project src/FH6Manager.Cli -- export _export --only 2175
+dotnet run --project src/FH6Manager.Cli -- import a.zip b.zip --dry-run
+dotnet run --project src/FH6Manager.Cli -- import a.zip
+```
 ## 备份中心
 
 - **单槽位压缩包**：每个存档配置只保留最近一次备份 `<存档键>.zip`，再次备份覆盖（不再生成目录副本）。

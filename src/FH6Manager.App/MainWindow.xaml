@@ -60,6 +60,10 @@
             </Grid>
           </Border>
 
+          <Button Content="导入" Click="OnImportClick" Margin="10,0,0,0" Width="60" Height="36"
+                  Background="#E4002B" Foreground="White" BorderThickness="0"/>
+          <Button Content="批量导出" Click="OnBatchExportClick" Margin="8,0,0,0" Width="78" Height="36"
+                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
           <Button Content="刷新" Click="OnRefreshClick" Margin="10,0,0,0" Width="62" Height="36"
                   Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
           <Button Content="备份" Click="OnBackupClick" Margin="8,0,0,0" Width="68" Height="36"
@@ -76,6 +80,7 @@
       </Grid.ColumnDefinitions>
 
       <ListBox Grid.Column="0" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
+               SelectionMode="Extended"
                Background="Transparent" BorderThickness="0" Padding="20,20,4,20"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                ScrollViewer.VerticalScrollBarVisibility="Auto">
