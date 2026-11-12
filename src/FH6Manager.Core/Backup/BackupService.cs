@@ -34,8 +34,15 @@ public sealed class BackupService
 
     public string Root { get; }
 
-    public static string DefaultRoot =>
-        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FH6Manager", "Backups");
+    public static string DefaultRoot
+    {
+        get
+        {
+            var custom = Environment.GetEnvironmentVariable("FH6_BACKUP_ROOT");
+            if (!string.IsNullOrWhiteSpace(custom)) return custom;
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FH6Manager", "Backups");
+        }
+    }
 
     public string ArchivePath(string profileKey) => Path.Combine(Root, Sanitize(profileKey) + ".zip");
 
@@ -112,7 +119,7 @@ public sealed class BackupService
             if (!verification.Ok)
                 throw new InvalidDataException($"新备份校验失败：{verification}");
 
-            File.Move(temp, destination, overwrite: true);
+            ReplaceArchive(temp, destination);
 
             if (!profile.Key.EndsWith(".prerestore", StringComparison.OrdinalIgnoreCase))
             {
@@ -136,6 +143,27 @@ public sealed class BackupService
         {
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
             throw;
+        }
+    }
+
+    /// <summary>替换旧备份；文件被 7-Zip / 预览器等占用时重试，仍失败给出可读提示。</summary>
+    private static void ReplaceArchive(string temp, string destination)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Move(temp, destination, overwrite: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt >= 5)
+                    throw new IOException(
+                        "备份文件被其他程序占用（例如 7-Zip、资源管理器预览窗格）。请关闭后重试；原有备份未被修改。", ex);
+
+                Thread.Sleep(400);
+            }
         }
     }
 
