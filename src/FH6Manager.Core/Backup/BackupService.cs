@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
@@ -6,12 +7,16 @@ using System.Text.Json;
 namespace FH6Manager.Core.Backup;
 
 /// <summary>
-/// 单槽位备份：每个存档配置只保留最近一次备份，新备份通过“暂存 → 全量校验 → 原子替换”覆盖旧备份。
-/// 旧备份在新备份校验通过前不会删除；备份失败时保持原样。
+/// 单槽位备份（zip 压缩包）：每个存档配置只保留最近一次备份。
+/// 写入流程：暂存 zip → 从 zip 重新计算哈希校验 → 原子替换旧 zip。
+/// 恢复后逐文件比对哈希，保证与备份逐字节一致。
 /// </summary>
 public sealed class BackupService
 {
     public const string Schema = "fh6.backup/1";
+    public const string ManifestEntry = "manifest.json";
+    public const string FilesPrefix = "files/";
+    public const string PlatformPrefix = "platform/";
     public const string RestoreReadmeName = "README-恢复说明.txt";
 
     private static readonly JsonSerializerOptions Json = new()
@@ -28,19 +33,19 @@ public sealed class BackupService
     public static string DefaultRoot =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FH6Manager", "Backups");
 
-    public string DirectoryFor(string profileKey) => Path.Combine(Root, Sanitize(profileKey));
-    public string FilesDirectoryFor(string profileKey) => Path.Combine(DirectoryFor(profileKey), "files");
+    public string ArchivePath(string profileKey) => Path.Combine(Root, Sanitize(profileKey) + ".zip");
 
     public BackupSummary? Get(string profileKey)
     {
-        var dir = DirectoryFor(profileKey);
-        var manifestPath = Path.Combine(dir, "manifest.json");
-        if (!File.Exists(manifestPath)) return null;
+        var path = ArchivePath(profileKey);
+        if (!File.Exists(path)) return null;
 
         try
         {
-            var manifest = JsonSerializer.Deserialize<BackupManifest>(File.ReadAllText(manifestPath), Json);
-            return manifest is null ? null : new BackupSummary(profileKey, dir, manifest, true);
+            using var zip = ZipFile.OpenRead(path);
+            var manifest = ReadManifest(zip);
+            if (manifest is null) return null;
+            return new BackupSummary(profileKey, path, new FileInfo(path).Length, manifest);
         }
         catch (Exception)
         {
@@ -50,150 +55,154 @@ public sealed class BackupService
 
     public BackupSummary Create(SaveProfile profile, Action<string>? progress = null)
     {
-        var dest = DirectoryFor(profile.Key);
-        var staging = dest + ".new-" + Guid.NewGuid().ToString("N")[..8];
-        var stagingFiles = Path.Combine(staging, "files");
-
-        Directory.CreateDirectory(stagingFiles);
+        Directory.CreateDirectory(Root);
+        var destination = ArchivePath(profile.Key);
+        var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
 
         try
         {
-            var entries = new List<BackupFileEntry>();
+            var files = EnumerateRelativeFiles(profile.Location.ContainersRoot)
+                .Select(rel => (Relative: rel, Full: Path.Combine(profile.Location.ContainersRoot, rel)))
+                .ToList();
+
+            // 第一遍：计算哈希
+            var entries = new List<BackupFileEntry>(files.Count);
             long total = 0;
             var n = 0;
-
-            foreach (var file in EnumerateRelativeFiles(profile.Location.ContainersRoot))
+            foreach (var (relative, full) in files)
             {
-                var source = Path.Combine(profile.Location.ContainersRoot, file);
-                var target = Path.Combine(stagingFiles, file);
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                File.Copy(source, target, overwrite: true);
-
-                var hash = HashFile(target);
-                entries.Add(new BackupFileEntry(file.Replace('\\', '/'), new FileInfo(target).Length, hash));
-                total += new FileInfo(target).Length;
-                if (++n % 25 == 0) progress?.Invoke($"复制 {n} 个文件…");
+                var length = new FileInfo(full).Length;
+                entries.Add(new BackupFileEntry(relative.Replace('\\', '/'), length, HashFile(full)));
+                total += length;
+                if (++n % 50 == 0) progress?.Invoke($"校验 {n}/{files.Count} 个文件…");
             }
 
-            CopyPlatformMetadata(profile.Location.PgsUserRoot, staging);
-
-            var fingerprint = Fingerprint(entries);
             var manifest = new BackupManifest(
-                Schema,
-                profile.Key,
-                profile.AccountId,
-                profile.Location.SaveVersion,
-                profile.Location.VersionFolder,
-                entries.Count,
-                total,
-                DateTimeOffset.Now,
-                fingerprint,
-                entries);
+                Schema, profile.Key, profile.AccountId, profile.Location.SaveVersion,
+                profile.Location.VersionFolder, entries.Count, total, DateTimeOffset.Now,
+                Fingerprint(entries), entries);
 
-            File.WriteAllText(Path.Combine(staging, "manifest.json"),
-                JsonSerializer.Serialize(manifest, Json), new UTF8Encoding(false));
-            File.WriteAllText(Path.Combine(staging, RestoreReadmeName),
-                BuildRestoreReadme(profile, manifest), new UTF8Encoding(false));
+            // 第二遍：写压缩包
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+            {
+                WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
+                WriteEntry(zip, RestoreReadmeName, Encoding.UTF8.GetBytes(BuildRestoreReadme(profile, manifest)));
 
-            // 校验通过才替换旧备份
-            progress?.Invoke("校验新备份…");
-            var verification = VerifyDirectory(stagingFiles, manifest);
+                var written = 0;
+                foreach (var (relative, full) in files)
+                {
+                    var entry = zip.CreateEntry(FilesPrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
+                    using var entryStream = entry.Open();
+                    using var fileStream = File.OpenRead(full);
+                    fileStream.CopyTo(entryStream);
+                    if (++written % 50 == 0) progress?.Invoke($"打包 {written}/{files.Count} 个文件…");
+                }
+
+                CopyPlatformMetadata(profile.Location.PgsUserRoot, zip);
+            }
+
+            progress?.Invoke("校验压缩包…");
+            var verification = VerifyArchive(temp, manifest);
             if (!verification.Ok)
                 throw new InvalidDataException($"新备份校验失败：{verification}");
 
-            if (Directory.Exists(dest))
-            {
-                var old = dest + ".old-" + Guid.NewGuid().ToString("N")[..8];
-                Directory.Move(dest, old);
-                try
-                {
-                    Directory.Move(staging, dest);
-                }
-                catch
-                {
-                    Directory.Move(old, dest);
-                    throw;
-                }
+            File.Move(temp, destination, overwrite: true);
 
-                try { Directory.Delete(old, recursive: true); } catch { /* 旧备份清理失败不影响结果 */ }
-            }
-            else
-            {
-                Directory.CreateDirectory(Root);
-                Directory.Move(staging, dest);
-            }
-
-            // 主备份成功后，上一次恢复留下的“恢复前快照”已冗余，清掉省空间
             if (!profile.Key.EndsWith(".prerestore", StringComparison.OrdinalIgnoreCase))
             {
-                var stale = DirectoryFor(profile.Key + ".prerestore");
-                if (Directory.Exists(stale))
+                var stale = ArchivePath(profile.Key + ".prerestore");
+                if (File.Exists(stale))
                 {
-                    try { Directory.Delete(stale, recursive: true); } catch { /* 忽略 */ }
+                    try { File.Delete(stale); } catch { /* 忽略 */ }
                 }
+            }
+
+            var legacy = Path.Combine(Root, Sanitize(profile.Key));
+            if (Directory.Exists(legacy))
+            {
+                try { Directory.Delete(legacy, recursive: true); } catch { /* 忽略 */ }
             }
 
             progress?.Invoke($"完成：{entries.Count} 个文件 / {total / 1024.0 / 1024:0.0} MB");
-            return new BackupSummary(profile.Key, dest, manifest, true);
+            return new BackupSummary(profile.Key, destination, new FileInfo(destination).Length, manifest);
         }
         catch
         {
-            try { if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true); } catch { }
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
             throw;
+        }
+    }
+
+    private static BackupVerification VerifyArchive(string archivePath, BackupManifest manifest)
+    {
+        try
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            return VerifyZip(zip, manifest);
+        }
+        catch (Exception ex)
+        {
+            return new BackupVerification(false, manifest.Files.Count, 0, 0, [ex.Message]);
         }
     }
 
     public BackupVerification Verify(string profileKey)
     {
-        var summary = Get(profileKey);
-        if (summary is null) return new BackupVerification(false, 0, 0, 0, ["备份不存在或 manifest 损坏"]);
+        var path = ArchivePath(profileKey);
+        if (!File.Exists(path)) return new BackupVerification(false, 0, 0, 0, ["备份不存在"]);
 
-        return VerifyDirectory(FilesDirectoryFor(profileKey), summary.Manifest);
+        try
+        {
+            using var zip = ZipFile.OpenRead(path);
+            var manifest = ReadManifest(zip);
+            if (manifest is null) return new BackupVerification(false, 0, 0, 0, ["manifest 损坏"]);
+            return VerifyZip(zip, manifest);
+        }
+        catch (Exception ex)
+        {
+            return new BackupVerification(false, 0, 0, 0, [ex.Message]);
+        }
     }
 
-    /// <summary>把备份镜像写回存档目录；写之前自动把当前状态快照到 &lt;key&gt;.prerestore。</summary>
+    /// <summary>
+    /// 把压缩包解到存档目录（镜像：多余文件会被删除），恢复后逐文件哈希比对，
+    /// 只有与备份逐字节一致才算成功。
+    /// </summary>
     public RestoreResult Restore(SaveProfile profile, Action<string>? progress = null)
     {
         if (profile.GameRunning)
             throw new InvalidOperationException("游戏正在运行，已阻止恢复。请先退出游戏。");
 
-        var summary = Get(profile.Key) ?? throw new InvalidOperationException("没有可用的备份");
-        var verification = Verify(profile.Key);
-        if (!verification.Ok) throw new InvalidDataException($"备份校验失败：{verification}");
+        var archive = ArchivePath(profile.Key);
+        if (!File.Exists(archive)) throw new InvalidOperationException("没有可用的备份");
 
-        // 恢复前快照当前状态（单槽位覆盖，避免磁盘翻倍）
-        progress?.Invoke("保存当前状态快照…");
-        var safetyKey = profile.Key + ".prerestore";
-        Create(new SaveProfile
+        BackupManifest manifest;
+        using (var check = ZipFile.OpenRead(archive))
         {
-            Key = safetyKey,
-            AccountId = profile.AccountId,
-            DisplayName = "恢复前自动快照",
-            Location = profile.Location,
-            ContainerCount = profile.ContainerCount,
-            TotalBytes = profile.TotalBytes,
-            LastModified = profile.LastModified,
-            GameRunning = false,
-        }, progress);
-
-        var source = FilesDirectoryFor(profile.Key);
-        var target = profile.Location.ContainersRoot;
-
-        var wanted = summary.Manifest.Files.Select(f => f.Path.Replace('/', '\\'))
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-        var copied = 0;
-        foreach (var file in summary.Manifest.Files)
-        {
-            var relative = file.Path.Replace('/', '\\');
-            var from = Path.Combine(source, relative);
-            var to = Path.Combine(target, relative);
-            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-            File.Copy(from, to, overwrite: true);
-            copied++;
+            manifest = ReadManifest(check) ?? throw new InvalidDataException("备份 manifest 损坏");
         }
 
-        // 镜像恢复：删除备份里没有的文件/目录
+        // 恢复前快照当前状态
+        progress?.Invoke("保存当前状态快照…");
+        Create(profile with { Key = profile.Key + ".prerestore" }, progress);
+
+        var target = profile.Location.ContainersRoot;
+        var wanted = manifest.Files.Select(f => f.Path.Replace('/', '\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var copied = 0;
+
+        using (var zip = ZipFile.OpenRead(archive))
+        {
+            foreach (var entry in manifest.Files)
+            {
+                var zipEntry = zip.GetEntry(FilesPrefix + entry.Path)
+                               ?? throw new InvalidDataException("备份缺少条目: " + entry.Path);
+                var to = Path.Combine(target, entry.Path.Replace('/', '\\'));
+                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+                zipEntry.ExtractToFile(to, overwrite: true);
+                copied++;
+            }
+        }
+
         var deleted = 0;
         foreach (var file in EnumerateRelativeFiles(target).ToList())
         {
@@ -204,15 +213,37 @@ public sealed class BackupService
 
         RemoveEmptyDirectories(target);
 
-        progress?.Invoke("校验恢复结果…");
-        var restored = VerifyDirectory(target, summary.Manifest);
-        if (!restored.Ok) throw new InvalidDataException($"恢复后校验失败：{restored}");
+        progress?.Invoke("比对恢复结果…");
+        var mismatched = 0;
+        foreach (var entry in manifest.Files)
+        {
+            var path = Path.Combine(target, entry.Path.Replace('/', '\\'));
+            if (!File.Exists(path) || !string.Equals(HashFile(path), entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                mismatched++;
+        }
 
-        return new RestoreResult(copied, deleted, restored.Checked,
-            DirectoryFor(safetyKey));
+        if (mismatched > 0)
+            throw new InvalidDataException($"恢复后有 {mismatched} 个文件与备份不一致");
+
+        return new RestoreResult(copied, deleted, manifest.Files.Count, ArchivePath(profile.Key + ".prerestore"));
     }
 
-    private static BackupVerification VerifyDirectory(string root, BackupManifest manifest)
+    /// <summary>把备份压缩包复制到指定目录（网盘/移动硬盘）。</summary>
+    public string Export(string profileKey, string destinationFile)
+    {
+        var source = ArchivePath(profileKey);
+        if (!File.Exists(source)) throw new InvalidOperationException("没有可导出的备份");
+
+        var full = Path.GetFullPath(destinationFile);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        if (string.Equals(full, Path.GetFullPath(source), StringComparison.OrdinalIgnoreCase))
+            return full;
+
+        File.Copy(source, full, overwrite: true);
+        return full;
+    }
+
+    private static BackupVerification VerifyZip(ZipArchive zip, BackupManifest manifest)
     {
         var missing = 0;
         var mismatched = 0;
@@ -220,8 +251,8 @@ public sealed class BackupService
 
         foreach (var entry in manifest.Files)
         {
-            var path = Path.Combine(root, entry.Path.Replace('/', '\\'));
-            if (!File.Exists(path))
+            var zipEntry = zip.GetEntry(FilesPrefix + entry.Path);
+            if (zipEntry is null)
             {
                 missing++;
                 if (errors.Count < 10) errors.Add("缺失: " + entry.Path);
@@ -230,7 +261,9 @@ public sealed class BackupService
 
             try
             {
-                if (!string.Equals(HashFile(path), entry.Sha256, StringComparison.OrdinalIgnoreCase))
+                using var stream = zipEntry.Open();
+                var hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+                if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     mismatched++;
                     if (errors.Count < 10) errors.Add("不一致: " + entry.Path);
@@ -246,26 +279,50 @@ public sealed class BackupService
         return new BackupVerification(missing == 0 && mismatched == 0, manifest.Files.Count, missing, mismatched, errors);
     }
 
+    private static BackupManifest? ReadManifest(ZipArchive zip)
+    {
+        var entry = zip.GetEntry(ManifestEntry);
+        if (entry is null) return null;
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return JsonSerializer.Deserialize<BackupManifest>(buffer.ToArray(), Json);
+    }
+
+    private static byte[]? ReadManifestBytes(string archivePath)
+    {
+        using var zip = ZipFile.OpenRead(archivePath);
+        var entry = zip.GetEntry(ManifestEntry);
+        if (entry is null) return null;
+        using var stream = entry.Open();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        return buffer.ToArray();
+    }
+
+    private static void WriteEntry(ZipArchive zip, string name, byte[] content)
+    {
+        var entry = zip.CreateEntry(name, CompressionLevel.Optimal);
+        using var stream = entry.Open();
+        stream.Write(content);
+    }
+
     private static IEnumerable<string> EnumerateRelativeFiles(string root)
     {
         foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
             yield return Path.GetRelativePath(root, file);
     }
 
-    private static void CopyPlatformMetadata(string pgsRoot, string staging)
+    private static void CopyPlatformMetadata(string pgsRoot, ZipArchive zip)
     {
         try
         {
-            var platform = Path.Combine(staging, "platform");
             foreach (var file in Directory.EnumerateFiles(pgsRoot, "*.json", SearchOption.TopDirectoryOnly))
-            {
-                Directory.CreateDirectory(platform);
-                File.Copy(file, Path.Combine(platform, Path.GetFileName(file)), overwrite: true);
-            }
+                WriteEntry(zip, PlatformPrefix + Path.GetFileName(file), File.ReadAllBytes(file));
         }
         catch (Exception)
         {
-            // 平台元数据只是诊断副本，失败不影响备份
+            // 诊断副本，失败不影响备份
         }
     }
 
@@ -321,15 +378,14 @@ SaveVersion: {manifest.SaveVersion}
 指纹     : {manifest.Fingerprint}
 
 手动恢复步骤（不依赖本工具）
-1. 完全退出游戏，并退出 Xbox 应用（避免云同步覆盖）。
-2. 打开存档目录：
+1. 完全退出游戏（Xbox 云存档会处理后续同步）。
+2. 用压缩软件打开本备份 zip，把 files 目录下的内容解压到：
    {profile.Location.ContainersRoot}
-3. 把本备份 files 目录下的所有内容复制进去，覆盖同名文件。
-4. 确认本机与云端状态：建议先断开网络，启动一次游戏确认存档正常，再联网。
-5. 如果游戏提示存档损坏或云端版本更新，请用 Xbox 应用恢复云端版本。
+   覆盖同名文件；备份里没有的容器请删除（恢复是镜像模式）。
+3. 启动游戏；如云端有更新版本，Xbox 应用会提示选择。
 
 注意
-- 本备份为“单槽位”备份：同一存档再次备份会覆盖它（写入前会完整校验）。
-- 平台元数据（*.json）保存在 platform 目录，仅作诊断参考，恢复时不需要复制。
+- 单槽位备份：同一存档再次备份会覆盖本压缩包。
+- platform 目录是平台元数据诊断副本，恢复时不需要。
 """;
 }

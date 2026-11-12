@@ -1,3 +1,4 @@
+using System.IO.Compression;
 using FH6Manager.Core.Backup;
 using FH6Manager.Core.Save;
 using Xunit;
@@ -41,27 +42,40 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
-    public void CreatesVerifiesAndOverwritesSingleSlot()
+    public void CreatesZipAndVerifies()
     {
-        var first = _service.Create(_profile);
+        var summary = _service.Create(_profile);
+
+        Assert.True(File.Exists(summary.ArchivePath));
+        Assert.EndsWith(".zip", summary.ArchivePath);
+        Assert.Equal(2, summary.Manifest.FileCount);
         Assert.True(_service.Verify("u_test").Ok);
-        Assert.Equal(2, first.Manifest.FileCount);
 
-        // 改写存档后再次备份：仍然只有一个槽位，且是新内容
-        File.WriteAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data"), [5, 5, 5]);
-        var second = _service.Create(_profile);
-
-        Assert.True(_service.Verify("u_test").Ok);
-        Assert.Single(Directory.GetDirectories(_service.Root));
-        Assert.Equal(second.Manifest.CreatedAt, _service.Get("u_test")!.Manifest.CreatedAt);
-
-        var backedUp = File.ReadAllBytes(Path.Combine(_service.FilesDirectoryFor("u_test"),
-            "Tuning_0001_20260101000000", "Data"));
-        Assert.Equal(new byte[] { 5, 5, 5 }, backedUp);
+        using var zip = ZipFile.OpenRead(summary.ArchivePath);
+        Assert.NotNull(zip.GetEntry("manifest.json"));
+        Assert.NotNull(zip.GetEntry("files/Tuning_0001_20260101000000/Data"));
+        Assert.NotNull(zip.GetEntry("README-恢复说明.txt"));
     }
 
     [Fact]
-    public void RestoreMirrorsFilesAndKeepsSafetySnapshot()
+    public void OverwriteKeepsSingleArchive()
+    {
+        _service.Create(_profile);
+        File.WriteAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data"), [5, 5, 5]);
+        var second = _service.Create(_profile);
+
+        Assert.Single(Directory.GetFiles(_service.Root, "*.zip"));
+        Assert.True(_service.Verify("u_test").Ok);
+
+        using var zip = ZipFile.OpenRead(second.ArchivePath);
+        using var stream = zip.GetEntry("files/Tuning_0001_20260101000000/Data")!.Open();
+        using var buffer = new MemoryStream();
+        stream.CopyTo(buffer);
+        Assert.Equal(new byte[] { 5, 5, 5 }, buffer.ToArray());
+    }
+
+    [Fact]
+    public void RestoreIsByteIdenticalAndMirrors()
     {
         _service.Create(_profile);
 
@@ -73,10 +87,10 @@ public sealed class BackupServiceTests : IDisposable
 
         Assert.Equal(2, result.Verified);
         Assert.Equal(1, result.Deleted);
-        Assert.True(File.Exists(Path.Combine(_save, "Tuning_0001_20260101000000", "Data")));
+        Assert.Equal(new byte[] { 1, 2, 3, 4 },
+            File.ReadAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data")));
         Assert.False(Directory.Exists(Path.Combine(_save, "Bogus")));
-        Assert.NotNull(result.PreRestoreDirectory);
-        Assert.True(Directory.Exists(result.PreRestoreDirectory));
+        Assert.True(File.Exists(result.PreRestoreArchive));
     }
 
     [Fact]
@@ -90,13 +104,30 @@ public sealed class BackupServiceTests : IDisposable
     [Fact]
     public void VerifyDetectsTampering()
     {
-        _service.Create(_profile);
-        File.WriteAllBytes(Path.Combine(_service.FilesDirectoryFor("u_test"),
-            "Tuning_0001_20260101000000", "Data"), [0, 0]);
+        var summary = _service.Create(_profile);
+
+        using (var zip = ZipFile.Open(summary.ArchivePath, ZipArchiveMode.Update))
+        {
+            zip.GetEntry("files/Tuning_0001_20260101000000/Data")!.Delete();
+            using var stream = zip.CreateEntry("files/Tuning_0001_20260101000000/Data").Open();
+            stream.Write(new byte[] { 0, 0 });
+        }
 
         var result = _service.Verify("u_test");
         Assert.False(result.Ok);
         Assert.Equal(1, result.Mismatched);
+    }
+
+    [Fact]
+    public void ExportCopiesArchive()
+    {
+        var summary = _service.Create(_profile);
+        var destination = Path.Combine(_root, "export", "backup.zip");
+
+        var path = _service.Export("u_test", destination);
+
+        Assert.True(File.Exists(path));
+        Assert.Equal(new FileInfo(summary.ArchivePath).Length, new FileInfo(path).Length);
     }
 
     public void Dispose()

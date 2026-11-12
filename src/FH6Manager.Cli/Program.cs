@@ -62,7 +62,7 @@ FH6 Manager CLI — M0（只读）
   export <dir> [--only <容器名>] [--root <dir>]
                                把涂装导出为 .fh6livery 包（原样保留载荷）
   profiles                     列出本机所有存档配置及备份状态
-  backup [verify|restore] [--profile <key>] [--target <dir>] [--yes]
+  backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）
 """);
         return 0;
@@ -339,7 +339,7 @@ FH6 Manager CLI — M0（只读）
             Console.WriteLine($"  SaveVersion {profile.Location.SaveVersion}  最近写入 {profile.LastModified.ToLocalTime():yyyy-MM-dd HH:mm}  游戏运行 {(profile.GameRunning ? "是" : "否")}");
             Console.WriteLine(backup is null
                 ? "  备份: 无"
-                : $"  备份: {backup.Manifest.CreatedAt:yyyy-MM-dd HH:mm} · {backup.Manifest.FileCount} 文件 · {backup.Manifest.TotalBytes / 1024.0 / 1024:0.0} MB\n        {backup.Directory}");
+                : $"  备份: {backup.Manifest.CreatedAt:yyyy-MM-dd HH:mm} · {backup.Manifest.FileCount} 文件 · {backup.Manifest.TotalBytes / 1024.0 / 1024:0.0} MB\n        {backup.ArchivePath}");
             Console.WriteLine();
         }
 
@@ -348,7 +348,7 @@ FH6 Manager CLI — M0（只读）
 
     private static int Backup(string[] args)
     {
-        var action = args.Length > 0 && (args[0] is "verify" or "restore") ? args[0] : "create";
+        var action = args.Length > 0 && (args[0] is "verify" or "restore" or "export") ? args[0] : "create";
         var rest = action == "create" ? args : args[1..];
 
         var profiles = SaveProfiles.DiscoverAll();
@@ -385,7 +385,7 @@ FH6 Manager CLI — M0（只读）
                 case "create":
                 {
                     var summary = service.Create(profile, m => Console.WriteLine("  " + m));
-                    Console.WriteLine($"备份完成 → {summary.Directory}");
+                    Console.WriteLine($"备份完成 → {summary.ArchivePath}  ({summary.ArchiveBytes / 1024.0 / 1024:0.0} MB)");
                     Console.WriteLine($"  {summary.Manifest.FileCount} 个文件 · {summary.Manifest.TotalBytes / 1024.0 / 1024:0.0} MB · 指纹 {summary.Manifest.Fingerprint}");
                     Console.WriteLine($"  校验: {service.Verify(profile.Key)}");
                     return 0;
@@ -394,6 +394,16 @@ FH6 Manager CLI — M0（只读）
                 case "verify":
                     Console.WriteLine(service.Get(profile.Key) is null ? "没有备份" : service.Verify(profile.Key).ToString());
                     return 0;
+
+                case "export":
+                {
+                    var outPath = GetOption(rest, "--out");
+                    if (string.IsNullOrWhiteSpace(outPath))
+                        outPath = Path.Combine(Environment.CurrentDirectory, Path.GetFileName(service.ArchivePath(profile.Key)));
+                    outPath = service.Export(profile.Key, outPath);
+                    Console.WriteLine($"已导出 → {outPath}  ({new FileInfo(outPath).Length / 1024.0 / 1024:0.0} MB)");
+                    return 0;
+                }
 
                 case "restore":
                     if (!rest.Contains("--yes"))
@@ -404,7 +414,7 @@ FH6 Manager CLI — M0（只读）
 
                     var result = service.Restore(profile, m => Console.WriteLine("  " + m));
                     Console.WriteLine($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，校验 {result.Verified}");
-                    Console.WriteLine($"恢复前快照: {result.PreRestoreDirectory}");
+                    Console.WriteLine($"恢复前快照: {result.PreRestoreArchive}");
                     return 0;
             }
         }

@@ -7,3 +7,6 @@ _scan/
 _backup/
 _export/
 _testroot/
+_restore-zip/
+_restore-test/
+_export-backup/

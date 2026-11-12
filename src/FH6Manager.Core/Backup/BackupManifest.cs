@@ -14,11 +14,10 @@ public sealed record BackupManifest(
     string Fingerprint,
     IReadOnlyList<BackupFileEntry> Files);
 
-public sealed record BackupSummary(
-    string ProfileKey,
-    string Directory,
-    BackupManifest Manifest,
-    bool Exists);
+public sealed record BackupSummary(string ProfileKey, string ArchivePath, long ArchiveBytes, BackupManifest Manifest)
+{
+    public string Directory => System.IO.Path.GetDirectoryName(ArchivePath) ?? string.Empty;
+}
 
 public sealed record BackupVerification(bool Ok, int Checked, int Missing, int Mismatched, IReadOnlyList<string> Errors)
 {
@@ -27,4 +26,4 @@ public sealed record BackupVerification(bool Ok, int Checked, int Missing, int M
         : $"校验失败：缺失 {Missing}，不一致 {Mismatched}";
 }
 
-public sealed record RestoreResult(int Copied, int Deleted, int Verified, string? PreRestoreDirectory);
+public sealed record RestoreResult(int Copied, int Deleted, int Verified, string? PreRestoreArchive);

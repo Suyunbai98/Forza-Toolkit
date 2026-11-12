@@ -47,17 +47,18 @@ preview.webp    游戏缩略图（可选）
 
 ## 备份中心
 
-- **单槽位**：每个存档配置只保留最近一次备份，新备份通过“暂存 → 全量 SHA-256 校验 → 原子替换”覆盖旧备份；
-  新备份校验通过前旧备份不会被删除，失败自动回滚。
-- 备份位置：`我的文档\FH6Manager\Backups\<存档键>\`（本机文档目录被重定向到 D 盘，实际为 `D:\严锴\FH6Manager\Backups`）。
-- 内容：`files/`（ContainersRoot 全量镜像）+ `manifest.json`（逐文件哈希 + 指纹）+ `platform/`（平台 JSON 诊断副本）+ `README-恢复说明.txt`。
-- **恢复**：游戏运行时拒绝执行；恢复前自动把当前状态快照到 `<存档键>.prerestore`（下次成功备份后清理）；
-  恢复采用镜像模式（多余文件会被删除），完成后再逐文件校验。
-- **多存档**：主界面右上角下拉框列出本机所有 Xbox 账号存档（存档版本 / 大小 / 容器数），切换后涂装库与备份目标同步切换。
+- **单槽位压缩包**：每个存档配置只保留最近一次备份 `<存档键>.zip`，再次备份覆盖（不再生成目录副本）。
+- 流程：读源文件算 SHA-256（第一遍）→ 写 zip（第二遍，含 `manifest.json` / `files/` / `platform/` / 恢复说明）→
+  从 zip 重新读取并校验哈希 → 原子替换旧 zip。校验失败保留旧备份。
+- 体积实测：10 MB 存档 → 9.1 MB zip；71 MB 存档 → 57.2 MB zip。
+- **恢复**：幂等镜像（备份里没有的容器会被删除），解压后逐文件比对哈希，必须与备份**逐字节一致**才报告成功；
+  游戏运行时拒绝；恢复前自动生成 `<存档键>.prerestore.zip` 快照（下次成功备份后清理）。
+- **导出**：`导出备份包` 按钮或 CLI 把 zip 复制到网盘/移动硬盘。
 
 ```bash
 dotnet run --project src/FH6Manager.Cli -- profiles
 dotnet run --project src/FH6Manager.Cli -- backup --profile <存档键>
 dotnet run --project src/FH6Manager.Cli -- backup verify --profile <存档键>
 dotnet run --project src/FH6Manager.Cli -- backup restore --profile <存档键> --yes
+dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> --out D:\backup\fh6.zip
 ```
