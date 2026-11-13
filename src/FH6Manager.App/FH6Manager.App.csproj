@@ -20,5 +20,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../data/car_ids.json" Link="data/car_ids.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../data/cars-gitee.json" Link="data/cars-gitee.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

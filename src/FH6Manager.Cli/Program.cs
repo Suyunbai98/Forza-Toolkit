@@ -37,6 +37,7 @@ internal static class Program
                 "export" => Export(rest),
                 "import" => Import(rest),
                 "thumb" => Thumb(rest),
+                "cars" => Cars(rest),
                 "profiles" => Profiles(rest),
                 "backup" => Backup(rest),
                 _ => Help(),
@@ -67,6 +68,7 @@ FH6 Manager CLI — M0（只读）
                                批量导出涂装压缩包（每个 zip 只含一个涂装目录）
   import <压缩包…> [--dry-run] 读取并导入涂装（支持 zip / 7z / rar / tar）
   thumb <输入> <输出.png>      解码 burG/BCXT 纹理缩略图
+  cars [--update]              查看车型表覆盖情况 / 从 Gitee 更新车型表
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）
@@ -675,6 +677,56 @@ FH6 Manager CLI — M0（只读）
 
         Console.WriteLine($"解码成功 {texture.Width}x{texture.Height} → {output}");
         return 0;
+    }
+    private const string CarsUrl = "https://gitee.com/hx_zh/fh6-livery-viewer/raw/main/cars.json";
+
+    private static int Cars(string[] args)
+    {
+        if (args.Contains("--update")) return UpdateCars();
+
+        var catalog = CarCatalog.LoadDefault();
+        Console.WriteLine($"车型表: {catalog.Count} 条");
+
+        var location = ResolveLocation(args, out _);
+        if (location is null) return 0;
+
+        var ids = new SortedSet<int>();
+        foreach (var dir in Directory.EnumerateDirectories(location.ContainersRoot))
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(Path.GetFileName(dir),
+                @"^(?:BaseLivery|Livery|SoulBoundLivery|Tuning)_(\d{4})_");
+            if (m.Success) ids.Add(int.Parse(m.Groups[1].Value));
+        }
+
+        var missing = ids.Where(id => !catalog.TryGet(id, out _)).ToList();
+        Console.WriteLine($"存档内车型: {ids.Count} 个，缺失 {missing.Count} 个" +
+                          (missing.Count > 0 ? "：" + string.Join(", ", missing.Take(20)) : string.Empty));
+        return 0;
+    }
+
+    private static int UpdateCars()
+    {
+        try
+        {
+            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
+            http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/0.2");
+            var json = http.GetStringAsync(CarsUrl).GetAwaiter().GetResult();
+
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            if (!doc.RootElement.TryGetProperty("fh6", out var fh6) || fh6.ValueKind != System.Text.Json.JsonValueKind.Object)
+                throw new InvalidDataException("返回内容不是预期结构（缺少 fh6）");
+
+            var count = fh6.EnumerateObject().Count();
+            var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "cars-gitee.json");
+            File.WriteAllText(path, json, new UTF8Encoding(false));
+            Console.WriteLine($"已更新车型表: {path}（{count} 条）");
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine("更新失败: " + ex.Message);
+            return 1;
+        }
     }
     private static int RoundTrip(string[] args)
     {

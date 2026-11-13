@@ -107,3 +107,21 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 缩略图：75% 是 WebP，25% 是游戏内部的 `burG` 纹理（`TXCB` + `TXCH` 头，BC7 编码 670×376）。
 已实现解码（BC1-BC7 与部分未压缩格式），全部缩略图都能显示。调校参数的字段语义（弹簧/齿比/胎压等）
 尚未逆向，当前只展示结构与原始字节。
+
+## 车型表
+
+两份数据源自动合并（`CarCatalog` 按车号合并，带 `model` 字段的条目优先）：
+
+| 文件 | 结构 | 条目 |
+|---|---|---|
+| `data/car_ids.json` | `{ "247": { model, name, version } }` | 968 |
+| `data/cars-gitee.json` | `{ "_updated": …, "fh6": { "247": "1969 Toyota 2000GT" } }` | 690 |
+
+合并后 976 条。当前两个存档里共 392 个不同车型，只差 1 个（车号 4269，两份表都没有）。
+
+在线更新（Gitee，自动跟随重定向）：
+
+```bash
+dotnet run --project src/FH6Manager.Cli -- cars            # 查看覆盖情况
+dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.json 到 data/
+```
