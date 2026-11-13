@@ -17,6 +17,10 @@ public sealed record TuningItem
     public string? Description { get; init; }
     public string? Author { get; init; }
     public DateTimeOffset? CreatedAt { get; init; }
+
+    /// <summary>下载/保存到本地的时间（容器目录名里的时间戳）。</summary>
+    public DateTimeOffset? DownloadedAt { get; init; }
+
     public DateTimeOffset ModifiedAt { get; init; }
 
     public int DataVersion { get; init; }

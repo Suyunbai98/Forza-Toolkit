@@ -27,6 +27,9 @@ public sealed class LiveryCard : INotifyPropertyChanged
     public string CarLabel => Item.CarLabel;
     public string CarModel => Item.CarModel ?? "-";
     public string DateText => Item.SortTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public DateTimeOffset DownloadedAt => Item.DownloadedAt ?? Item.SortTime;
+    public string DownloadText => DownloadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public string LayerText => Item.LayerCount is { } layers ? $"{layers} 层" : "未知";
     public string SizeText => Item.PayloadBytes >= 1024 * 1024
         ? $"{Item.PayloadBytes / 1024.0 / 1024.0:0.00} MB"
         : $"{Item.PayloadBytes / 1024.0:0.0} KB";
@@ -36,7 +39,6 @@ public sealed class LiveryCard : INotifyPropertyChanged
     public string DirectoryPath => Item.DirectoryPath;
     public string CarIdText => Item.CarId.ToString();
     public string ContainerCarIdText => Item.ContainerCarId.ToString();
-    public string SectionText => $"{Item.SectionCount} 个 section · vlrc v{Item.PayloadVersion}";
     public bool Mismatch => Item.CarIdMismatch;
 
     public string MismatchText => Mismatch

@@ -22,14 +22,49 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public MainViewModel()
     {
+        SortOptions =
+        [
+            new SortOption("车型（默认）", nameof(LiveryCard.CarLabel), ListSortDirection.Ascending),
+            new SortOption("下载时间（新→旧）", nameof(LiveryCard.DownloadedAt), ListSortDirection.Descending),
+            new SortOption("下载时间（旧→新）", nameof(LiveryCard.DownloadedAt), ListSortDirection.Ascending),
+            new SortOption("标题", nameof(LiveryCard.Title), ListSortDirection.Ascending),
+            new SortOption("作者", nameof(LiveryCard.Author), ListSortDirection.Ascending),
+        ];
+        _selectedSort = SortOptions[0];
+
         Items = new ObservableCollection<LiveryCard>();
         View = CollectionViewSource.GetDefaultView(Items);
         View.Filter = o => o is LiveryCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
+        ApplySort();
     }
 
     public TuningViewModel Tuning { get; } = new();
 
     public ObservableCollection<CarFilterOption> CarFilters { get; } = [];
+
+    public IReadOnlyList<SortOption> SortOptions { get; }
+
+    private SortOption _selectedSort;
+
+    public SortOption SelectedSort
+    {
+        get => _selectedSort;
+        set
+        {
+            if (Set(ref _selectedSort, value)) ApplySort();
+        }
+    }
+
+    private void ApplySort()
+    {
+        if (_selectedSort is null) return;
+
+        using (View.DeferRefresh())
+        {
+            View.SortDescriptions.Clear();
+            View.SortDescriptions.Add(new SortDescription(_selectedSort.Property, _selectedSort.Direction));
+        }
+    }
 
     private CarFilterOption? _selectedCarFilter;
 
@@ -187,7 +222,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         var result = await Task.Run(() =>
         {
-            var catalog = CarCatalog.LoadDefault();
+            var catalog = CarCatalog.LoadDefault(profile.Location.Game);
             return new LoadResult(catalog, LiveryLibrary.Scan(profile.Location, catalog));
         });
 
@@ -235,6 +270,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         });
 
         await Task.WhenAll(tasks);
+    }
+
+    public async Task ReloadAfterCatalogUpdateAsync()
+    {
+        if (SelectedProfile is not null) await LoadLiveryAsync(SelectedProfile);
+
+        Tuning.Reset();
+        if (!IsLiveryMode && SelectedProfile is not null) await Tuning.LoadAsync(SelectedProfile);
     }
 
     private bool MatchesFilter(int carId, string searchBlob) =>

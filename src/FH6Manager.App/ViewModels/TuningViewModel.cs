@@ -1,8 +1,6 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
-using System.IO;
 using System.Runtime.CompilerServices;
-using System.Text;
 using System.Windows.Data;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Backup;
@@ -20,9 +18,44 @@ public sealed class TuningViewModel : INotifyPropertyChanged
 
     public TuningViewModel()
     {
+        SortOptions =
+        [
+            new SortOption("车型（默认）", nameof(TuningCard.CarLabel), ListSortDirection.Ascending),
+            new SortOption("下载时间（新→旧）", nameof(TuningCard.DownloadedAt), ListSortDirection.Descending),
+            new SortOption("下载时间（旧→新）", nameof(TuningCard.DownloadedAt), ListSortDirection.Ascending),
+            new SortOption("标题", nameof(TuningCard.Title), ListSortDirection.Ascending),
+            new SortOption("作者", nameof(TuningCard.Author), ListSortDirection.Ascending),
+        ];
+        _selectedSort = SortOptions[0];
+
         Items = new ObservableCollection<TuningCard>();
         View = CollectionViewSource.GetDefaultView(Items);
         View.Filter = o => o is TuningCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
+        ApplySort();
+    }
+
+    public IReadOnlyList<SortOption> SortOptions { get; }
+
+    private SortOption _selectedSort;
+
+    public SortOption SelectedSort
+    {
+        get => _selectedSort;
+        set
+        {
+            if (Set(ref _selectedSort, value)) ApplySort();
+        }
+    }
+
+    private void ApplySort()
+    {
+        if (_selectedSort is null) return;
+
+        using (View.DeferRefresh())
+        {
+            View.SortDescriptions.Clear();
+            View.SortDescriptions.Add(new SortDescription(_selectedSort.Property, _selectedSort.Direction));
+        }
     }
 
     public ObservableCollection<CarFilterOption> CarFilters { get; } = [];
@@ -104,14 +137,14 @@ public sealed class TuningViewModel : INotifyPropertyChanged
 
         var result = await Task.Run(() =>
         {
-            var catalog = CarCatalog.LoadDefault();
+            var catalog = CarCatalog.LoadDefault(profile.Location.Game);
             var items = TuningLibrary.Scan(profile.Location, catalog);
             return (catalog, items);
         });
 
         Items.Clear();
         foreach (var item in result.items)
-            Items.Add(new TuningCard(item, BuildHexPreview(item.DirectoryPath)));
+            Items.Add(new TuningCard(item));
 
         var mismatched = Items.Count(i => i.Mismatch);
         Status = $"调校 {Items.Count} 个 · 车表 {result.catalog.Count} 条" +
@@ -144,28 +177,6 @@ public sealed class TuningViewModel : INotifyPropertyChanged
         });
 
         await Task.WhenAll(tasks);
-    }
-
-    private static string BuildHexPreview(string directory)
-    {
-        try
-        {
-            var path = Path.Combine(directory, "Data");
-            if (!File.Exists(path)) return string.Empty;
-
-            var bytes = File.ReadAllBytes(path);
-            var sb = new StringBuilder();
-            var take = Math.Min(bytes.Length, 96);
-            for (var i = 0; i < take; i++)
-            {
-                sb.Append(bytes[i].ToString("x2")).Append(i % 16 == 15 ? '\n' : ' ');
-            }
-            return sb.ToString().TrimEnd();
-        }
-        catch (Exception)
-        {
-            return string.Empty;
-        }
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)

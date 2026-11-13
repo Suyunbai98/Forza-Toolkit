@@ -17,6 +17,7 @@ public sealed record SaveLocation
     public long? TotalQuotaBytes { get; init; }
     public long? TotalSizeBytes { get; init; }
     public bool GameRunning { get; init; }
+    public GameTitle Game { get; init; } = GameTitle.Unknown;
 }
 
 public static class SaveLocator
@@ -119,6 +120,7 @@ public static class SaveLocator
                 TotalQuotaBytes = context?.TotalQuota,
                 TotalSizeBytes = context?.TotalSize,
                 GameRunning = IsGameRunning(),
+                Game = GameTitleExtensions.Detect(context?.Aumid, pgsUserRoot),
             };
         }
         catch (Exception)

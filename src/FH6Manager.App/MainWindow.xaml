@@ -1,7 +1,7 @@
 <Window x:Class="FH6Manager.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FH6 Manager V0.2" Width="1320" Height="860"
+        Title="FH6 Manager V0.3" Width="1320" Height="860"
         Background="#0F1115" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
 
@@ -28,7 +28,7 @@
             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
               <TextBlock Text="{Binding Subtitle}" Foreground="#8A93A6" FontSize="11"/>
               <Border Background="#1F2534" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                <TextBlock Text="V0.2" Foreground="#8A93A6" FontSize="9"/>
+                <TextBlock Text="V0.3" Foreground="#8A93A6" FontSize="9"/>
               </Border>
             </StackPanel>
           </StackPanel>
@@ -80,6 +80,8 @@
           <Button Content="批量导出" Click="OnBatchExportClick" Margin="8,0,0,0" Width="78" Height="36"
                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
                   Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
+          <Button Content="更新车型" Click="OnUpdateCarsClick" Margin="10,0,0,0" Width="84" Height="36"
+                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
           <Button Content="刷新" Click="OnRefreshClick" Margin="10,0,0,0" Width="62" Height="36"
                   Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
           <Button Content="备份" Click="OnBackupClick" Margin="8,0,0,0" Width="68" Height="36"
@@ -128,6 +130,15 @@
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <ComboBox ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
+                    Style="{StaticResource DarkCombo}" Width="170" Height="34" Margin="10,0,0,0">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
@@ -219,6 +230,7 @@
                 <RowDefinition Height="28"/>
                 <RowDefinition Height="28"/>
                 <RowDefinition Height="28"/>
+                <RowDefinition Height="28"/>
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
 
@@ -228,16 +240,19 @@
               <TextBlock Grid.Row="1" Text="创建时间" Foreground="#6F788C" FontSize="12"/>
               <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="2" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="2" Text="下载时间" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="3" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="4" Text="载荷" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding SectionText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="#FFB020"
+              <TextBlock Grid.Row="5" Text="涂装层数" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="#D5DBE8" FontSize="12"/>
+
+              <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="#FFB020"
                          FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -307,6 +322,15 @@
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <ComboBox ItemsSource="{Binding Tuning.SortOptions}" SelectedItem="{Binding Tuning.SelectedSort}"
+                    Style="{StaticResource DarkCombo}" Width="170" Height="34" Margin="10,0,0,0">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
@@ -424,17 +448,17 @@
               <TextBlock Grid.Row="1" Text="创建时间" Foreground="#6F788C" FontSize="12"/>
               <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="2" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="2" Text="下载时间" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="3" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="4" Text="数据版本" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding VersionText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
 
-              <TextBlock Grid.Row="5" Text="结构" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding SlotsText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="5" Text="数据版本" Foreground="#6F788C" FontSize="12"/>
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding VersionText}" Foreground="#D5DBE8" FontSize="12"/>
             </Grid>
 
             <TextBlock Text="{Binding MismatchText}" Foreground="#FFB020" FontSize="11" TextWrapping="Wrap"
@@ -450,11 +474,6 @@
                 </Style>
               </TextBlock.Style>
             </TextBlock>
-
-            <TextBlock Text="Data 原始字节（前 96B）" Foreground="#4E5668" FontSize="10" Margin="0,16,0,6"/>
-            <Border Background="#0C0E13" CornerRadius="8" Padding="10">
-              <TextBlock Text="{Binding HexPreview}" FontFamily="Consolas" FontSize="10" Foreground="#7F889C"/>
-            </Border>
 
             <TextBlock Text="{Binding ContainerName}" Foreground="#4E5668" FontSize="10" Margin="0,14,0,0"
                        TextWrapping="Wrap"/>

@@ -11,6 +11,7 @@ public partial class App : Application
     public static string? ImportScreenshotPath { get; private set; }
     public static bool StartInTuningMode { get; private set; }
     public static int? FilterCarId { get; private set; }
+    public static int? SortIndex { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -24,6 +25,7 @@ public partial class App : Application
                 case "--import-zip": ImportZipPath = e.Args[i + 1]; break;
                 case "--tuning": StartInTuningMode = true; break;
                 case "--filter-car": if (i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var carId)) FilterCarId = carId; break;
+                case "--sort": if (i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var sortIndex)) SortIndex = sortIndex; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }

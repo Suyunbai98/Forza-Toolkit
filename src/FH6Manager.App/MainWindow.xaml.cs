@@ -25,6 +25,14 @@ public partial class MainWindow : Window
             await _viewModel.InitializeAsync(App.RootOverride);
             if (App.StartInTuningMode) await _viewModel.SwitchModeAsync(false);
 
+            if (App.SortIndex is { } sortIndex)
+            {
+                if (_viewModel.IsLiveryMode && sortIndex < _viewModel.SortOptions.Count)
+                    _viewModel.SelectedSort = _viewModel.SortOptions[sortIndex];
+                else if (sortIndex < _viewModel.Tuning.SortOptions.Count)
+                    _viewModel.Tuning.SelectedSort = _viewModel.Tuning.SortOptions[sortIndex];
+            }
+
             if (App.FilterCarId is { } filterCar)
             {
                 if (_viewModel.IsLiveryMode)
@@ -89,6 +97,33 @@ public partial class MainWindow : Window
     {
         var name = _viewModel.Tuning.Selected?.ContainerName;
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
+    }
+
+    private async void OnUpdateCarsClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is System.Windows.Controls.Button button) button.IsEnabled = false;
+
+        try
+        {
+            var result = await CarTableUpdater.UpdateAsync();
+            if (!result.Ok)
+            {
+                MessageBox.Show(this, "更新失败：" + result.Error, "更新车型表", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            await _viewModel.ReloadAfterCatalogUpdateAsync();
+            MessageBox.Show(this, $"车型表已更新：{result.Entries} 条\n{result.Path}", "更新车型表",
+                MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, ex.Message, "更新车型表", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+        finally
+        {
+            if (sender is System.Windows.Controls.Button b) b.IsEnabled = true;
+        }
     }
 
     private async void OnRefreshClick(object sender, RoutedEventArgs e)

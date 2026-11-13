@@ -1,13 +1,13 @@
-# FH6 Manager V0.2
+# FH6 Manager V0.3
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.2**（涂装库 / 调校库 / 车型筛选 / 多存档 / 单槽位备份）
+当前版本：**V0.3**（涂装库 / 调校库 / 车型筛选与排序 / 多存档 / 单槽位备份 / 在线车型表）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.2\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.3\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -100,7 +100,7 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 - 收录规则：目录名严格匹配 `Tuning_<四位数车号>_<14 位时间戳>`
 - **车号以 `Data` 文件内编号为准**（offset 2 的 int32），目录名编号只作对照，不一致标黄
 - 名称 / 作者 / 描述 / 创建时间来自容器内明文 `header`
-- 详情展示：数据版本（`v3.0/3.1`）、空槽位与数值位数量、`Data` 前 96 字节十六进制
+- 详情展示：作者、创建时间、下载时间、车号、数据版本
 - 顶栏「车型」下拉框按车型筛选（显示该车型的涂装/调校数量）
 - 缩略图用容器内 `Thumb.png`
 
@@ -117,7 +117,9 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 | `data/car_ids.json` | `{ "247": { model, name, version } }` | 968 |
 | `data/cars-gitee.json` | `{ "_updated": …, "fh6": { "247": "1969 Toyota 2000GT" } }` | 690 |
 
-合并后 976 条。当前两个存档里共 392 个不同车型，只差 1 个（车号 4269，两份表都没有）。
+合并后按游戏过滤：FH6 存档只用带 `FH6` 的条目（691 条），FH5 存档只用带 `FH5` 的条目。
+`version` 字段是“游戏”列表（如 `FH5, FH6`），不是版本号。
+界面上「更新车型」按钮会从 Gitee → GitHub → jsDelivr 依次尝试下载（校验 fh6 条目数 ≥ 600）。
 
 在线更新（Gitee，自动跟随重定向）：
 
@@ -125,3 +127,11 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 dotnet run --project src/FH6Manager.Cli -- cars            # 查看覆盖情况
 dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.json 到 data/
 ```
+
+## 展示与排序（V0.3）
+
+- 涂装详情：作者 / 创建时间 / **下载时间** / 车号 / **涂装层数**（不再显示载荷 section 信息）
+- 调校详情：作者 / 创建时间 / **下载时间** / 车号 / 数据版本（不再显示结构统计和 Data 原始字节）
+- 下载时间 = 容器目录名里的时间戳（≈ 游戏内下载/保存的本地时间）
+- 两个板块都支持排序：**车型（默认）** / 下载时间（新→旧）/ 下载时间（旧→新）/ 标题 / 作者
+- 涂装层数：解压 `C_livery`，在 `gyvl` 体节后找到 `yrvl` 统计表，对最多 11 个截面计数求和

@@ -44,7 +44,7 @@ public static partial class TuningLibrary
         error = null;
 
         var name = Path.GetFileName(dir);
-        if (!TryParseName(name, out var containerCarId, out _))
+        if (!TryParseName(name, out var containerCarId, out var downloadedAt))
         {
             error = "container name does not match Tuning_<4 digits>_<timestamp>";
             return false;
@@ -90,6 +90,7 @@ public static partial class TuningLibrary
             DirectoryPath = dir,
             ContainerCarId = containerCarId,
             CarId = carId,
+            DownloadedAt = downloadedAt,
             Title = header?.DisplayName,
             Description = header?.Description,
             Author = header?.Author,

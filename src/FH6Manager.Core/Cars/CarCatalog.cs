@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FH6Manager.Core.Save;
 
 namespace FH6Manager.Core.Cars;
 
@@ -24,9 +25,9 @@ public sealed class CarCatalog
 
     public string DisplayName(int id) => _cars.TryGetValue(id, out var car) ? car.Name : $"Car #{id}";
 
-    public static CarCatalog Load(string path) => LoadMerged([path]);
+    public static CarCatalog Load(string path, GameTitle game = GameTitle.FH6) => LoadMerged([path], game);
 
-    public static CarCatalog LoadMerged(IEnumerable<string> paths)
+    public static CarCatalog LoadMerged(IEnumerable<string> paths, GameTitle game = GameTitle.FH6)
     {
         var merged = new Dictionary<int, CarInfo>();
 
@@ -36,7 +37,7 @@ public sealed class CarCatalog
 
             try
             {
-                foreach (var car in ParseFile(path))
+                foreach (var car in ParseFile(path, game))
                 {
                     if (!merged.TryGetValue(car.Id, out var existing))
                     {
@@ -58,25 +59,33 @@ public sealed class CarCatalog
         return new CarCatalog(merged);
     }
 
-    private static IEnumerable<CarInfo> ParseFile(string path)
+    private static IEnumerable<CarInfo> ParseFile(string path, GameTitle game)
     {
         var json = File.ReadAllText(path).TrimStart('\uFEFF');
         using var doc = JsonDocument.Parse(json);
 
-        // 结构 2：{ "fh6": { "1006": "2005 Ferrari FXX" } }
+        // 结构 2：{ "fh6": { "1006": "2005 Ferrari FXX" }, "fh5": { … } }
         if (doc.RootElement.ValueKind == JsonValueKind.Object &&
-            doc.RootElement.TryGetProperty("fh6", out var fh6) &&
-            fh6.ValueKind == JsonValueKind.Object)
+            doc.RootElement.TryGetProperty("fh6", out _))
         {
-            foreach (var property in fh6.EnumerateObject())
+            foreach (var section in new[] { "fh4", "fh5", "fh6" })
             {
-                if (!int.TryParse(property.Name, out var id)) continue;
-                if (property.Value.ValueKind != JsonValueKind.String) continue;
+                if (!doc.RootElement.TryGetProperty(section, out var table) ||
+                    table.ValueKind != JsonValueKind.Object) continue;
 
-                var name = property.Value.GetString();
-                if (string.IsNullOrWhiteSpace(name)) continue;
+                var version = section.ToUpperInvariant();
+                if (!game.Matches(version)) continue;
 
-                yield return new CarInfo(id, string.Empty, name!, "FH6");
+                foreach (var property in table.EnumerateObject())
+                {
+                    if (!int.TryParse(property.Name, out var id)) continue;
+                    if (property.Value.ValueKind != JsonValueKind.String) continue;
+
+                    var name = property.Value.GetString();
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+
+                    yield return new CarInfo(id, string.Empty, name!, version);
+                }
             }
 
             yield break;
@@ -94,12 +103,16 @@ public sealed class CarCatalog
             var name = Str(property.Value, "name");
             if (string.IsNullOrWhiteSpace(name)) continue;
 
-            yield return new CarInfo(id, model, name!, Str(property.Value, "version"));
+            var version = Str(property.Value, "version");
+            if (game != GameTitle.Unknown && !game.Matches(version)) continue;
+
+            yield return new CarInfo(id, model, name!, version);
         }
     }
 
     /// <summary>查找顺序：环境变量 → 程序目录 → 仓库 data 目录（两份表都读）。</summary>
-    public static CarCatalog LoadDefault() => LoadMerged(CandidatePaths().Distinct());
+    public static CarCatalog LoadDefault(GameTitle game = GameTitle.FH6) =>
+        LoadMerged(CandidatePaths().Distinct(), game);
 
     public static IEnumerable<string> CandidatePaths()
     {

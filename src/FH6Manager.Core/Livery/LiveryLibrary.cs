@@ -47,7 +47,7 @@ public static partial class LiveryLibrary
         error = null;
 
         var name = Path.GetFileName(dir);
-        if (!TryParseName(name, out var containerCarId, out _))
+        if (!TryParseName(name, out var containerCarId, out var downloadedAt))
         {
             error = "container name does not match Livery_<4 digits>_<timestamp>";
             return false;
@@ -99,6 +99,8 @@ public static partial class LiveryLibrary
             DirectoryPath = dir,
             ContainerCarId = containerCarId,
             CarId = carId,
+            DownloadedAt = downloadedAt,
+            LayerCount = LiveryLayers.TryCount(envelope.Payload),
             Title = header?.DisplayName,
             Description = header?.Description,
             Author = header?.Author,

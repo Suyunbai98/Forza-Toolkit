@@ -444,7 +444,7 @@ FH6 Manager CLI — M0（只读）
             return 1;
         }
 
-        var catalog = CarCatalog.LoadDefault();
+        var catalog = CarCatalog.LoadDefault(location.Game);
         if (catalog.Count == 0)
             Console.Error.WriteLine("[warn] 未找到 car_ids.json，车名将显示为 Car #<id>");
 
@@ -547,7 +547,7 @@ FH6 Manager CLI — M0（只读）
             return 1;
         }
 
-        var catalog = CarCatalog.LoadDefault();
+        var catalog = CarCatalog.LoadDefault(location.Game);
         var packages = new List<LiveryPackage>();
         var failures = new List<string>();
 
@@ -684,10 +684,11 @@ FH6 Manager CLI — M0（只读）
     {
         if (args.Contains("--update")) return UpdateCars();
 
-        var catalog = CarCatalog.LoadDefault();
-        Console.WriteLine($"车型表: {catalog.Count} 条");
-
         var location = ResolveLocation(args, out _);
+        var game = location?.Game ?? GameTitle.FH6;
+        var catalog = CarCatalog.LoadDefault(game);
+        Console.WriteLine($"车型表: {catalog.Count} 条（{game.DisplayName()}）");
+
         if (location is null) return 0;
 
         var ids = new SortedSet<int>();
@@ -706,28 +707,18 @@ FH6 Manager CLI — M0（只读）
 
     private static int UpdateCars()
     {
-        try
-        {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-            http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/0.2");
-            var json = http.GetStringAsync(CarsUrl).GetAwaiter().GetResult();
+        var result = CarTableUpdater.UpdateAsync().GetAwaiter().GetResult();
 
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (!doc.RootElement.TryGetProperty("fh6", out var fh6) || fh6.ValueKind != System.Text.Json.JsonValueKind.Object)
-                throw new InvalidDataException("返回内容不是预期结构（缺少 fh6）");
-
-            var count = fh6.EnumerateObject().Count();
-            var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "cars-gitee.json");
-            File.WriteAllText(path, json, new UTF8Encoding(false));
-            Console.WriteLine($"已更新车型表: {path}（{count} 条）");
-            return 0;
-        }
-        catch (Exception ex)
+        if (!result.Ok)
         {
-            Console.Error.WriteLine("更新失败: " + ex.Message);
+            Console.Error.WriteLine("更新失败: " + result.Error);
             return 1;
         }
+
+        Console.WriteLine($"已更新车型表: {result.Path}（{result.Entries} 条，来源 {result.Source}）");
+        return 0;
     }
+
     private static int RoundTrip(string[] args)
     {
         var typeIndex = Array.IndexOf(args, "--type");

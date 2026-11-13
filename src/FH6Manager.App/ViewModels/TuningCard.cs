@@ -1,5 +1,4 @@
 using System.ComponentModel;
-using System.Text;
 using System.Windows.Media;
 using FH6Manager.Core.Tuning;
 
@@ -9,10 +8,9 @@ public sealed class TuningCard : INotifyPropertyChanged
 {
     private ImageSource? _thumbnail;
 
-    public TuningCard(TuningItem item, string hexPreview) => (Item, HexPreview) = (item, hexPreview);
+    public TuningCard(TuningItem item) => Item = item;
 
     public TuningItem Item { get; }
-    public string HexPreview { get; }
 
     public ImageSource? Thumbnail
     {
@@ -32,13 +30,14 @@ public sealed class TuningCard : INotifyPropertyChanged
     public string CarLabel => Item.CarLabel;
     public string CarModel => Item.CarModel ?? "-";
     public string DateText => Item.SortTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
+    public DateTimeOffset DownloadedAt => Item.DownloadedAt ?? Item.SortTime;
+    public string DownloadText => DownloadedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public string SizeText => $"{Item.PayloadBytes} B";
     public string ContainerName => Item.ContainerName;
     public string DirectoryPath => Item.DirectoryPath;
     public string CarIdText => Item.CarId.ToString();
     public string ContainerCarIdText => Item.ContainerCarId.ToString();
     public string VersionText => $"v{Item.DataVersion}.{Item.DataVariant}";
-    public string SlotsText => $"{Item.NegativeSlots} 个空槽位 · {Item.NumericValues} 个数值位";
     public bool Mismatch => Item.CarIdMismatch;
     public string MismatchText => Mismatch
         ? $"⚠ 目录车号 {Item.ContainerCarId} 与文件内 {Item.CarId} 不一致（以文件内为准）"
