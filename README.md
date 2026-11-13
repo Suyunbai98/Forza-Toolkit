@@ -1,13 +1,13 @@
-# FH6 Manager V0.1
+# FH6 Manager V0.2
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.1**（涂装库 / 调校库 / 多存档 / 单槽位备份）
+当前版本：**V0.2**（涂装库 / 调校库 / 车型筛选 / 多存档 / 单槽位备份）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.1\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.2\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -101,8 +101,9 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 - **车号以 `Data` 文件内编号为准**（offset 2 的 int32），目录名编号只作对照，不一致标黄
 - 名称 / 作者 / 描述 / 创建时间来自容器内明文 `header`
 - 详情展示：数据版本（`v3.0/3.1`）、空槽位与数值位数量、`Data` 前 96 字节十六进制
+- 顶栏「车型」下拉框按车型筛选（显示该车型的涂装/调校数量）
 - 缩略图用容器内 `Thumb.png`
 
-已知限制：约 25% 的 `Thumb.png` 不是 WebP，而是游戏内部的 `burG/BCXT` 纹理格式，
-暂不解析，界面显示「无预览」；其余 75% 正常显示。调校参数的字段语义（弹簧/齿比/胎压等）
+缩略图：75% 是 WebP，25% 是游戏内部的 `burG` 纹理（`TXCB` + `TXCH` 头，BC7 编码 670×376）。
+已实现解码（BC1-BC7 与部分未压缩格式），全部缩略图都能显示。调校参数的字段语义（弹簧/齿比/胎压等）
 尚未逆向，当前只展示结构与原始字节。

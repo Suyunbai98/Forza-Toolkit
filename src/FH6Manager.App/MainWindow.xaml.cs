@@ -25,6 +25,14 @@ public partial class MainWindow : Window
             await _viewModel.InitializeAsync(App.RootOverride);
             if (App.StartInTuningMode) await _viewModel.SwitchModeAsync(false);
 
+            if (App.FilterCarId is { } filterCar)
+            {
+                if (_viewModel.IsLiveryMode)
+                    _viewModel.SelectedCarFilter = _viewModel.CarFilters.FirstOrDefault(f => f.CarId == filterCar);
+                else
+                    _viewModel.Tuning.SelectedCarFilter = _viewModel.Tuning.CarFilters.FirstOrDefault(f => f.CarId == filterCar);
+            }
+
             if (!string.IsNullOrWhiteSpace(App.ImportZipPath) && !string.IsNullOrWhiteSpace(App.ImportScreenshotPath))
             {
                 await ShowImportScreenshotAsync(App.ImportZipPath!, App.ImportScreenshotPath!);

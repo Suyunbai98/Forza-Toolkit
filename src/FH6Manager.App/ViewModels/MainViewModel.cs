@@ -24,11 +24,23 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         Items = new ObservableCollection<LiveryCard>();
         View = CollectionViewSource.GetDefaultView(Items);
-        View.Filter = o => o is LiveryCard card &&
-                           (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant()));
+        View.Filter = o => o is LiveryCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
     }
 
     public TuningViewModel Tuning { get; } = new();
+
+    public ObservableCollection<CarFilterOption> CarFilters { get; } = [];
+
+    private CarFilterOption? _selectedCarFilter;
+
+    public CarFilterOption? SelectedCarFilter
+    {
+        get => _selectedCarFilter;
+        set
+        {
+            if (Set(ref _selectedCarFilter, value)) View.Refresh();
+        }
+    }
 
     public string Subtitle => IsLiveryMode ? "涂装库 · LIVERIES" : "调校库 · TUNES";
 
@@ -191,6 +203,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
         Selected = Items.FirstOrDefault();
         Busy = false;
+        RebuildCarFilters();
 
         await LoadThumbnailsAsync();
     }
@@ -222,6 +235,29 @@ public sealed class MainViewModel : INotifyPropertyChanged
         });
 
         await Task.WhenAll(tasks);
+    }
+
+    private bool MatchesFilter(int carId, string searchBlob) =>
+        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == carId) &&
+        (string.IsNullOrWhiteSpace(SearchText) || searchBlob.Contains(SearchText.ToLowerInvariant()));
+
+    private void RebuildCarFilters()
+    {
+        var previous = SelectedCarFilter?.CarId;
+
+        CarFilters.Clear();
+        CarFilters.Add(new CarFilterOption(null, "全部车型", Items.Count));
+
+        foreach (var group in Items.GroupBy(i => i.Item.CarId)
+                     .OrderBy(g => g.First().Item.CarName ?? $"#{g.Key}", StringComparer.CurrentCulture))
+        {
+            CarFilters.Add(new CarFilterOption(group.Key,
+                group.First().Item.CarName ?? $"Car #{group.Key}", group.Count()));
+        }
+
+        _selectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == previous) ?? CarFilters[0];
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
+        View.Refresh();
     }
 
     private sealed record LoadResult(CarCatalog Catalog, IReadOnlyList<LiveryItem> Liveries);

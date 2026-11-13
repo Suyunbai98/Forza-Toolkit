@@ -7,6 +7,8 @@ using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
 using FH6Manager.Core.Livery;
 using FH6Manager.Core.Save;
+using FH6Manager.Core.Thumbnails;
+using SkiaSharp;
 using FH6Manager.Core.Scan;
 
 internal static class Program
@@ -34,6 +36,7 @@ internal static class Program
                 "liveries" => Liveries(rest),
                 "export" => Export(rest),
                 "import" => Import(rest),
+                "thumb" => Thumb(rest),
                 "profiles" => Profiles(rest),
                 "backup" => Backup(rest),
                 _ => Help(),
@@ -63,6 +66,7 @@ FH6 Manager CLI — M0（只读）
   export <dir> [--only <容器名>] [--root <dir>]
                                批量导出涂装压缩包（每个 zip 只含一个涂装目录）
   import <压缩包…> [--dry-run] 读取并导入涂装（支持 zip / 7z / rar / tar）
+  thumb <输入> <输出.png>      解码 burG/BCXT 纹理缩略图
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）
@@ -637,6 +641,41 @@ FH6 Manager CLI — M0（只读）
         return list;
     }
 
+    private static int Thumb(string[] args)
+    {
+        var files = CollectPositionals(args, []);
+        if (files.Count < 2)
+        {
+            Console.Error.WriteLine("用法: thumb <输入文件> <输出.png>");
+            return 1;
+        }
+
+        var bytes = File.ReadAllBytes(files[0]);
+        if (!BurGTexture.IsBurG(bytes))
+        {
+            Console.WriteLine("不是 burG 纹理");
+            return 1;
+        }
+
+        if (!BurGTexture.TryDecode(bytes, out var texture, out var error) || texture is null)
+        {
+            Console.Error.WriteLine("解码失败: " + error);
+            return 1;
+        }
+
+        using var bitmap = new SKBitmap(new SKImageInfo(texture.Width, texture.Height,
+            SKColorType.Bgra8888, SKAlphaType.Premul));
+        System.Runtime.InteropServices.Marshal.Copy(texture.Bgra, 0, bitmap.GetPixels(), texture.Bgra.Length);
+
+        using var image = SKImage.FromBitmap(bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        var output = Path.GetFullPath(files[1]);
+        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+        using (var stream = File.Create(output)) data.SaveTo(stream);
+
+        Console.WriteLine($"解码成功 {texture.Width}x{texture.Height} → {output}");
+        return 0;
+    }
     private static int RoundTrip(string[] args)
     {
         var typeIndex = Array.IndexOf(args, "--type");

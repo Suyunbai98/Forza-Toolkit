@@ -22,8 +22,43 @@ public sealed class TuningViewModel : INotifyPropertyChanged
     {
         Items = new ObservableCollection<TuningCard>();
         View = CollectionViewSource.GetDefaultView(Items);
-        View.Filter = o => o is TuningCard card &&
-                           (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant()));
+        View.Filter = o => o is TuningCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
+    }
+
+    public ObservableCollection<CarFilterOption> CarFilters { get; } = [];
+
+    private CarFilterOption? _selectedCarFilter;
+
+    public CarFilterOption? SelectedCarFilter
+    {
+        get => _selectedCarFilter;
+        set
+        {
+            if (Set(ref _selectedCarFilter, value)) View.Refresh();
+        }
+    }
+
+    private bool MatchesFilter(int carId, string searchBlob) =>
+        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == carId) &&
+        (string.IsNullOrWhiteSpace(SearchText) || searchBlob.Contains(SearchText.ToLowerInvariant()));
+
+    private void RebuildCarFilters()
+    {
+        var previous = SelectedCarFilter?.CarId;
+
+        CarFilters.Clear();
+        CarFilters.Add(new CarFilterOption(null, "全部车型", Items.Count));
+
+        foreach (var group in Items.GroupBy(i => i.Item.CarId)
+                     .OrderBy(g => g.First().Item.CarName ?? $"#{g.Key}", StringComparer.CurrentCulture))
+        {
+            CarFilters.Add(new CarFilterOption(group.Key,
+                group.First().Item.CarName ?? $"Car #{group.Key}", group.Count()));
+        }
+
+        _selectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == previous) ?? CarFilters[0];
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
+        View.Refresh();
     }
 
     public ObservableCollection<TuningCard> Items { get; }
@@ -56,6 +91,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged
     {
         _loadedProfileKey = null;
         Items.Clear();
+        CarFilters.Clear();
         Selected = null;
         Status = "切换调校后加载…";
     }
@@ -82,6 +118,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged
                  (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
 
         Selected = Items.FirstOrDefault();
+        RebuildCarFilters();
         await LoadThumbnailsAsync();
     }
 
