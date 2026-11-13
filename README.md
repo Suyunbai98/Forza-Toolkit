@@ -1,13 +1,13 @@
-# FH6 Manager V0.8
+# FH6 Manager V0.9
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.8**（涂装 / 调校列表统一居中，默认 85%）
+当前版本：**V0.9**（车型排序/筛选按车名首字母，忽略年份）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.8\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -135,6 +135,7 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - 调校详情：作者 / 创建时间 / **下载时间** / 车号 / 数据版本（不再显示结构统计和 Data 原始字节）
 - 下载时间 = 容器目录名里的时间戳（≈ 游戏内下载/保存的本地时间）
 - 两个板块都支持排序：**车型（默认）** / 下载时间（新→旧）/ 下载时间（旧→新）/ 标题 / 作者
+- 车型排序与车型下拉筛选按**车名首字母**（忽略前缀年份），如 `1982 Lancia` 与 `1990 SUBARU` 按 L/S 比较
 - 涂装层数：解压 `C_livery`，在 `gyvl` 体节后找到 `yrvl` 统计表，对最多 11 个截面计数求和
 
 ## 缩略图缓存

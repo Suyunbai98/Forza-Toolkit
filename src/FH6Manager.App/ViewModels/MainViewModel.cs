@@ -25,7 +25,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         SortOptions =
         [
-            new SortOption("车型（默认）", nameof(LiveryCard.CarLabel), ListSortDirection.Ascending),
+            new SortOption("车型（默认）", nameof(LiveryCard.CarSortKey), ListSortDirection.Ascending),
             new SortOption("下载时间（新→旧）", nameof(LiveryCard.DownloadedAt), ListSortDirection.Descending),
             new SortOption("下载时间（旧→新）", nameof(LiveryCard.DownloadedAt), ListSortDirection.Ascending),
             new SortOption("标题", nameof(LiveryCard.Title), ListSortDirection.Ascending),
@@ -361,7 +361,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         CarFilters.Add(new CarFilterOption(null, "全部车型", Items.Count));
 
         foreach (var group in Items.GroupBy(i => i.Item.CarId)
-                     .OrderBy(g => g.First().Item.CarName ?? $"#{g.Key}", StringComparer.CurrentCulture))
+                     .OrderBy(g => CarNameKey.StripYear(g.First().Item.CarName), StringComparer.CurrentCulture))
         {
             CarFilters.Add(new CarFilterOption(group.Key,
                 group.First().Item.CarName ?? $"Car #{group.Key}", group.Count()));

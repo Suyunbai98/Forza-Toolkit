@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Windows.Media;
 using FH6Manager.Core.Tuning;
+using FH6Manager.App.Services;
 
 namespace FH6Manager.App.ViewModels;
 
@@ -27,6 +28,7 @@ public sealed class TuningCard : INotifyPropertyChanged
 
     public string Title => Item.DisplayTitle;
     public string Author => string.IsNullOrWhiteSpace(Item.Author) ? "未知作者" : Item.Author!;
+    public string CarSortKey => CarNameKey.StripYear(CarLabel);
     public string CarLabel => Item.CarLabel;
     public string CarModel => Item.CarModel ?? "-";
     public string DateText => Item.SortTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
