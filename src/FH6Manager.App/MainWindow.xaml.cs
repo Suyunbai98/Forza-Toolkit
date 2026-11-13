@@ -35,6 +35,12 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
 
+            if (App.ZoomOverride is { } zoomOverride)
+            {
+                _viewModel.ZoomPercent = zoomOverride;
+                _viewModel.Tuning.ZoomPercent = zoomOverride;
+            }
+
             if (App.SortIndex is { } sortIndex)
             {
                 if (_viewModel.IsLiveryMode && sortIndex < _viewModel.SortOptions.Count)
@@ -62,6 +68,17 @@ public partial class MainWindow : Window
                 await _viewModel.NavigateToAsync("backup");
                 await Task.Delay(500);
                 CaptureWindow(this, App.BackupScreenshotPath!);
+                Application.Current.Shutdown();
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(App.ViewerScreenshotPath) && _viewModel.Selected?.Item.ThumbnailPath is { } viewerPath)
+            {
+                var viewer = new ImageViewerWindow(viewerPath, _viewModel.Selected.Item.DisplayTitle) { Owner = this };
+                viewer.Show();
+                await Task.Delay(900);
+                CaptureWindow(viewer, App.ViewerScreenshotPath!);
+                viewer.Close();
                 Application.Current.Shutdown();
                 return;
             }
@@ -228,6 +245,19 @@ public partial class MainWindow : Window
         {
             MessageBox.Show(this, ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void OnViewLargeClick(object sender, RoutedEventArgs e)
+    {
+        var card = _viewModel.Selected;
+        if (card?.Item.ThumbnailPath is null)
+        {
+            MessageBox.Show(this, "这个涂装没有可用的预览图。", "查看大图", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var window = new ImageViewerWindow(card.Item.ThumbnailPath!, card.Item.DisplayTitle) { Owner = this };
+        window.ShowDialog();
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)

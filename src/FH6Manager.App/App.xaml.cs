@@ -14,6 +14,8 @@ public partial class App : Application
     public static int? SortIndex { get; private set; }
     public static string? ThemeOverride { get; private set; }
     public static string? PageOverride { get; private set; }
+    public static string? ViewerScreenshotPath { get; private set; }
+    public static double? ZoomOverride { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -30,6 +32,8 @@ public partial class App : Application
                 case "--sort": if (i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var sortIndex)) SortIndex = sortIndex; break;
                 case "--theme": if (i + 1 < e.Args.Length) ThemeOverride = e.Args[i + 1]; break;
                 case "--page": if (i + 1 < e.Args.Length) PageOverride = e.Args[i + 1]; break;
+                case "--screenshot-viewer": if (i + 1 < e.Args.Length) ViewerScreenshotPath = e.Args[i + 1]; break;
+                case "--zoom": if (i + 1 < e.Args.Length && double.TryParse(e.Args[i + 1], out var zoom)) ZoomOverride = zoom; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }

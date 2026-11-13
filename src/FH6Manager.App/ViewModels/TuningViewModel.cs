@@ -59,6 +59,28 @@ public sealed class TuningViewModel : INotifyPropertyChanged
         }
     }
 
+    private double _zoomPercent = 100;
+
+    public double ZoomPercent
+    {
+        get => _zoomPercent;
+        set
+        {
+            var clamped = Math.Clamp(value, 25, 150);
+            if (Math.Abs(_zoomPercent - clamped) < 0.01) return;
+            _zoomPercent = clamped;
+            ZoomTransform.ScaleX = ZoomTransform.ScaleY = ZoomScale;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ZoomPercent)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ZoomScale)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ZoomText)));
+        }
+    }
+
+    public System.Windows.Media.ScaleTransform ZoomTransform { get; } = new(1, 1);
+
+    public double ZoomScale => _zoomPercent / 100.0;
+    public string ZoomText => $"{_zoomPercent:0}%";
+
     public ObservableCollection<CarFilterOption> CarFilters { get; } = [];
 
     private CarFilterOption? _selectedCarFilter;

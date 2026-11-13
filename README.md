@@ -1,13 +1,13 @@
-# FH6 Manager V0.4
+# FH6 Manager V0.5
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.4**（左侧栏 + 页面化 UI / 深色浅色主题 / 涂装 / 调校 / 备份 / 设置）
+当前版本：**V0.5**（侧栏 UI / 主题 / 列表缩放 / 大图查看）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.4\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.5\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -152,3 +152,9 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - **中间**：UGC 卡片列表（搜索、车型筛选、排序）；右侧：选中条目的详情与操作
 - **设置页**：主题（深色/浅色，立即生效并记忆到 `settings.json`）、更新车型表、缩略图缓存管理（查看/打开/清空）、备份目录、版本与路径信息
 - 主题通过 `Themes/Dark.xaml` / `Themes/Light.xaml` 资源字典切换，全部颜色走 `DynamicResource`
+
+## 列表缩放与大图（V0.5）
+
+- 涂装库 / 调校库工具栏有缩放滑杆：**25% – 150%**（默认 100%），只影响卡片列表，详情栏固定
+- 详情栏宽度从 438 收窄到 380，中间区域更宽；100% 时两列卡片，缩小后最多可一屏三列
+- 涂装详情新增「查看大图」：支持**滚轮缩放**（5% – 800%）、拖拽平移、适应窗口、1:1、Esc 关闭
