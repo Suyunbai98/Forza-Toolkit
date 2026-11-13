@@ -1,13 +1,13 @@
-# FH6 Manager V0.9
+# FH6 Manager V0.9.1
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.9**（车型排序/筛选按车名首字母，忽略年份）
+当前版本：**V0.9.1**
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9.1\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
