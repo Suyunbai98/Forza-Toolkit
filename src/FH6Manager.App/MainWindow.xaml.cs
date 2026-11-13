@@ -20,10 +20,20 @@ public partial class MainWindow : Window
         InitializeComponent();
         DataContext = _viewModel;
 
+        _viewModel.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(MainViewModel.CurrentPage)) SyncPage();
+            else if (e.PropertyName == nameof(MainViewModel.SelectedProfile) && _viewModel.IsBackupPage)
+                BackupPage.SetProfile(_viewModel.SelectedProfile);
+        };
+
         Loaded += async (_, _) =>
         {
             await _viewModel.InitializeAsync(App.RootOverride);
             if (App.StartInTuningMode) await _viewModel.SwitchModeAsync(false);
+
+            if (!string.IsNullOrWhiteSpace(App.PageOverride))
+                await _viewModel.NavigateToAsync(App.PageOverride!);
 
             if (App.SortIndex is { } sortIndex)
             {
@@ -47,14 +57,11 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (!string.IsNullOrWhiteSpace(App.BackupScreenshotPath) && _viewModel.SelectedProfile is not null)
+            if (!string.IsNullOrWhiteSpace(App.BackupScreenshotPath))
             {
-                await Task.Delay(300);
-                var window = new BackupWindow(_viewModel.SelectedProfile) { Owner = this };
-                window.Show();
-                await Task.Delay(900);
-                CaptureWindow(window, App.BackupScreenshotPath!);
-                window.Close();
+                await _viewModel.NavigateToAsync("backup");
+                await Task.Delay(500);
+                CaptureWindow(this, App.BackupScreenshotPath!);
                 Application.Current.Shutdown();
                 return;
             }
@@ -74,16 +81,6 @@ public partial class MainWindow : Window
         CaptureWindow(window, png);
         window.Close();
         Application.Current.Shutdown();
-    }
-
-    private async void OnModeLiveryClick(object sender, RoutedEventArgs e)
-    {
-        await _viewModel.SwitchModeAsync(true);
-    }
-
-    private async void OnModeTuningClick(object sender, RoutedEventArgs e)
-    {
-        await _viewModel.SwitchModeAsync(false);
     }
 
     private void OnTuningOpenFolderClick(object sender, RoutedEventArgs e)
@@ -129,20 +126,6 @@ public partial class MainWindow : Window
     private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
         await _viewModel.RefreshAsync();
-    }
-
-    private void OnBackupClick(object sender, RoutedEventArgs e)
-    {
-        var profile = _viewModel.SelectedProfile;
-        if (profile is null)
-        {
-            MessageBox.Show(this, "没有可用的存档配置。", "备份", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var window = new BackupWindow(profile) { Owner = this };
-        window.ShowDialog();
-        _ = _viewModel.RefreshAsync();
     }
 
     private async void OnImportClick(object sender, RoutedEventArgs e)
@@ -286,6 +269,12 @@ public partial class MainWindow : Window
     {
         var name = _viewModel.Selected?.ContainerName;
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
+    }
+
+    private void SyncPage()
+    {
+        if (_viewModel.IsBackupPage) BackupPage.SetProfile(_viewModel.SelectedProfile);
+        else if (_viewModel.IsSettingsPage) SettingsPage.Refresh();
     }
 
     private static void CaptureWindow(Window window, string path)

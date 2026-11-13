@@ -32,6 +32,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             new SortOption("作者", nameof(LiveryCard.Author), ListSortDirection.Ascending),
         ];
         _selectedSort = SortOptions[0];
+        _selectedNav = NavItems[0];
 
         Items = new ObservableCollection<LiveryCard>();
         View = CollectionViewSource.GetDefaultView(Items);
@@ -78,8 +79,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public string Subtitle => IsLiveryMode ? "涂装库 · LIVERIES" : "调校库 · TUNES";
-
     public ObservableCollection<LiveryCard> Items { get; }
     public ObservableCollection<SaveProfile> Profiles { get; } = [];
     public ICollectionView View { get; }
@@ -114,27 +113,66 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private bool _isLiveryMode = true;
+    public IReadOnlyList<NavItem> NavItems { get; } =
+    [
+        new NavItem("livery", "涂装库", "LIVERIES", "\uE790"),
+        new NavItem("tuning", "调校库", "TUNES", "\uE9F5"),
+        new NavItem("backup", "备份", "BACKUP", "\uE81C"),
+        new NavItem("telemetry", "遥测", "TELEMETRY", "\uEC4A"),
+        new NavItem("settings", "设置", "SETTINGS", "\uE713"),
+    ];
 
-    public bool IsLiveryMode
+    private NavItem? _selectedNav;
+
+    public NavItem? SelectedNav
     {
-        get => _isLiveryMode;
-        private set
+        get => _selectedNav;
+        set
         {
-            if (!Set(ref _isLiveryMode, value)) return;
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTuningMode)));
-            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Subtitle)));
+            if (!Set(ref _selectedNav, value) || value is null) return;
+            ApplyPage(value.Key);
         }
     }
 
-    public bool IsTuningMode => !_isLiveryMode;
+    public string CurrentPage { get; private set; } = "livery";
 
-    public async Task SwitchModeAsync(bool livery)
+    public bool IsLiveryMode => CurrentPage == "livery";
+    public bool IsTuningMode => CurrentPage == "tuning";
+    public bool IsBackupPage => CurrentPage == "backup";
+    public bool IsTelemetryPage => CurrentPage == "telemetry";
+    public bool IsSettingsPage => CurrentPage == "settings";
+
+    public string PageTitle => _selectedNav?.Title ?? "涂装库";
+    public string PageSubtitle => _selectedNav?.Subtitle ?? "LIVERIES";
+
+    private void ApplyPage(string key)
     {
-        IsLiveryMode = livery;
-        if (!livery && SelectedProfile is not null)
-            await Tuning.LoadAsync(SelectedProfile);
+        CurrentPage = key;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CurrentPage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsLiveryMode)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTuningMode)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsBackupPage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTelemetryPage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSettingsPage)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PageTitle)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(PageSubtitle)));
+
+        if (key == "tuning" && SelectedProfile is not null)
+            _ = Tuning.LoadAsync(SelectedProfile);
     }
+
+    public Task NavigateToAsync(string key)
+    {
+        var item = NavItems.First(n => n.Key == key);
+        if (!ReferenceEquals(SelectedNav, item)) SelectedNav = item;
+        else ApplyPage(key);
+
+        return key == "tuning" && SelectedProfile is not null
+            ? Tuning.LoadAsync(SelectedProfile)
+            : Task.CompletedTask;
+    }
+
+    public Task SwitchModeAsync(bool livery) => NavigateToAsync(livery ? "livery" : "tuning");
 
     public string Status
     {

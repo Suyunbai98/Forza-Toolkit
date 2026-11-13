@@ -1,13 +1,13 @@
-# FH6 Manager V0.3
+# FH6 Manager V0.4
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.3**（涂装库 / 调校库 / 车型筛选与排序 / 多存档 / 单槽位备份 / 在线车型表）
+当前版本：**V0.4**（左侧栏 + 页面化 UI / 深色浅色主题 / 涂装 / 调校 / 备份 / 设置）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.3\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.4\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -145,3 +145,10 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - 上限 256 MB，超出后按最后访问时间清理到 200 MB
 - 清空：直接删除 `cache` 文件夹即可（删了只会重新解码）
 - 效果：348 张缩略图冷启动解码约 10s → 热启动约 6s（含界面与扫描），界面本身约 3s 可用，缩略图后台补齐
+
+## 界面（V0.4）
+
+- **左侧栏**：涂装库 / 调校库 / 备份 / 遥测（占位）/ 设置，版本号在左上角
+- **中间**：UGC 卡片列表（搜索、车型筛选、排序）；右侧：选中条目的详情与操作
+- **设置页**：主题（深色/浅色，立即生效并记忆到 `settings.json`）、更新车型表、缩略图缓存管理（查看/打开/清空）、备份目录、版本与路径信息
+- 主题通过 `Themes/Dark.xaml` / `Themes/Light.xaml` 资源字典切换，全部颜色走 `DynamicResource`

@@ -1,69 +1,109 @@
 <Window x:Class="FH6Manager.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="FH6 Manager V0.3" Width="1320" Height="860"
-        Background="#0F1115" WindowStartupLocation="CenterScreen"
+        xmlns:views="clr-namespace:FH6Manager.App.Views"
+        Title="FH6 Manager V0.4" Width="1320" Height="860"
+        Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
 
-  <Grid x:Name="Root" Background="#0F1115">
+  <Grid x:Name="Root" Background="{DynamicResource Bg}">
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="210"/>
+      <ColumnDefinition Width="*"/>
+    </Grid.ColumnDefinitions>
     <Grid.RowDefinitions>
       <RowDefinition Height="78"/>
       <RowDefinition Height="*"/>
       <RowDefinition Height="34"/>
     </Grid.RowDefinitions>
 
-    <!-- 顶栏 -->
-    <Border Grid.Row="0" Background="#151922" BorderBrush="#1F2433" BorderThickness="0,0,0,1">
-      <Grid Margin="24,0">
-        <Grid.ColumnDefinitions>
-          <ColumnDefinition Width="Auto"/>
-          <ColumnDefinition Width="*"/>
-          <ColumnDefinition Width="Auto"/>
-        </Grid.ColumnDefinitions>
+    <!-- 左侧栏 -->
+    <Border Grid.Column="0" Grid.RowSpan="3" Background="{DynamicResource Panel}"
+            BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,1,0">
+      <Grid Margin="14,20,14,16">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+          <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
 
-        <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-          <Border Width="4" Height="34" CornerRadius="2" Background="#E4002B" Margin="0,0,12,0"/>
+        <StackPanel Orientation="Horizontal" Margin="6,0,0,0">
+          <Border Width="4" Height="32" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,10,0"/>
           <StackPanel VerticalAlignment="Center">
-            <TextBlock Text="FH6 MANAGER" Foreground="#E6EAF2" FontSize="17" FontWeight="Bold" FontFamily="Segoe UI"/>
+            <TextBlock Text="FH6 MANAGER" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
+                       FontFamily="Segoe UI"/>
             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-              <TextBlock Text="{Binding Subtitle}" Foreground="#8A93A6" FontSize="11"/>
-              <Border Background="#1F2534" CornerRadius="4" Padding="5,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                <TextBlock Text="V0.3" Foreground="#8A93A6" FontSize="9"/>
-              </Border>
+              <TextBlock x:Name="VersionBadge" Text="V0.4" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>
         </StackPanel>
 
-        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left" Margin="32,0,0,0">
-          <Button Content="涂装" Width="66" Height="32" Click="OnModeLiveryClick" FontSize="12">
-            <Button.Style>
-              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsLiveryMode}" Value="True">
-                    <Setter Property="Background" Value="#E4002B"/>
-                    <Setter Property="Foreground" Value="White"/>
-                    <Setter Property="BorderThickness" Value="0"/>
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </Button.Style>
-          </Button>
-          <Button Content="调校" Width="66" Height="32" Margin="8,0,0,0" Click="OnModeTuningClick" FontSize="12">
-            <Button.Style>
-              <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding IsTuningMode}" Value="True">
-                    <Setter Property="Background" Value="#E4002B"/>
-                    <Setter Property="Foreground" Value="White"/>
-                    <Setter Property="BorderThickness" Value="0"/>
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </Button.Style>
-          </Button>
+        <ListBox Grid.Row="1" ItemsSource="{Binding NavItems}" SelectedItem="{Binding SelectedNav}"
+                 Background="Transparent" BorderThickness="0" Margin="0,22,0,0"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Margin" Value="0,2"/>
+              <Setter Property="Cursor" Value="Hand"/>
+              <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="B" CornerRadius="9" Background="Transparent" Padding="12,10">
+                      <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="B" Property="Background" Value="{DynamicResource BadgeBg}"/>
+                      </Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="B" Property="Background" Value="{DynamicResource SidebarActive}"/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
+                           Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" Width="22"/>
+                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <StackPanel Grid.Row="2" Margin="6,0,0,0">
+          <TextBlock Text="本地存档工具 · 只读为主" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
+        </StackPanel>
+      </Grid>
+    </Border>
+
+    <!-- 顶栏 -->
+    <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource Panel}"
+            BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,1">
+      <Grid Margin="24,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+
+        <StackPanel Grid.Column="0" VerticalAlignment="Center">
+          <TextBlock Text="{Binding PageTitle}" Foreground="{DynamicResource TextStrong}" FontSize="18" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding PageSubtitle}" Foreground="{DynamicResource TextMuted}" FontSize="10" Margin="0,2,0,0"/>
         </StackPanel>
 
-        <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+        <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+          <Button Content="导入" Click="OnImportClick" Width="62" Height="36" Margin="0,0,8,0"
+                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
+                  Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
+          <Button Content="批量导出" Click="OnBatchExportClick" Width="82" Height="36" Margin="0,0,12,0"
+                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
           <ComboBox x:Name="ProfileBox" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
                     Style="{StaticResource DarkCombo}" Width="268" Margin="0,0,10,0">
             <ComboBox.ItemTemplate>
@@ -72,26 +112,13 @@
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-
-
-          <Button Content="导入" Click="OnImportClick" Margin="10,0,0,0" Width="60" Height="36"
-                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
-                  Background="#E4002B" Foreground="White" BorderThickness="0"/>
-          <Button Content="批量导出" Click="OnBatchExportClick" Margin="8,0,0,0" Width="78" Height="36"
-                  Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
-                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
-          <Button Content="更新车型" Click="OnUpdateCarsClick" Margin="10,0,0,0" Width="84" Height="36"
-                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1"/>
-          <Button Content="刷新" Click="OnRefreshClick" Margin="10,0,0,0" Width="62" Height="36"
-                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
-          <Button Content="备份" Click="OnBackupClick" Margin="8,0,0,0" Width="68" Height="36"
-                  Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
+          <Button Content="刷新" Click="OnRefreshClick" Width="62" Height="36"/>
         </StackPanel>
       </Grid>
     </Border>
 
     <!-- 主体 -->
-    <Grid Grid.Row="1" Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="438"/>
@@ -104,9 +131,9 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="20,16,20,4">
-          <Border Background="#0C0E13" CornerRadius="8" Height="34" Width="220">
+          <Border Background="{DynamicResource InputBg}" CornerRadius="8" Height="34" Width="220">
             <Grid>
-              <TextBlock Text="搜索标题 / 作者 / 车型" Foreground="#5B6478" FontSize="12"
+              <TextBlock Text="搜索标题 / 作者 / 车型" Foreground="{DynamicResource TextPlaceholder}" FontSize="12"
                          Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -120,8 +147,8 @@
                 </TextBlock.Style>
               </TextBlock>
               <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                       Background="Transparent" BorderThickness="0" Foreground="#E6EAF2"
-                       CaretBrush="#E6EAF2" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
+                       Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
+                       CaretBrush="{DynamicResource TextPrimary}" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
             </Grid>
           </Border>
 
@@ -162,17 +189,17 @@
             <Setter Property="Template">
               <Setter.Value>
                 <ControlTemplate TargetType="ListBoxItem">
-                  <Border x:Name="B" Width="250" CornerRadius="12" Background="#171B24"
-                          BorderBrush="#232838" BorderThickness="1">
+                  <Border x:Name="B" Width="250" CornerRadius="12" Background="{DynamicResource Card}"
+                          BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
                     <ContentPresenter/>
                   </Border>
                   <ControlTemplate.Triggers>
                     <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="B" Property="BorderBrush" Value="#3A4258"/>
+                      <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                      <Setter TargetName="B" Property="BorderBrush" Value="#E4002B"/>
-                      <Setter TargetName="B" Property="Background" Value="#1B2130"/>
+                      <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                      <Setter TargetName="B" Property="Background" Value="{DynamicResource CardSelected}"/>
                     </Trigger>
                   </ControlTemplate.Triggers>
                 </ControlTemplate>
@@ -183,17 +210,17 @@
         <ListBox.ItemTemplate>
           <DataTemplate>
             <StackPanel ToolTip="{Binding Tooltip}">
-              <Border Height="134" CornerRadius="11,11,0,0" Background="#0C0E13" ClipToBounds="True">
+              <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
                 <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
               </Border>
               <StackPanel Margin="12,10,12,12">
-                <TextBlock Text="{Binding Title}" Foreground="#E6EAF2" FontSize="14" FontWeight="SemiBold"
+                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding CarLabel}" Foreground="#9AA3B5" FontSize="12" Margin="0,4,0,0"
+                <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0"
                            TextTrimming="CharacterEllipsis"/>
                 <Grid Margin="0,3,0,0">
-                  <TextBlock Text="{Binding Author}" Foreground="#6F788C" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding DateText}" Foreground="#4E5668" FontSize="11" HorizontalAlignment="Right"/>
+                  <TextBlock Text="{Binding Author}" Foreground="{DynamicResource TextMuted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding DateText}" Foreground="{DynamicResource TextFaint}" FontSize="11" HorizontalAlignment="Right"/>
                 </Grid>
               </StackPanel>
             </StackPanel>
@@ -203,21 +230,21 @@
       </Grid>
 
       <!-- 详情 -->
-      <Border Grid.Column="1" Background="#12161F" BorderBrush="#1F2433" BorderThickness="1,0,0,0">
+      <Border Grid.Column="1" Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="24,22" DataContext="{Binding Selected}">
-            <Border CornerRadius="12" Background="#0C0E13" ClipToBounds="True" Height="228">
+            <Border CornerRadius="12" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="228">
               <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
             </Border>
 
-            <TextBlock Text="{Binding Title}" Foreground="#F2F5FA" FontSize="21" FontWeight="SemiBold"
+            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="21" FontWeight="SemiBold"
                        Margin="0,18,0,0" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding CarLabel}" Foreground="#E4002B" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding CarModel}" Foreground="#6F788C" FontSize="11" Margin="0,2,0,0"/>
-            <TextBlock Text="{Binding Description}" Foreground="#9AA3B5" FontSize="12" Margin="0,12,0,0"
+            <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,12,0,0"
                        TextWrapping="Wrap" LineHeight="19"/>
 
-            <Border Height="1" Background="#222838" Margin="0,18,0,14"/>
+            <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
 
             <Grid>
               <Grid.ColumnDefinitions>
@@ -234,25 +261,25 @@
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
 
-              <TextBlock Grid.Row="0" Text="作者" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="1" Text="创建时间" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="2" Text="下载时间" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="5" Text="涂装层数" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="5" Text="涂装层数" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="#FFB020"
+              <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
                          FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -267,16 +294,16 @@
               </TextBlock>
             </Grid>
 
-            <TextBlock Text="{Binding ContainerName}" Foreground="#4E5668" FontSize="10" Margin="0,16,0,0"
+            <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,16,0,0"
                        TextWrapping="Wrap"/>
 
             <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
               <Button Content="打开文件夹" Click="OnOpenFolderClick" Width="112" Height="34"
-                      Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
+                      Background="{DynamicResource ButtonBg}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource ButtonBorder}" BorderThickness="1" Cursor="Hand"/>
               <Button Content="复制容器名" Click="OnCopyNameClick" Width="112" Height="34" Margin="10,0,0,0"
-                      Background="#1D2331" Foreground="#E6EAF2" BorderBrush="#2A3145" BorderThickness="1" Cursor="Hand"/>
+                      Background="{DynamicResource ButtonBg}" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource ButtonBorder}" BorderThickness="1" Cursor="Hand"/>
               <Button Content="导出涂装包" Click="OnExportClick" Width="120" Height="34" Margin="10,0,0,0"
-                      Background="#E4002B" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+                      Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0" Cursor="Hand"/>
             </StackPanel>
           </StackPanel>
         </ScrollViewer>
@@ -284,7 +311,7 @@
     </Grid>
 
     <!-- 调校库 -->
-    <Grid Grid.Row="1" Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}">
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="438"/>
@@ -297,9 +324,9 @@
         </Grid.RowDefinitions>
 
         <StackPanel Orientation="Horizontal" Margin="20,16,20,4">
-          <Border Background="#0C0E13" CornerRadius="8" Height="34" Width="240">
+          <Border Background="{DynamicResource InputBg}" CornerRadius="8" Height="34" Width="240">
             <Grid>
-              <TextBlock Text="搜索调校 / 作者 / 车型" Foreground="#5B6478" FontSize="12" Margin="12,0"
+              <TextBlock Text="搜索调校 / 作者 / 车型" Foreground="{DynamicResource TextPlaceholder}" FontSize="12" Margin="12,0"
                          VerticalAlignment="Center" IsHitTestVisible="False">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -313,8 +340,8 @@
                 </TextBlock.Style>
               </TextBlock>
               <TextBox Text="{Binding Tuning.SearchText, UpdateSourceTrigger=PropertyChanged}"
-                       Background="Transparent" BorderThickness="0" Foreground="#E6EAF2"
-                       CaretBrush="#E6EAF2" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
+                       Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
+                       CaretBrush="{DynamicResource TextPrimary}" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
             </Grid>
           </Border>
           <ComboBox ItemsSource="{Binding Tuning.CarFilters}" SelectedItem="{Binding Tuning.SelectedCarFilter}"
@@ -335,7 +362,7 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
-          <TextBlock Text="{Binding Tuning.Status}" Foreground="#6F788C" FontSize="11" Margin="14,0,0,0"
+          <TextBlock Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="14,0,0,0"
                      VerticalAlignment="Center"/>
         </StackPanel>
 
@@ -356,17 +383,17 @@
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="B" Width="250" CornerRadius="12" Background="#171B24"
-                            BorderBrush="#232838" BorderThickness="1">
+                    <Border x:Name="B" Width="250" CornerRadius="12" Background="{DynamicResource Card}"
+                            BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
                       <ContentPresenter/>
                     </Border>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsMouseOver" Value="True">
-                        <Setter TargetName="B" Property="BorderBrush" Value="#3A4258"/>
+                        <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
                       </Trigger>
                       <Trigger Property="IsSelected" Value="True">
-                        <Setter TargetName="B" Property="BorderBrush" Value="#E4002B"/>
-                        <Setter TargetName="B" Property="Background" Value="#1B2130"/>
+                        <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        <Setter TargetName="B" Property="Background" Value="{DynamicResource CardSelected}"/>
                       </Trigger>
                     </ControlTemplate.Triggers>
                   </ControlTemplate>
@@ -377,10 +404,10 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <StackPanel ToolTip="{Binding Tooltip}">
-                <Border Height="134" CornerRadius="11,11,0,0" Background="#0C0E13" ClipToBounds="True">
+                <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
                   <Grid>
                     <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
-                    <TextBlock Text="无预览" Foreground="#3F4757" FontSize="11" HorizontalAlignment="Center"
+                    <TextBlock Text="无预览" Foreground="{DynamicResource TextGhost}" FontSize="11" HorizontalAlignment="Center"
                                VerticalAlignment="Center">
                       <TextBlock.Style>
                         <Style TargetType="TextBlock">
@@ -396,14 +423,14 @@
                   </Grid>
                 </Border>
                 <StackPanel Margin="12,10,12,12">
-                  <TextBlock Text="{Binding Title}" Foreground="#E6EAF2" FontSize="14" FontWeight="SemiBold"
+                  <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
                              TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding CarLabel}" Foreground="#9AA3B5" FontSize="12" Margin="0,4,0,0"
+                  <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0"
                              TextTrimming="CharacterEllipsis"/>
                   <Grid Margin="0,3,0,0">
-                    <TextBlock Text="{Binding Author}" Foreground="#6F788C" FontSize="11"
+                    <TextBlock Text="{Binding Author}" Foreground="{DynamicResource TextMuted}" FontSize="11"
                                TextTrimming="CharacterEllipsis"/>
-                    <TextBlock Text="{Binding DateText}" Foreground="#4E5668" FontSize="11" HorizontalAlignment="Right"/>
+                    <TextBlock Text="{Binding DateText}" Foreground="{DynamicResource TextFaint}" FontSize="11" HorizontalAlignment="Right"/>
                   </Grid>
                 </StackPanel>
               </StackPanel>
@@ -412,21 +439,21 @@
         </ListBox>
       </Grid>
 
-      <Border Grid.Column="1" Background="#12161F" BorderBrush="#1F2433" BorderThickness="1,0,0,0">
+      <Border Grid.Column="1" Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="24,22" DataContext="{Binding Tuning.Selected}">
-            <Border CornerRadius="12" Background="#0C0E13" ClipToBounds="True" Height="228">
+            <Border CornerRadius="12" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="228">
               <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
             </Border>
 
-            <TextBlock Text="{Binding Title}" Foreground="#F2F5FA" FontSize="21" FontWeight="SemiBold"
+            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="21" FontWeight="SemiBold"
                        Margin="0,18,0,0" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding CarLabel}" Foreground="#E4002B" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding CarModel}" Foreground="#6F788C" FontSize="11" Margin="0,2,0,0"/>
-            <TextBlock Text="{Binding Description}" Foreground="#9AA3B5" FontSize="12" Margin="0,12,0,0"
+            <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
+            <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
+            <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,12,0,0"
                        TextWrapping="Wrap" LineHeight="19"/>
 
-            <Border Height="1" Background="#222838" Margin="0,18,0,14"/>
+            <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
 
             <Grid>
               <Grid.ColumnDefinitions>
@@ -442,26 +469,26 @@
                 <RowDefinition Height="26"/>
               </Grid.RowDefinitions>
 
-              <TextBlock Grid.Row="0" Text="作者" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="1" Text="创建时间" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="2" Text="下载时间" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="5" Text="数据版本" Foreground="#6F788C" FontSize="12"/>
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding VersionText}" Foreground="#D5DBE8" FontSize="12"/>
+              <TextBlock Grid.Row="5" Text="数据版本" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding VersionText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
             </Grid>
 
-            <TextBlock Text="{Binding MismatchText}" Foreground="#FFB020" FontSize="11" TextWrapping="Wrap"
+            <TextBlock Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}" FontSize="11" TextWrapping="Wrap"
                        Margin="0,8,0,0">
               <TextBlock.Style>
                 <Style TargetType="TextBlock">
@@ -475,7 +502,7 @@
               </TextBlock.Style>
             </TextBlock>
 
-            <TextBlock Text="{Binding ContainerName}" Foreground="#4E5668" FontSize="10" Margin="0,14,0,0"
+            <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,14,0,0"
                        TextWrapping="Wrap"/>
 
             <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
@@ -488,14 +515,36 @@
       </Border>
     </Grid>
 
+    <!-- 备份 -->
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsBackupPage, Converter={StaticResource BoolToVis}}">
+      <views:BackupView x:Name="BackupPage"/>
+    </Grid>
+
+    <!-- 遥测 -->
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsTelemetryPage, Converter={StaticResource BoolToVis}}">
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+        <TextBlock Text="&#xEC4A;" FontFamily="Segoe MDL2 Assets" FontSize="44"
+                   Foreground="{DynamicResource TextGhost}" HorizontalAlignment="Center"/>
+        <TextBlock Text="遥测（UDP）" Foreground="{DynamicResource TextPrimary}" FontSize="18"
+                   FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0"/>
+        <TextBlock Text="开放世界行车数据 HUD 正在开发中" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                   HorizontalAlignment="Center" Margin="0,6,0,0"/>
+      </StackPanel>
+    </Grid>
+
+    <!-- 设置 -->
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsSettingsPage, Converter={StaticResource BoolToVis}}">
+      <views:SettingsView x:Name="SettingsPage"/>
+    </Grid>
+
     <!-- 状态栏 -->
-    <Border Grid.Row="2" Background="#151922" BorderBrush="#1F2433" BorderThickness="0,1,0,0">
+    <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,1,0,0">
       <Grid Margin="24,0">
-        <TextBlock Text="{Binding Status}" Foreground="#6F788C" FontSize="11" VerticalAlignment="Center"
+        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"
                    Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
-        <TextBlock Text="{Binding Tuning.Status}" Foreground="#6F788C" FontSize="11" VerticalAlignment="Center"
+        <TextBlock Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"
                    Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}"/>
-        <TextBlock Text="{Binding SaveRoot}" Foreground="#3F4757" FontSize="10" HorizontalAlignment="Right"
+        <TextBlock Text="{Binding SaveRoot}" Foreground="{DynamicResource TextGhost}" FontSize="10" HorizontalAlignment="Right"
                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="760"/>
       </Grid>
     </Border>

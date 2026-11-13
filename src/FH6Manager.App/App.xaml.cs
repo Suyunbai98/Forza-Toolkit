@@ -12,6 +12,8 @@ public partial class App : Application
     public static bool StartInTuningMode { get; private set; }
     public static int? FilterCarId { get; private set; }
     public static int? SortIndex { get; private set; }
+    public static string? ThemeOverride { get; private set; }
+    public static string? PageOverride { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -26,9 +28,16 @@ public partial class App : Application
                 case "--tuning": StartInTuningMode = true; break;
                 case "--filter-car": if (i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var carId)) FilterCarId = carId; break;
                 case "--sort": if (i + 1 < e.Args.Length && int.TryParse(e.Args[i + 1], out var sortIndex)) SortIndex = sortIndex; break;
+                case "--theme": if (i + 1 < e.Args.Length) ThemeOverride = e.Args[i + 1]; break;
+                case "--page": if (i + 1 < e.Args.Length) PageOverride = e.Args[i + 1]; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }
+
+        if (!string.IsNullOrWhiteSpace(ThemeOverride))
+            Services.ThemeManager.Apply(ThemeOverride!, persist: false);
+        else
+            Services.ThemeManager.Load();
 
         base.OnStartup(e);
     }

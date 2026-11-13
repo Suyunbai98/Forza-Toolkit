@@ -1,0 +1,36 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <SolidColorBrush x:Key="Bg" Color="#F3F5F8"/>
+  <SolidColorBrush x:Key="Panel" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="PanelBorder" Color="#E6EAF1"/>
+  <SolidColorBrush x:Key="Card" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="CardSelected" Color="#FFF2F4"/>
+  <SolidColorBrush x:Key="CardBorder" Color="#E4E8EF"/>
+  <SolidColorBrush x:Key="CardBorderHover" Color="#C6CDD9"/>
+  <SolidColorBrush x:Key="DetailBg" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="InputBg" Color="#F1F3F7"/>
+  <SolidColorBrush x:Key="ButtonBg" Color="#F5F7FA"/>
+  <SolidColorBrush x:Key="ButtonBorder" Color="#DDE2EA"/>
+  <SolidColorBrush x:Key="Divider" Color="#ECF0F5"/>
+  <SolidColorBrush x:Key="TextPrimary" Color="#1E232B"/>
+  <SolidColorBrush x:Key="TextStrong" Color="#10141A"/>
+  <SolidColorBrush x:Key="TextValue" Color="#2C323C"/>
+  <SolidColorBrush x:Key="TextSecondary" Color="#5A6472"/>
+  <SolidColorBrush x:Key="TextSubtle" Color="#6E7885"/>
+  <SolidColorBrush x:Key="TextMuted" Color="#7C8693"/>
+  <SolidColorBrush x:Key="TextPlaceholder" Color="#9AA3AF"/>
+  <SolidColorBrush x:Key="TextFaint" Color="#A2ABB7"/>
+  <SolidColorBrush x:Key="TextGhost" Color="#C2C9D3"/>
+  <SolidColorBrush x:Key="TextCode" Color="#5B6470"/>
+  <SolidColorBrush x:Key="Accent" Color="#E4002B"/>
+  <SolidColorBrush x:Key="AccentText" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="Warn" Color="#A86400"/>
+  <SolidColorBrush x:Key="Danger" Color="#C62828"/>
+  <SolidColorBrush x:Key="DangerBorder" Color="#F0C3C8"/>
+  <SolidColorBrush x:Key="DangerBg" Color="#FCEDEF"/>
+  <SolidColorBrush x:Key="DangerPanel" Color="#FFF5F6"/>
+  <SolidColorBrush x:Key="DangerText" Color="#B24A55"/>
+  <SolidColorBrush x:Key="BadgeBg" Color="#EEF1F6"/>
+  <SolidColorBrush x:Key="SidebarActive" Color="#FEECEF"/>
+  <SolidColorBrush x:Key="Scrim" Color="#40000000"/>
+</ResourceDictionary>
