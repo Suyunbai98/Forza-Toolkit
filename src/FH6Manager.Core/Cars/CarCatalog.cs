@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FH6Manager.Core.Save;
 
 namespace FH6Manager.Core.Cars;
@@ -41,13 +42,24 @@ public sealed class CarCatalog
                 {
                     if (!merged.TryGetValue(car.Id, out var existing))
                     {
-                        merged[car.Id] = car;
+                        merged[car.Id] = car with { Name = NormalizeName(car.Name) };
                         continue;
                     }
 
-                    // 有 model 的条目优先，另一份仅补齐
-                    if (string.IsNullOrWhiteSpace(existing.Model) && !string.IsNullOrWhiteSpace(car.Model))
-                        merged[car.Id] = car;
+                    // 命名优先取在线表（无 model 字段），model/version 取本地表
+                    var name = string.IsNullOrWhiteSpace(car.Model) && !string.IsNullOrWhiteSpace(existing.Model)
+                        ? car.Name
+                        : existing.Name;
+
+                    var model = !string.IsNullOrWhiteSpace(existing.Model) ? existing.Model : car.Model;
+                    var version = !string.IsNullOrWhiteSpace(existing.Version) ? existing.Version : car.Version;
+
+                    merged[car.Id] = existing with
+                    {
+                        Name = NormalizeName(name),
+                        Model = model,
+                        Version = version,
+                    };
                 }
             }
             catch (Exception)
@@ -154,6 +166,23 @@ public sealed class CarCatalog
         var fallback = Path.Combine(AppContext.BaseDirectory, "data");
         Directory.CreateDirectory(fallback);
         return fallback;
+    }
+
+    /// <summary>
+    /// 统一命名风格为“年份 车名”：本地表里的 "Toyota 2000GT 69" → "1969 Toyota 2000GT"。
+    /// 已经以四位年份开头的（在线表）保持不变。
+    /// </summary>
+    public static string NormalizeName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return name;
+        if (Regex.IsMatch(name, @"^\d{4} ")) return name;
+
+        var match = Regex.Match(name, @"^(?<base>.+?) (?<yy>\d{2})$");
+        if (!match.Success) return name;
+
+        var yy = int.Parse(match.Groups["yy"].Value);
+        var year = yy >= 50 ? 1900 + yy : 2000 + yy;
+        return $"{year} {match.Groups["base"].Value}";
     }
 
     private static string? Str(JsonElement e, string prop) =>

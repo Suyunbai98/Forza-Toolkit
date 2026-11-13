@@ -1,4 +1,5 @@
 using FH6Manager.Core.Cars;
+using FH6Manager.Core.Save;
 using Xunit;
 
 namespace FH6Manager.Core.Tests;
@@ -34,12 +35,30 @@ public sealed class CarCatalogMergeTests : IDisposable
 
         Assert.Equal(2, catalog.Count);
         Assert.True(catalog.TryGet(247, out var existing));
-        Assert.Equal("Toyota 2000GT 69", existing.Name);
-        Assert.Equal("TOY_2000GT_69", existing.Model);
+        Assert.Equal("1969 Toyota 2000GT", existing.Name);   // 在线表命名优先
+        Assert.Equal("TOY_2000GT_69", existing.Model);       // 本地表补 model
 
         Assert.True(catalog.TryGet(4282, out var added));
         Assert.Equal("2024 Ferrari F80", added.Name);
         Assert.Equal(string.Empty, added.Model);
+    }
+
+    [Fact]
+    public void LocalOnlyNamesAreConvertedToYearFirst()
+    {
+        var local = Path.Combine(_root, "car_ids.json");
+        File.WriteAllText(local, """
+        {
+          "4263": { "model": "TOY_GR_GT", "name": "GR GT (Prototype) 25", "version": "FH6" }
+        }
+        """);
+
+        var catalog = CarCatalog.LoadMerged([local], GameTitle.FH6);
+        Assert.True(catalog.TryGet(4263, out var car));
+        Assert.Equal("2025 GR GT (Prototype)", car.Name);
+
+        Assert.Equal("1969 Toyota 2000GT", CarCatalog.NormalizeName("Toyota 2000GT 69"));
+        Assert.Equal("1969 Toyota 2000GT", CarCatalog.NormalizeName("1969 Toyota 2000GT"));
     }
 
     [Fact]

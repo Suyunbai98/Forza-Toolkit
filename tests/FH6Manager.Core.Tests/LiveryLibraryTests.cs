@@ -38,7 +38,7 @@ public class LiveryLibraryTests
             var catalog = CarCatalog.Load(path);
             Assert.Equal(1, catalog.Count);
             Assert.True(catalog.TryGet(247, out var car));
-            Assert.Equal("Toyota 2000GT 69", car.Name);
+            Assert.Equal("1969 Toyota 2000GT", car.Name);
             Assert.Equal("TOY_2000GT_69", car.Model);
             Assert.Equal("Car #999", catalog.DisplayName(999));
         }
