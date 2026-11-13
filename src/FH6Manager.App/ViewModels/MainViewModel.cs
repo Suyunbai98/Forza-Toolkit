@@ -42,7 +42,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public TuningViewModel Tuning { get; } = new();
 
-    private double _zoomPercent = 100;
+    private double _zoomPercent = 85;
 
     public double ZoomPercent
     {
@@ -59,7 +59,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    public System.Windows.Media.ScaleTransform ZoomTransform { get; } = new(1, 1);
+    public System.Windows.Media.ScaleTransform ZoomTransform { get; } = new(0.85, 0.85);
 
     public double ZoomScale => _zoomPercent / 100.0;
     public string ZoomText => $"{_zoomPercent:0}%";
