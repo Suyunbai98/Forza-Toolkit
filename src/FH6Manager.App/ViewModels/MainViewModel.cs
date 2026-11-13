@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.IO;
 using System.Runtime.CompilerServices;
+using System.Threading;
 using System.Windows.Data;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Backup;
@@ -240,28 +241,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Busy = false;
         RebuildCarFilters();
 
-        await LoadThumbnailsAsync();
+        _thumbnailCts?.Cancel();
+        _thumbnailCts = new CancellationTokenSource();
+        _ = LoadThumbnailsAsync(_thumbnailCts.Token);
     }
 
-    private async Task LoadThumbnailsAsync()
+    private CancellationTokenSource? _thumbnailCts;
+
+    private async Task LoadThumbnailsAsync(CancellationToken token)
     {
         var cards = Items.ToList();
-        using var gate = new SemaphoreSlim(4);
+        using var gate = new SemaphoreSlim(6);
         var tasks = cards.Select(async card =>
         {
             var path = card.Item.ThumbnailPath;
-            if (path is null) return;
+            if (path is null || token.IsCancellationRequested) return;
 
-            await gate.WaitAsync().ConfigureAwait(false);
+            await gate.WaitAsync(token).ConfigureAwait(false);
             try
             {
-                var image = await Task.Run(() => ThumbnailLoader.Load(path, 360)).ConfigureAwait(false);
-                if (image is null) return;
+                var image = await Task.Run(() => ThumbnailLoader.Load(path, 360), token).ConfigureAwait(false);
+                if (image is null || token.IsCancellationRequested) return;
 
                 await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
                 {
-                    card.Thumbnail = image;
+                    if (!token.IsCancellationRequested) card.Thumbnail = image;
                 });
+            }
+            catch (OperationCanceledException)
+            {
+                // 切换存档/模式时取消
             }
             finally
             {

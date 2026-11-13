@@ -305,7 +305,7 @@ public partial class MainWindow : Window
 
     private async Task CaptureAndExitAsync(string path)
     {
-        await Task.Delay(700);
+        await Task.Delay(1800);
 
         var dpi = VisualTreeHelper.GetDpi(this);
         var width = Math.Max(1, (int)(Root.ActualWidth * dpi.DpiScaleX));

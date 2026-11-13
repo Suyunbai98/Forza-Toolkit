@@ -9,8 +9,8 @@ using SkiaSharp;
 namespace FH6Manager.App.Services;
 
 /// <summary>
-/// 缩略图解码：普通 PNG/WebP 交给 SkiaSharp；
-/// 游戏内部的 burG/BCXT 纹理（多为 BC7）先解成 BGRA 再走同一套缩放输出。
+/// 缩略图解码：普通 PNG/WebP 交给 SkiaSharp；burG/BCXT 纹理先解成 BGRA。
+/// 解码结果按源文件内容哈希缓存到程序目录 cache/thumbs（程序目录不可写时自动禁用）。
 /// </summary>
 public static class ThumbnailLoader
 {
@@ -21,15 +21,19 @@ public static class ThumbnailLoader
         try
         {
             var bytes = File.ReadAllBytes(path);
-            if (BurGTexture.IsBurG(bytes))
+            var key = ThumbnailCache.Key(bytes, maxWidth);
+
+            if (ThumbnailCache.TryOpen(key) is { } cached)
             {
-                if (!BurGTexture.TryDecode(bytes, out var texture, out _) || texture is null) return null;
-                return FromBgra(texture.Bgra, texture.Width, texture.Height, maxWidth);
+                using (cached) return ToBitmapSource(cached);
             }
 
-            using var data = SKData.CreateCopy(bytes);
-            using var image = SKImage.FromEncodedData(data);
-            return image is null ? null : Render(image, maxWidth);
+            using var image = Decode(bytes);
+            if (image is null) return null;
+
+            using var target = RenderBitmap(image, maxWidth);
+            ThumbnailCache.Store(key, target);
+            return ToBitmapSource(target);
         }
         catch (Exception)
         {
@@ -43,15 +47,11 @@ public static class ThumbnailLoader
 
         try
         {
-            if (BurGTexture.IsBurG(bytes))
-            {
-                if (!BurGTexture.TryDecode(bytes, out var texture, out _) || texture is null) return null;
-                return FromBgra(texture.Bgra, texture.Width, texture.Height, maxWidth);
-            }
+            using var image = Decode(bytes);
+            if (image is null) return null;
 
-            using var data = SKData.CreateCopy(bytes);
-            using var image = SKImage.FromEncodedData(data);
-            return image is null ? null : Render(image, maxWidth);
+            using var target = RenderBitmap(image, maxWidth);
+            return ToBitmapSource(target);
         }
         catch (Exception)
         {
@@ -59,15 +59,23 @@ public static class ThumbnailLoader
         }
     }
 
-    private static BitmapSource? FromBgra(byte[] bgra, int width, int height, int maxWidth)
+    private static SKImage? Decode(byte[] bytes)
     {
-        using var source = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-        Marshal.Copy(bgra, 0, source.GetPixels(), bgra.Length);
-        using var image = SKImage.FromBitmap(source);
-        return Render(image, maxWidth);
+        if (BurGTexture.IsBurG(bytes))
+        {
+            if (!BurGTexture.TryDecode(bytes, out var texture, out _) || texture is null) return null;
+
+            using var bitmap = new SKBitmap(new SKImageInfo(texture.Width, texture.Height,
+                SKColorType.Bgra8888, SKAlphaType.Premul));
+            Marshal.Copy(texture.Bgra, 0, bitmap.GetPixels(), texture.Bgra.Length);
+            return SKImage.FromBitmap(bitmap);
+        }
+
+        using var data = SKData.CreateCopy(bytes);
+        return SKImage.FromEncodedData(data);
     }
 
-    private static BitmapSource? Render(SKImage image, int maxWidth)
+    private static SKBitmap RenderBitmap(SKImage image, int maxWidth)
     {
         var width = image.Width;
         var height = image.Height;
@@ -78,7 +86,7 @@ public static class ThumbnailLoader
             width = maxWidth;
         }
 
-        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(bitmap))
         {
             canvas.Clear(SKColors.Transparent);
@@ -86,6 +94,19 @@ public static class ThumbnailLoader
                 new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
         }
 
+        return bitmap;
+    }
+
+    private static BitmapSource ToBitmapSource(SKImage image)
+    {
+        using var bitmap = new SKBitmap(new SKImageInfo(image.Width, image.Height,
+            SKColorType.Bgra8888, SKAlphaType.Premul));
+        image.ReadPixels(bitmap.Info, bitmap.GetPixels(), bitmap.RowBytes, 0, 0);
+        return ToBitmapSource(bitmap);
+    }
+
+    private static BitmapSource ToBitmapSource(SKBitmap bitmap)
+    {
         var writeable = new WriteableBitmap(bitmap.Width, bitmap.Height, 96, 96, PixelFormats.Bgra32, null);
         writeable.WritePixels(new Int32Rect(0, 0, bitmap.Width, bitmap.Height),
             bitmap.GetPixels(), bitmap.RowBytes * bitmap.Height, bitmap.RowBytes);
