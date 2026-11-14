@@ -30,6 +30,12 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
+            if (!string.IsNullOrWhiteSpace(App.PresetOverride))
+            {
+                Services.SettingsStore.Current.Hud.PresetId = App.PresetOverride!;
+                Services.SettingsStore.Save();
+            }
+
             await _viewModel.InitializeAsync(App.RootOverride);
             if (App.StartInTuningMode) await _viewModel.SwitchModeAsync(false);
 

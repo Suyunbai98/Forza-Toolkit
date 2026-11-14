@@ -18,6 +18,7 @@ public partial class App : Application
     public static double? ZoomOverride { get; private set; }
     public static bool StartHud { get; private set; }
     public static string? HudScreenshotPath { get; private set; }
+    public static string? PresetOverride { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -38,6 +39,7 @@ public partial class App : Application
                 case "--zoom": if (i + 1 < e.Args.Length && double.TryParse(e.Args[i + 1], out var zoom)) ZoomOverride = zoom; break;
                 case "--hud": StartHud = true; break;
                 case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
+                case "--preset": if (i + 1 < e.Args.Length) PresetOverride = e.Args[i + 1]; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }

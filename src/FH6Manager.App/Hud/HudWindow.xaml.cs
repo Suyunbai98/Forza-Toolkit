@@ -26,6 +26,8 @@ public partial class HudWindow : Window
     private IntPtr _hwnd;
     private HwndSource? _source;
     private bool _clickThrough = true;
+    private double _designWidth = 450;
+    private double _designHeight = 140;
     private DispatcherTimer? _holdWatch;
     private DateTime _holdStartedAt;
     private uint _editVk;
@@ -42,8 +44,9 @@ public partial class HudWindow : Window
         InitializeComponent();
         _settings = settings;
 
-        Width = 450 * settings.ClampedScale;
-        Height = 140 * settings.ClampedScale;
+        ApplyDesignSize();
+        Width = _designWidth * settings.ClampedScale;
+        Height = _designHeight * settings.ClampedScale;
         Opacity = settings.ClampedOpacity;
 
         SourceInitialized += OnSourceInitialized;
@@ -58,10 +61,18 @@ public partial class HudWindow : Window
 
     public void ApplySettings()
     {
-        Width = 450 * _settings.ClampedScale;
-        Height = 140 * _settings.ClampedScale;
+        ApplyDesignSize();
+        Width = _designWidth * _settings.ClampedScale;
+        Height = _designHeight * _settings.ClampedScale;
         Opacity = _settings.ClampedOpacity;
         ClampToWorkArea();
+    }
+
+    private void ApplyDesignSize()
+    {
+        var preset = HudPreset.Get(_settings.PresetId);
+        _designWidth = preset.DesignSize.Width;
+        _designHeight = preset.DesignSize.Height;
     }
 
     public void ResetPosition()

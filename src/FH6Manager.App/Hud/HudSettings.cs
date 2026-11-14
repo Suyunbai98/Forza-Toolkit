@@ -10,6 +10,8 @@ public sealed class HudSettings
     public double X { get; set; } = double.NaN;
     public double Y { get; set; } = double.NaN;
     public string? Monitor { get; set; }
+    public string PresetId { get; set; } = "racing-classic";
+    public double BackdropOpacity { get; set; } = 0.5;
     public double Scale { get; set; } = 1.0;
     public double Opacity { get; set; } = 1.0;
     public int Fps { get; set; } = 60;

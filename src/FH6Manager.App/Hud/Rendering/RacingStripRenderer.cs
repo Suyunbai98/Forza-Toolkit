@@ -38,7 +38,9 @@ public sealed class RacingStripRenderer : IHudRenderer
 
     public string Name => "竞速经典";
 
-    public void Render(SKCanvas canvas, in HudFrame frame)
+    public SKSize DesignSize => new(450, 140);
+
+    public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
         using var gearFont = new SKFont(HudFonts.Bold, GearSize);
         using var numberFont = new SKFont(HudFonts.SemiBold, NumberSize);

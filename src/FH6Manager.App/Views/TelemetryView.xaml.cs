@@ -13,42 +13,96 @@ public partial class TelemetryView : UserControl
     private long _lastPackets;
     private DateTime _lastSampleAt = DateTime.UtcNow;
     private double _rate;
-    private bool _loadingScale;
+    private bool _loading;
 
     public TelemetryView()
     {
         InitializeComponent();
 
-
-
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _statusTimer.Tick += (_, _) => UpdateStatus();
         _statusTimer.Start();
 
-        Loaded += (_, _) =>
-        {
-            RefreshScale();
-            RefreshPreviews();
-        };
+        Loaded += (_, _) => RefreshAll();
         Unloaded += (_, _) => _statusTimer.Stop();
 
         IsVisibleChanged += (_, e) =>
         {
-            if (e.NewValue is true)
-            {
-                RefreshScale();
-                RefreshPreviews();
-                UpdateStatus();
-            }
+            if (e.NewValue is true) RefreshAll();
         };
+    }
+
+    private void RefreshAll()
+    {
+        RefreshScale();
+        RefreshBackdrop();
+        RefreshPreviews();
+        UpdateStatus();
     }
 
     private void RefreshScale()
     {
-        _loadingScale = true;
+        _loading = true;
         ScaleSlider.Value = HudService.Instance.Settings.ClampedScale;
         ScaleText.Text = $"{HudService.Instance.Settings.ClampedScale * 100:0}%";
-        _loadingScale = false;
+        _loading = false;
+    }
+
+    private void RefreshBackdrop()
+    {
+        _loading = true;
+        BackdropSlider.Value = Math.Clamp(HudService.Instance.Settings.BackdropOpacity, 0, 1);
+        BackdropText.Text = $"{BackdropSlider.Value * 100:0}%";
+        _loading = false;
+    }
+
+    private void RefreshPreviews()
+    {
+        var service = HudService.Instance;
+        var settings = service.Settings;
+        var unit = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? "MPH" : "KM/H";
+        var backdrop = (float)settings.BackdropOpacity;
+
+        var current = service.Preset;
+        EffectPreviewImage.Source = HudPreview.Render(current, 540.0 / current.DesignSize.Width, unit, backdrop);
+
+        var classic = HudPreset.Get("racing-classic");
+        var detailed = HudPreset.Get("detailed-info");
+        PresetClassicImage.Source = HudPreview.Render(classic, 360.0 / classic.DesignSize.Width, unit, backdrop);
+        PresetDetailedImage.Source = HudPreview.Render(detailed, 360.0 / detailed.DesignSize.Width, unit, backdrop);
+
+        UpdatePresetSelection();
+    }
+
+    private void UpdatePresetSelection()
+    {
+        var currentId = HudService.Instance.Preset.Id;
+        var accent = (Brush)FindResource("Accent");
+        var border = (Brush)FindResource("CardBorder");
+
+        var classicSelected = currentId == "racing-classic";
+        PresetClassicCard.BorderBrush = classicSelected ? accent : border;
+        PresetClassicCard.BorderThickness = new Thickness(classicSelected ? 1.5 : 1);
+        PresetClassicBadge.Visibility = classicSelected ? Visibility.Visible : Visibility.Collapsed;
+
+        var detailedSelected = currentId == "detailed-info";
+        PresetDetailedCard.BorderBrush = detailedSelected ? accent : border;
+        PresetDetailedCard.BorderThickness = new Thickness(detailedSelected ? 1.5 : 1);
+        PresetDetailedBadge.Visibility = detailedSelected ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        HudService.Instance.SetPreset("racing-classic");
+        RefreshPreviews();
+        UpdateStatus();
+    }
+
+    private void OnPresetDetailedClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        HudService.Instance.SetPreset("detailed-info");
+        RefreshPreviews();
+        UpdateStatus();
     }
 
     private void OnToggleHudClick(object sender, RoutedEventArgs e)
@@ -76,21 +130,25 @@ public partial class TelemetryView : UserControl
         SettingsStore.Save();
     }
 
-    private void RefreshPreviews()
-    {
-        var settings = HudService.Instance.Settings;
-        var unit = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? "MPH" : "KM/H";
-        EffectPreviewImage.Source = HudPreview.Render(1.2, unit);
-        Preset01Image.Source = HudPreview.Render(0.86, unit);
-    }
-
     private void OnScaleChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_loadingScale || ScaleSlider is null || ScaleText is null) return;
+        if (_loading || ScaleSlider is null || ScaleText is null) return;
 
         var settings = HudService.Instance.Settings;
         settings.Scale = ScaleSlider.Value;
         ScaleText.Text = $"{settings.ClampedScale * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        RefreshPreviews();
+    }
+
+    private void OnBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_loading || BackdropSlider is null || BackdropText is null) return;
+
+        var settings = HudService.Instance.Settings;
+        settings.BackdropOpacity = BackdropSlider.Value;
+        BackdropText.Text = $"{settings.BackdropOpacity * 100:0}%";
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
         RefreshPreviews();
@@ -107,7 +165,7 @@ public partial class TelemetryView : UserControl
 
         var settings = service.Settings;
         EndpointText.Text = $"监听 {settings.ListenAddress}:{settings.Port} · {settings.ClampedFps} Hz · " +
-                           $"缩放 {settings.ClampedScale * 100:0}%";
+                            $"预设 {service.Preset.Name} · 缩放 {settings.ClampedScale * 100:0}%";
 
         if (!running || service.Hub is null)
         {

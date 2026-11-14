@@ -18,7 +18,6 @@ public sealed class HudService
 
     public static HudService Instance { get; } = new();
 
-    private readonly RacingStripRenderer _renderer = new();
 
     private TelemetryListener? _listener;
     private HudWindow? _window;
@@ -42,6 +41,8 @@ public sealed class HudService
     public event Action? StateChanged;
 
     public HudSettings Settings => SettingsStore.Current.Hud;
+
+    public HudPreset Preset => HudPreset.Get(Settings.PresetId);
 
     public TelemetryHub? Hub => _listener?.Hub;
 
@@ -159,6 +160,17 @@ public sealed class HudService
         StateChanged?.Invoke();
     }
 
+    public void SetPreset(string presetId)
+    {
+        if (string.Equals(Settings.PresetId, presetId, StringComparison.OrdinalIgnoreCase)) return;
+
+        Settings.PresetId = presetId;
+        SettingsStore.Save();
+        ApplySettings();
+        _hasFrame = false;
+        StateChanged?.Invoke();
+    }
+
     public void ResetPosition()
     {
         _window?.ResetPosition();
@@ -252,6 +264,19 @@ public sealed class HudService
         var mph = Settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase);
         var speed = hasData ? packet.Speed * (mph ? 2.2369363f : 3.6f) : 0f;
 
+        var powerKw = hasData ? Math.Max(0f, packet.Power / 1000f) : 0f;
+        var (powerValue, powerUnit) = Settings.PowerUnit.ToUpperInvariant() switch
+        {
+            "PS" => (powerKw * 1.35962f, "PS"),
+            "HP" => (powerKw * 1.34102f, "HP"),
+            _ => (powerKw, "kW"),
+        };
+
+        var torque = hasData ? Math.Max(0f, packet.Torque) : 0f;
+        var boostBar = hasData ? Math.Max(0f, packet.Boost * 0.0689476f) : 0f;
+        var clutch = hasData ? packet.Clutch / 255f : 0f;
+        var handbrake = hasData ? packet.Handbrake / 255f : 0f;
+
         var redline = _smoothedRpm >= 0.95f;
         var now = DateTime.UtcNow;
         if (now - _lastBlinkAt > TimeSpan.FromMilliseconds(250))
@@ -267,6 +292,12 @@ public sealed class HudService
             _gear,
             _smoothedThrottle,
             _smoothedBrake,
+            clutch,
+            handbrake,
+            powerValue,
+            powerUnit,
+            torque,
+            boostBar,
             racing,
             mph ? "MPH" : "KM/H",
             redline,
@@ -286,8 +317,9 @@ public sealed class HudService
         if (_window is null) return;
 
         var dpi = VisualTreeHelper.GetDpi(_window);
-        var width = Math.Max(1, (int)Math.Round(DesignWidth * Settings.ClampedScale * dpi.DpiScaleX));
-        var height = Math.Max(1, (int)Math.Round(DesignHeight * Settings.ClampedScale * dpi.DpiScaleY));
+        var design = Preset.DesignSize;
+        var width = Math.Max(1, (int)Math.Round(design.Width * Settings.ClampedScale * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Round(design.Height * Settings.ClampedScale * dpi.DpiScaleY));
 
         if (_bitmap is null || _pixelWidth != width || _pixelHeight != height)
         {
@@ -301,8 +333,8 @@ public sealed class HudService
         using (var canvas = new SKCanvas(_bitmap))
         {
             canvas.Clear(SKColors.Transparent);
-            canvas.Scale(width / DesignWidth, height / DesignHeight);
-            _renderer.Render(canvas, frame);
+            canvas.Scale(width / design.Width, height / design.Height);
+            Preset.Renderer.Render(canvas, frame, (float)Settings.BackdropOpacity);
         }
 
         _writeable!.WritePixels(new Int32Rect(0, 0, width, height),
