@@ -3,7 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
-        Title="FH6 Manager V0.9.1" Width="1320" Height="860"
+        Title="FH6 Manager V0.9.2" Width="1320" Height="860"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
 
@@ -34,7 +34,7 @@
             <TextBlock Text="FH6 MANAGER" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
                        FontFamily="Segoe UI"/>
             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-              <TextBlock x:Name="VersionBadge" Text="V0.9.1" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock x:Name="VersionBadge" Text="V0.9.2" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>
@@ -552,7 +552,7 @@
                    Foreground="{DynamicResource TextGhost}" HorizontalAlignment="Center"/>
         <TextBlock Text="遥测（UDP）" Foreground="{DynamicResource TextPrimary}" FontSize="18"
                    FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-        <TextBlock Text="开放世界行车数据 HUD 正在开发中" Foreground="{DynamicResource TextMuted}" FontSize="12"
+        <TextBlock Text="在 设置 → HUD 悬浮窗 中启动（默认 F8 显示/隐藏）" Foreground="{DynamicResource TextMuted}" FontSize="12"
                    HorizontalAlignment="Center" Margin="0,6,0,0"/>
       </StackPanel>
     </Grid>

@@ -16,6 +16,8 @@ public partial class App : Application
     public static string? PageOverride { get; private set; }
     public static string? ViewerScreenshotPath { get; private set; }
     public static double? ZoomOverride { get; private set; }
+    public static bool StartHud { get; private set; }
+    public static string? HudScreenshotPath { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -34,6 +36,8 @@ public partial class App : Application
                 case "--page": if (i + 1 < e.Args.Length) PageOverride = e.Args[i + 1]; break;
                 case "--screenshot-viewer": if (i + 1 < e.Args.Length) ViewerScreenshotPath = e.Args[i + 1]; break;
                 case "--zoom": if (i + 1 < e.Args.Length && double.TryParse(e.Args[i + 1], out var zoom)) ZoomOverride = zoom; break;
+                case "--hud": StartHud = true; break;
+                case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
         }

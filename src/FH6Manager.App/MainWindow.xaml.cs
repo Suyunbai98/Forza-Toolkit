@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using FH6Manager.App.Hud;
 using FH6Manager.App.ViewModels;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Livery;
@@ -34,6 +35,20 @@ public partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
+
+            if (!string.IsNullOrWhiteSpace(App.HudScreenshotPath))
+            {
+                HudService.Instance.Start();
+                await Task.Delay(1500);
+                if (HudService.Instance.Window is { } hudWindow)
+                    CaptureWindow(hudWindow, App.HudScreenshotPath!);
+                HudService.Instance.Stop();
+                Application.Current.Shutdown();
+                return;
+            }
+
+            if (App.StartHud) HudService.Instance.Start();
+            else HudService.Instance.AutoStart();
 
             if (App.ZoomOverride is { } zoomOverride)
             {
@@ -299,6 +314,12 @@ public partial class MainWindow : Window
     {
         var name = _viewModel.Selected?.ContainerName;
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
+    }
+
+    protected override void OnClosed(EventArgs e)
+    {
+        HudService.Instance.Stop();
+        base.OnClosed(e);
     }
 
     private void SyncPage()

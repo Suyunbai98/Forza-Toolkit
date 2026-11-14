@@ -1,13 +1,13 @@
-# FH6 Manager V0.9.1
+# FH6 Manager V0.9.2
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.9.1**
+当前版本：**V0.9.2**（HUD 悬浮窗 · 涂装/调校/备份）
 
 ## 启动
 
 - 桌面快捷方式：**FH6 Manager V0.1**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9.1\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9.2\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -159,3 +159,13 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - 涂装库 / 调校库工具栏有缩放滑杆：**25% – 150%**（默认 **85%**，一屏三列），只影响卡片列表，详情栏固定
 - 详情栏宽度收窄到 **350**，中间列表按行**整体居中**（自定义 CenteredWrapPanel），100% 两列、75% 三列时左右留白对称
 - 涂装详情新增「查看大图」：支持**滚轮缩放**（5% – 800%）、拖拽平移、适应窗口、1:1、Esc 关闭
+
+## HUD 悬浮窗（V0.9.2）
+
+- 置顶、透明、点击穿透的独立窗口，仅覆盖无边框窗口化游戏
+- 数据源：游戏 Data Out UDP（默认 5300），解析器在 Core，60 Hz 渲染（可切 30）
+- 预设 01 · Racing Strip：450 × 140，详见 [docs/HUD-PRESET-01.md](docs/HUD-PRESET-01.md)
+- 设置 → HUD 悬浮窗：启动/停止、端口、帧率、缩放 0.6–2.0、透明度、单位、非比赛显示、热键
+- 默认热键：F8 显示/隐藏、F9 编辑模式（可拖动，退出恢复点击穿透），均可自定义
+- 渲染：WPF 透明窗 + SkiaSharp CPU 绘制到 WriteableBitmap；数值无变化时跳过绘制
+- 独占全屏模式下无法覆盖（需要切到无边框窗口化）
