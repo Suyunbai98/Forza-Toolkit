@@ -130,7 +130,7 @@ public interface IHudRenderer
 }
 ```
 
-- RacingStripRenderer 按预设 01 坐标绘制
+- RacingStripRenderer 按「竞速经典」坐标绘制
 - canvas.Scale(scale) 统一缩放，几何常量保持 1x
 - 字体：SKTypeface.FromStream(资源流)，数字 SemiBold，单位 Medium
 - 文字测量用 SKFont.MeasureText，保证左右对称

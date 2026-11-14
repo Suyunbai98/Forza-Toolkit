@@ -36,7 +36,7 @@ public sealed class RacingStripRenderer : IHudRenderer
     private readonly SKPaint _paint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _textPaint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
 
-    public string Name => "Racing Strip 01";
+    public string Name => "竞速经典";
 
     public void Render(SKCanvas canvas, in HudFrame frame)
     {
@@ -68,7 +68,9 @@ public sealed class RacingStripRenderer : IHudRenderer
             var top = barBaseY - arc - TickHeight;
 
             _paint.Color = i < filled
-                ? (i >= filled - 4 || (frame.Redline && frame.Blink) ? AccentHigh : Accent)
+                ? (frame.Redline && frame.Blink && i >= filled - 6
+                    ? AccentHigh
+                    : Lerp(SKColor.Parse("#F2F5FA"), Accent, i / (float)(TickCount - 1)))
                 : Track;
 
             canvas.DrawRoundRect(new SKRect(x, top, x + segWidth, top + TickHeight), 1.5f, 1.5f, _paint);
@@ -79,6 +81,15 @@ public sealed class RacingStripRenderer : IHudRenderer
 
         DrawDivider(canvas, rowTop);
         DrawPedals(canvas, frame, labelFont, percentFont, smallFont);
+    }
+
+    private static SKColor Lerp(SKColor from, SKColor to, float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return new SKColor(
+            (byte)(from.Red + (to.Red - from.Red) * t),
+            (byte)(from.Green + (to.Green - from.Green) * t),
+            (byte)(from.Blue + (to.Blue - from.Blue) * t));
     }
 
     private void DrawPair(SKCanvas canvas, SKFont numberFont, SKFont unitFont, float rowTop, in HudFrame frame)

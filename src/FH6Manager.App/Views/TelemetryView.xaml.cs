@@ -19,13 +19,17 @@ public partial class TelemetryView : UserControl
     {
         InitializeComponent();
 
-        Preset01Image.Source = HudPreview.Render(0.86);
+
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _statusTimer.Tick += (_, _) => UpdateStatus();
         _statusTimer.Start();
 
-        Loaded += (_, _) => RefreshScale();
+        Loaded += (_, _) =>
+        {
+            RefreshScale();
+            RefreshPreviews();
+        };
         Unloaded += (_, _) => _statusTimer.Stop();
     }
 
@@ -62,6 +66,14 @@ public partial class TelemetryView : UserControl
         SettingsStore.Save();
     }
 
+    private void RefreshPreviews()
+    {
+        var settings = HudService.Instance.Settings;
+        var unit = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? "MPH" : "KM/H";
+        EffectPreviewImage.Source = HudPreview.Render(1.2, unit);
+        Preset01Image.Source = HudPreview.Render(0.86, unit);
+    }
+
     private void OnScaleChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
         if (_loadingScale || ScaleSlider is null || ScaleText is null) return;
@@ -71,6 +83,7 @@ public partial class TelemetryView : UserControl
         ScaleText.Text = $"{settings.ClampedScale * 100:0}%";
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
+        RefreshPreviews();
     }
 
     private void UpdateStatus()

@@ -8,7 +8,7 @@ namespace FH6Manager.App.Hud;
 
 internal static class HudPreview
 {
-    public static BitmapSource Render(double scale = 1.0)
+    public static BitmapSource Render(double scale = 1.0, string unitLabel = "KM/H")
     {
         var width = Math.Max(1, (int)Math.Round(450 * scale));
         var height = Math.Max(1, (int)Math.Round(140 * scale));
@@ -20,7 +20,7 @@ internal static class HudPreview
             canvas.Scale(width / 450f, height / 140f);
 
             var frame = new HudFrame(273, 8650, 0.865f, "4", 0.82f, 0.18f,
-                true, "KM/H", false, false, false, false);
+                true, unitLabel, false, false, false, false);
             new RacingStripRenderer().Render(canvas, frame);
         }
 

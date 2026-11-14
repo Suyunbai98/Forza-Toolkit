@@ -52,6 +52,14 @@
         </Grid>
       </Border>
 
+      <!-- 效果预览 -->
+      <TextBlock Text="HUD 效果预览" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+                 Margin="0,24,0,0"/>
+      <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="16" Margin="0,10,0,0" HorizontalAlignment="Left">
+        <Image x:Name="EffectPreviewImage" Width="540" Height="168" Stretch="Uniform"/>
+      </Border>
+
       <!-- 主 HUD 预设 -->
       <TextBlock Text="主 HUD 预设" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
                  Margin="0,24,0,0"/>
@@ -65,9 +73,9 @@
             </Border>
             <Grid Margin="0,10,0,0">
               <StackPanel>
-                <TextBlock Text="预设 01 · Racing Strip" Foreground="{DynamicResource TextPrimary}" FontSize="14"
+                <TextBlock Text="竞速经典" Foreground="{DynamicResource TextPrimary}" FontSize="14"
                            FontWeight="SemiBold"/>
-                <TextBlock Text="速度 · 挡位 · 转速 · 踏板" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                <TextBlock Text="Racing Strip · 速度 · 挡位 · 转速 · 踏板" Foreground="{DynamicResource TextMuted}" FontSize="11"
                            Margin="0,3,0,0"/>
               </StackPanel>
               <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource SidebarActive}"
