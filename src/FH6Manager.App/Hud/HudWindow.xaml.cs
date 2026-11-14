@@ -45,9 +45,9 @@ public partial class HudWindow : Window
         _settings = settings;
 
         ApplyDesignSize();
-        Width = _designWidth * settings.ClampedScale;
-        Height = _designHeight * settings.ClampedScale;
-        Opacity = settings.ClampedOpacity;
+        Width = _designWidth * settings.Current.ClampedScale;
+        Height = _designHeight * settings.Current.ClampedScale;
+        Opacity = settings.Current.ClampedOpacity;
 
         SourceInitialized += OnSourceInitialized;
         Closed += OnClosed;
@@ -62,9 +62,9 @@ public partial class HudWindow : Window
     public void ApplySettings()
     {
         ApplyDesignSize();
-        Width = _designWidth * _settings.ClampedScale;
-        Height = _designHeight * _settings.ClampedScale;
-        Opacity = _settings.ClampedOpacity;
+        Width = _designWidth * _settings.Current.ClampedScale;
+        Height = _designHeight * _settings.Current.ClampedScale;
+        Opacity = _settings.Current.ClampedOpacity;
         ClampToWorkArea();
     }
 
@@ -75,10 +75,12 @@ public partial class HudWindow : Window
         _designHeight = preset.DesignSize.Height;
     }
 
+    public void ApplyPresetPosition() => PositionFromSettings();
+
     public void ResetPosition()
     {
-        _settings.X = double.NaN;
-        _settings.Y = double.NaN;
+        _settings.Current.X = double.NaN;
+        _settings.Current.Y = double.NaN;
         PositionFromSettings();
     }
 
@@ -113,7 +115,7 @@ public partial class HudWindow : Window
         }
         else
         {
-            Opacity = _settings.ClampedOpacity;
+            Opacity = _settings.Current.ClampedOpacity;
             Cursor = Cursors.Arrow;
             PositionChanged?.Invoke();
         }
@@ -149,15 +151,15 @@ public partial class HudWindow : Window
     {
         var area = SystemParameters.WorkArea;
 
-        if (double.IsNaN(_settings.X) || double.IsNaN(_settings.Y))
+        if (double.IsNaN(_settings.Current.X) || double.IsNaN(_settings.Current.Y))
         {
             Left = area.Left + (area.Width - Width) / 2;
             Top = area.Bottom - Height - 24;
         }
         else
         {
-            Left = Math.Clamp(_settings.X, area.Left, Math.Max(area.Left, area.Right - Width));
-            Top = Math.Clamp(_settings.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
+            Left = Math.Clamp(_settings.Current.X, area.Left, Math.Max(area.Left, area.Right - Width));
+            Top = Math.Clamp(_settings.Current.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
         }
     }
 

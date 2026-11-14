@@ -1,5 +1,3 @@
-using System.Text.Json.Serialization;
-
 namespace FH6Manager.App.Hud;
 
 public sealed class HudSettings
@@ -7,13 +5,6 @@ public sealed class HudSettings
     public bool Enabled { get; set; }
     public string ListenAddress { get; set; } = "127.0.0.1";
     public int Port { get; set; } = 5300;
-    public double X { get; set; } = double.NaN;
-    public double Y { get; set; } = double.NaN;
-    public string? Monitor { get; set; }
-    public string PresetId { get; set; } = "racing-classic";
-    public double BackdropOpacity { get; set; } = 0.5;
-    public double Scale { get; set; } = 1.0;
-    public double Opacity { get; set; } = 1.0;
     public int Fps { get; set; } = 60;
     public string Units { get; set; } = "kmh";
     public string PowerUnit { get; set; } = "kW";
@@ -21,15 +12,48 @@ public sealed class HudSettings
     public string ToggleHotkey { get; set; } = "F8";
     public string EditHotkey { get; set; } = "F9";
     public string EditModeTrigger { get; set; } = "Hold";
+    public string PresetId { get; set; } = "racing-classic";
 
-    [JsonIgnore]
-    public double ClampedScale => Math.Clamp(Scale, 0.6, 2.0);
+    /// <summary>按预设 ID 保存的显示设置。</summary>
+    public Dictionary<string, HudPresetSettings> Presets { get; set; } = new();
 
-    [JsonIgnore]
-    public double ClampedOpacity => Math.Clamp(Opacity, 0.5, 1.0);
+    // 旧版本共享字段，仅用于迁移
+    public double X { get; set; } = double.NaN;
+    public double Y { get; set; } = double.NaN;
+    public double Scale { get; set; } = 1.0;
+    public double Opacity { get; set; } = 1.0;
+    public double BackdropOpacity { get; set; } = 0.5;
 
-    [JsonIgnore]
     public int ClampedFps => Fps == 30 ? 30 : 60;
+
+    public HudPresetSettings Current => For(PresetId);
+
+    public HudPresetSettings For(string? presetId = null)
+    {
+        var id = string.IsNullOrWhiteSpace(presetId) ? PresetId : presetId;
+
+        if (!Presets.TryGetValue(id, out var settings))
+        {
+            settings = new HudPresetSettings();
+            Presets[id] = settings;
+        }
+
+        return settings;
+    }
+
+    public void MigrateLegacyPresetSettings()
+    {
+        if (Presets.Count > 0) return;
+
+        Presets[PresetId] = new HudPresetSettings
+        {
+            X = X,
+            Y = Y,
+            Scale = Scale,
+            Opacity = Opacity,
+            BackdropOpacity = BackdropOpacity,
+        };
+    }
 
     public HudSettings Clone() => (HudSettings)MemberwiseClone();
 }

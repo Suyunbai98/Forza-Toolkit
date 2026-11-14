@@ -20,6 +20,7 @@ public partial class SettingsView : UserControl
     {
         InitializeComponent();
         Loaded += (_, _) => Refresh();
+        IsVisibleChanged += (_, e) => { if (e.NewValue is true) Refresh(); };
     }
 
     public void Refresh()
@@ -55,7 +56,7 @@ public partial class SettingsView : UserControl
             var s = HudService.Instance.Settings;
             HudIpBox.Text = s.ListenAddress;
             HudPortBox.Text = s.Port.ToString();
-            HudFpsBox.SelectedIndex = s.ClampedFps == 30 ? 1 : 0;
+            HudFpsBox.SelectedIndex = s.Fps == 30 ? 1 : 0;
             HudPowerBox.SelectedIndex = s.PowerUnit.ToUpperInvariant() switch
             {
                 "PS" => 1,
@@ -64,7 +65,7 @@ public partial class SettingsView : UserControl
             };
             HudUnitsBox.SelectedIndex = s.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             ShowNotRacingBox.IsChecked = s.ShowWhenNotRacing;
-            HudOpacitySlider.Value = s.ClampedOpacity;
+            HudOpacitySlider.Value = s.Current.ClampedOpacity;
             HudToggleKeyBox.Text = s.ToggleHotkey;
             HudEditKeyBox.Text = s.EditHotkey;
             HudEditTriggerBox.SelectedIndex = s.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -102,7 +103,7 @@ public partial class SettingsView : UserControl
         };
         s.Units = HudUnitsBox.SelectedIndex == 1 ? "mph" : "kmh";
         s.ShowWhenNotRacing = ShowNotRacingBox.IsChecked == true;
-        s.Opacity = HudOpacitySlider.Value;
+        s.Current.Opacity = HudOpacitySlider.Value;
 
         var toggle = HudToggleKeyBox.Text.Trim();
         if (toggle.Length > 0) s.ToggleHotkey = toggle;

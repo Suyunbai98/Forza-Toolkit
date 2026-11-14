@@ -18,6 +18,7 @@ public static class SettingsStore
     {
         WriteIndented = true,
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
 
     public static string Path { get; } = System.IO.Path.Combine(AppContext.BaseDirectory, "settings.json");
@@ -31,6 +32,7 @@ public static class SettingsStore
             if (!File.Exists(Path)) return;
             var json = File.ReadAllText(Path);
             Current = JsonSerializer.Deserialize<AppSettings>(json, Options) ?? new AppSettings();
+            Current.Hud.MigrateLegacyPresetSettings();
         }
         catch (Exception)
         {

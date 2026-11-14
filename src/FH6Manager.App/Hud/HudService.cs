@@ -167,6 +167,7 @@ public sealed class HudService
         Settings.PresetId = presetId;
         SettingsStore.Save();
         ApplySettings();
+        _window?.ApplyPresetPosition();
         _hasFrame = false;
         StateChanged?.Invoke();
     }
@@ -181,8 +182,8 @@ public sealed class HudService
     {
         if (_window is null) return;
 
-        Settings.X = _window.Left;
-        Settings.Y = _window.Top;
+        Settings.Current.X = _window.Left;
+        Settings.Current.Y = _window.Top;
         SettingsStore.Save();
     }
 
@@ -234,7 +235,7 @@ public sealed class HudService
             return;
         }
 
-        if (_window.Opacity <= 0) _window.Opacity = Settings.ClampedOpacity;
+        if (_window.Opacity <= 0) _window.Opacity = Settings.Current.ClampedOpacity;
 
         var maxRpm = hasData && packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 10000f;
         var targetRpm = hasData ? Math.Clamp(packet.CurrentEngineRpm / maxRpm, 0f, 1f) : 0f;
@@ -318,8 +319,8 @@ public sealed class HudService
 
         var dpi = VisualTreeHelper.GetDpi(_window);
         var design = Preset.DesignSize;
-        var width = Math.Max(1, (int)Math.Round(design.Width * Settings.ClampedScale * dpi.DpiScaleX));
-        var height = Math.Max(1, (int)Math.Round(design.Height * Settings.ClampedScale * dpi.DpiScaleY));
+        var width = Math.Max(1, (int)Math.Round(design.Width * Settings.Current.ClampedScale * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Round(design.Height * Settings.Current.ClampedScale * dpi.DpiScaleY));
 
         if (_bitmap is null || _pixelWidth != width || _pixelHeight != height)
         {
@@ -334,7 +335,7 @@ public sealed class HudService
         {
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(width / design.Width, height / design.Height);
-            Preset.Renderer.Render(canvas, frame, (float)Settings.BackdropOpacity);
+            Preset.Renderer.Render(canvas, frame, (float)Settings.Current.BackdropOpacity);
         }
 
         _writeable!.WritePixels(new Int32Rect(0, 0, width, height),

@@ -1,0 +1,15 @@
+namespace FH6Manager.App.Hud;
+
+/// <summary>每个预设独立的显示设置（位置 / 缩放 / 透明度 / 底板）。</summary>
+public sealed class HudPresetSettings
+{
+    public double X { get; set; } = double.NaN;
+    public double Y { get; set; } = double.NaN;
+    public double Scale { get; set; } = 1.0;
+    public double Opacity { get; set; } = 1.0;
+    public double BackdropOpacity { get; set; } = 0.5;
+
+    public double ClampedScale => Math.Clamp(Scale, 0.6, 2.0);
+
+    public double ClampedOpacity => Math.Clamp(Opacity, 0.5, 1.0);
+}

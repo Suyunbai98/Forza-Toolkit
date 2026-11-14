@@ -159,10 +159,10 @@ settings.json 中新增 hud 节点（合并现有 theme）：
 |---|---|---|
 | enabled | false | 是否启用 HUD |
 | port | 5300 | UDP 端口 |
-| x / y | 右下角 | 位置（DIP） |
-| monitor | 主显示器 | 显示器设备名 |
-| scale | 1.0 | 0.6-2.0 |
-| opacity | 1.0 | 0.5-1.0 |
+
+
+| presets | - | 每个预设独立：x / y / scale / opacity / backdropOpacity |
+
 | fps | 60 | 60（默认）/ 30 |
 | units | kmh | kmh / mph |
 | showWhenNotRacing | true | 非比赛是否显示（设置项，玩家自选） |
@@ -224,6 +224,8 @@ settings.json 中新增 hud 节点（合并现有 theme）：
 | M3 | 淡出、超转闪烁、断流提示、性能调优 |
 
 ## 预设
+
+每个预设的**位置 / 缩放 / 透明度 / 底板透明度**独立保存（`presets` 字典，键为预设 ID），全局设置（端口、帧率、单位、热键等）共用。
 
 - 竞速经典（450×140）：速度/挡位/转速/踏板
 - 详实信息（580×210）：功率/扭矩/增压/踏板，底板透明度可调
