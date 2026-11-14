@@ -1,6 +1,6 @@
 # HUD 悬浮窗与渲染器设计
 
-> 状态：已实现（V0.9.2）
+> 状态：已实现（V0.9.3）
 > 范围：WPF 透明窗 + Skia CPU 渲染 + UDP 遥测驱动
 > 关联：[HUD 预设 01](HUD-PRESET-01.md) · [FORMAT-NOTES](FORMAT-NOTES.md)
 
