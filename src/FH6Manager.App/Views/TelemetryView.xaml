@@ -73,7 +73,7 @@
                  Margin="0,24,0,0"/>
       <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
               CornerRadius="12" Padding="16" Margin="0,10,0,0" HorizontalAlignment="Left">
-        <Image x:Name="EffectPreviewImage" Width="540" Height="196" Stretch="Uniform"/>
+        <Image x:Name="EffectPreviewImage" Stretch="Uniform" HorizontalAlignment="Left"/>
       </Border>
 
       <!-- 主 HUD 预设 -->
@@ -84,7 +84,7 @@
                 BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="14"
                 Margin="0,0,16,16" Cursor="Hand" MouseLeftButtonUp="OnPresetClassicClick">
           <StackPanel>
-            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="130">
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="180">
               <Image x:Name="PresetClassicImage" Stretch="Uniform"/>
             </Border>
             <Grid Margin="0,10,0,0">
@@ -105,7 +105,7 @@
                 BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="14"
                 Margin="0,0,16,16" Cursor="Hand" MouseLeftButtonUp="OnPresetDetailedClick">
           <StackPanel>
-            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="130">
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="180">
               <Image x:Name="PresetDetailedImage" Stretch="Uniform"/>
             </Border>
             <Grid Margin="0,10,0,0">
@@ -115,6 +115,27 @@
                            Margin="0,3,0,0"/>
               </StackPanel>
               <Border x:Name="PresetDetailedBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
+                <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="PresetF1Card" Width="392" Background="{DynamicResource Card}"
+                BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="14"
+                Margin="0,0,16,16" Cursor="Hand" MouseLeftButtonUp="OnPresetF1Click">
+          <StackPanel>
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="180">
+              <Image x:Name="PresetF1Image" Stretch="Uniform"/>
+            </Border>
+            <Grid Margin="0,10,0,0">
+              <StackPanel>
+                <TextBlock Text="F1经典" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="圆形仪表 · 速度 · 转速 · 挡位 · 踏板" Foreground="{DynamicResource TextMuted}"
+                           FontSize="11" Margin="0,3,0,0"/>
+              </StackPanel>
+              <Border x:Name="PresetF1Badge" HorizontalAlignment="Right" VerticalAlignment="Center"
                       Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
                 <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
               </Border>

@@ -64,12 +64,17 @@ public partial class TelemetryView : UserControl
         var backdrop = (float)settings.Current.BackdropOpacity;
 
         var current = service.Preset;
-        EffectPreviewImage.Source = HudPreview.Render(current, 540.0 / current.DesignSize.Width, unit, backdrop);
+        var previewScale = 420.0 / Math.Max(current.DesignSize.Width, current.DesignSize.Height);
+        EffectPreviewImage.Width = current.DesignSize.Width * previewScale;
+        EffectPreviewImage.Height = current.DesignSize.Height * previewScale;
+        EffectPreviewImage.Source = HudPreview.Render(current, previewScale, unit, backdrop);
 
         var classic = HudPreset.Get("racing-classic");
         var detailed = HudPreset.Get("detailed-info");
+        var f1 = HudPreset.Get("f1-classic");
         PresetClassicImage.Source = HudPreview.Render(classic, 360.0 / classic.DesignSize.Width, unit, backdrop);
         PresetDetailedImage.Source = HudPreview.Render(detailed, 360.0 / detailed.DesignSize.Width, unit, backdrop);
+        PresetF1Image.Source = HudPreview.Render(f1, 360.0 / f1.DesignSize.Width, unit, backdrop);
 
         UpdatePresetSelection();
     }
@@ -89,6 +94,11 @@ public partial class TelemetryView : UserControl
         PresetDetailedCard.BorderBrush = detailedSelected ? accent : border;
         PresetDetailedCard.BorderThickness = new Thickness(detailedSelected ? 1.5 : 1);
         PresetDetailedBadge.Visibility = detailedSelected ? Visibility.Visible : Visibility.Collapsed;
+
+        var f1Selected = currentId == "f1-classic";
+        PresetF1Card.BorderBrush = f1Selected ? accent : border;
+        PresetF1Card.BorderThickness = new Thickness(f1Selected ? 1.5 : 1);
+        PresetF1Badge.Visibility = f1Selected ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -101,6 +111,13 @@ public partial class TelemetryView : UserControl
     private void OnPresetDetailedClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         HudService.Instance.SetPreset("detailed-info");
+        RefreshAll();
+        UpdateStatus();
+    }
+
+    private void OnPresetF1Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        HudService.Instance.SetPreset("f1-classic");
         RefreshAll();
         UpdateStatus();
     }

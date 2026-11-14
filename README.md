@@ -166,6 +166,7 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - 数据源：游戏 Data Out UDP（默认 5300），解析器在 Core，60 Hz 渲染（可切 30）
 - 主 HUD 预设「竞速经典」：450 × 140，转速刻度白→红渐变，详见 [docs/HUD-PRESET-01.md](docs/HUD-PRESET-01.md)
 - 主 HUD 预设「详实信息」：580 × 210，单一科幻转速条 + 功率/扭矩/增压/踏板，底板透明度可调，详见 [docs/HUD-PRESET-02.md](docs/HUD-PRESET-02.md)
+- 主 HUD 预设「F1经典」：520 × 520，圆形仪表（速度/油门/刹车弧、挡位、转速），详见 [docs/HUD-PRESET-03.md](docs/HUD-PRESET-03.md)
 - 每个预设**独立保存位置、缩放、透明度、底板透明度**，切换预设时自动套用
 - 遥测页：启动/停止、缩放、底板透明度、HUD 效果预览、主 HUD 预设卡片（可点击切换）、副 HUD 占位
 - 设置 → HUD：IP、端口、帧率、功率单位、速度单位、透明度、非比赛常驻、热键、编辑触发（长按/点击切换）
