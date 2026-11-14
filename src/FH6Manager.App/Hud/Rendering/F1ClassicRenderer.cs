@@ -15,7 +15,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
     private const float ThrottleZoneRatio = 0.65f;
     private const float BrakeZoneRatio = 0.35f;
-    private const float ZoneGapDegrees = 3f;
+    private const float ZoneGapDegrees = 8f;
 
     private const float SpeedRadius = 225f;
     private const float ThrottleRadius = 183f;
@@ -77,8 +77,10 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
         if (frame.Brake > 0.01f)
         {
-            DrawRing(canvas, ThrottleRadius, 24f, brakeZoneStart,
-                brakeZoneSweep * Math.Clamp(frame.Brake, 0f, 1f), Red);
+            var brakeFill = brakeZoneSweep * Math.Clamp(frame.Brake, 0f, 1f);
+            // 从右侧底部向上生长
+            DrawRing(canvas, ThrottleRadius, 24f,
+                brakeZoneStart + brakeZoneSweep - brakeFill, brakeFill, Red);
         }
 
         DrawCurvedText(canvas, "THROTTLE", ThrottleRadius,
