@@ -13,6 +13,10 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private const float StartAngle = 135f;
     private const float SweepAngle = 270f;
 
+    private const float ThrottleZoneRatio = 0.65f;
+    private const float BrakeZoneRatio = 0.35f;
+    private const float ZoneGapDegrees = 3f;
+
     private const float SpeedRadius = 225f;
     private const float ThrottleRadius = 183f;
 
@@ -59,20 +63,28 @@ public sealed class F1ClassicRenderer : IHudRenderer
         DrawRing(canvas, SpeedRadius, 30f, StartAngle, SweepAngle * speedRatio, Blue);
         DrawSpeedLabels(canvas, labelFont, mph, speedRatio);
 
-        // 内圈：油门
-        DrawRing(canvas, ThrottleRadius, 24f, StartAngle, SweepAngle, Track);
-        DrawRing(canvas, ThrottleRadius, 24f, StartAngle, SweepAngle * Math.Clamp(frame.Throttle, 0f, 1f), Green);
+        // 第二圈拆分：油门 65% + 刹车 35%，中间留缝
+        var throttleZoneStart = StartAngle;
+        var throttleZoneSweep = SweepAngle * ThrottleZoneRatio - ZoneGapDegrees / 2f;
+        var brakeZoneStart = StartAngle + SweepAngle * ThrottleZoneRatio + ZoneGapDegrees / 2f;
+        var brakeZoneSweep = SweepAngle * BrakeZoneRatio - ZoneGapDegrees / 2f;
 
-        // 刹车：从第二圈弧尾部截取 40% 作为开度条
+        DrawRing(canvas, ThrottleRadius, 24f, throttleZoneStart, throttleZoneSweep, Track);
+        DrawRing(canvas, ThrottleRadius, 24f, brakeZoneStart, brakeZoneSweep, Track);
+
+        DrawRing(canvas, ThrottleRadius, 24f, throttleZoneStart,
+            throttleZoneSweep * Math.Clamp(frame.Throttle, 0f, 1f), Green);
+
         if (frame.Brake > 0.01f)
         {
-            var brakeStart = StartAngle + SweepAngle * 0.6f;
-            var brakeSweep = SweepAngle * 0.4f * Math.Clamp(frame.Brake, 0f, 1f);
-            DrawRing(canvas, ThrottleRadius, 24f, brakeStart, brakeSweep, Red);
+            DrawRing(canvas, ThrottleRadius, 24f, brakeZoneStart,
+                brakeZoneSweep * Math.Clamp(frame.Brake, 0f, 1f), Red);
         }
 
-        DrawCurvedText(canvas, "THROTTLE", ThrottleRadius, StartAngle + SweepAngle * 0.3f, arcLabelFont, Text);
-        DrawCurvedText(canvas, "BRAKE", ThrottleRadius, StartAngle + SweepAngle * 0.8f, arcLabelFont, Text);
+        DrawCurvedText(canvas, "THROTTLE", ThrottleRadius,
+            throttleZoneStart + throttleZoneSweep * 0.5f, arcLabelFont, Text);
+        DrawCurvedText(canvas, "BRAKE", ThrottleRadius,
+            brakeZoneStart + brakeZoneSweep * 0.5f, arcLabelFont, Text);
 
         // 中央数据
         DrawCentered(canvas, MathF.Round(frame.SpeedKmh).ToString("0"), speedFont, CenterX, 238, Text);
@@ -82,16 +94,20 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
         DrawDrs(canvas, drsFont);
 
-        // 档位
+        // 档位：GEAR 对齐数字腰部，整体上抬
         var gearText = frame.Gear;
         var gearWidth = gearFont.MeasureText(gearText);
         var labelWidth = gearLabelFont.MeasureText("GEAR");
         var totalWidth = labelWidth + 12 + gearWidth;
         var startX = CenterX - totalWidth / 2f;
+        var gearBaseline = 432f;
+        var gearCenterY = gearBaseline - gearFont.Metrics.CapHeight / 2f;
+        var labelBaseline = gearCenterY + gearLabelFont.Metrics.CapHeight / 2f;
+
         _text.Color = Muted;
-        canvas.DrawText("GEAR", startX, 462 - gearLabelFont.Metrics.Ascent, gearLabelFont, _text);
+        canvas.DrawText("GEAR", startX, labelBaseline, gearLabelFont, _text);
         _text.Color = Text;
-        canvas.DrawText(gearText, startX + labelWidth + 12, 462 - gearFont.Metrics.Ascent, gearFont, _text);
+        canvas.DrawText(gearText, startX + labelWidth + 12, gearBaseline, gearFont, _text);
     }
 
     private void DrawRing(SKCanvas canvas, float radius, float thickness, float start, float sweep, SKColor color)
