@@ -15,7 +15,6 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
     private const float SpeedRadius = 225f;
     private const float ThrottleRadius = 183f;
-    private const float BrakeRadius = 143f;
 
     private static readonly SKColor Text = SKColor.Parse("#F2F5FA");
     private static readonly SKColor Muted = SKColor.Parse("#8A93A6");
@@ -51,8 +50,6 @@ public sealed class F1ClassicRenderer : IHudRenderer
         using var gearLabelFont = new SKFont(HudFonts.Medium, 14f);
         using var drsFont = new SKFont(HudFonts.Bold, 16f);
 
-        DrawPanel(canvas, backdropOpacity);
-
         var mph = frame.SpeedUnit.Equals("MPH", StringComparison.OrdinalIgnoreCase);
         var maxSpeed = mph ? 220f : 350f;
         var speedRatio = Math.Clamp(frame.SpeedKmh / maxSpeed, 0f, 1f);
@@ -66,13 +63,16 @@ public sealed class F1ClassicRenderer : IHudRenderer
         DrawRing(canvas, ThrottleRadius, 24f, StartAngle, SweepAngle, Track);
         DrawRing(canvas, ThrottleRadius, 24f, StartAngle, SweepAngle * Math.Clamp(frame.Throttle, 0f, 1f), Green);
 
-        // 刹车
-        DrawRing(canvas, BrakeRadius, 18f, StartAngle, SweepAngle, Track);
+        // 刹车：从第二圈弧尾部截取 40% 作为开度条
         if (frame.Brake > 0.01f)
-            DrawRing(canvas, BrakeRadius, 18f, StartAngle, SweepAngle * Math.Clamp(frame.Brake, 0f, 1f), Red);
+        {
+            var brakeStart = StartAngle + SweepAngle * 0.6f;
+            var brakeSweep = SweepAngle * 0.4f * Math.Clamp(frame.Brake, 0f, 1f);
+            DrawRing(canvas, ThrottleRadius, 24f, brakeStart, brakeSweep, Red);
+        }
 
-        DrawArcLabel(canvas, "THROTTLE", ThrottleRadius + 2f, StartAngle + SweepAngle * 0.34f, arcLabelFont, Text);
-        DrawArcLabel(canvas, "BRAKE", BrakeRadius, 15f, arcLabelFont, Text);
+        DrawCurvedText(canvas, "THROTTLE", ThrottleRadius, StartAngle + SweepAngle * 0.3f, arcLabelFont, Text);
+        DrawCurvedText(canvas, "BRAKE", ThrottleRadius, StartAngle + SweepAngle * 0.8f, arcLabelFont, Text);
 
         // 中央数据
         DrawCentered(canvas, MathF.Round(frame.SpeedKmh).ToString("0"), speedFont, CenterX, 238, Text);
@@ -92,19 +92,6 @@ public sealed class F1ClassicRenderer : IHudRenderer
         canvas.DrawText("GEAR", startX, 462 - gearLabelFont.Metrics.Ascent, gearLabelFont, _text);
         _text.Color = Text;
         canvas.DrawText(gearText, startX + labelWidth + 12, 462 - gearFont.Metrics.Ascent, gearFont, _text);
-    }
-
-    private void DrawPanel(SKCanvas canvas, float backdropOpacity)
-    {
-        var alpha = (byte)Math.Clamp((0.65f + 0.35f * backdropOpacity) * 255f, 0f, 255f);
-        _fill.Color = new SKColor(Panel.Red, Panel.Green, Panel.Blue, alpha);
-        canvas.DrawRoundRect(new SKRect(0, 0, DesignWidth, DesignHeight), 26, 26, _fill);
-
-        _arc.Style = SKPaintStyle.Stroke;
-        _arc.StrokeWidth = 1f;
-        _arc.Color = new SKColor(255, 255, 255, 16);
-        canvas.DrawRoundRect(new SKRect(0.5f, 0.5f, DesignWidth - 0.5f, DesignHeight - 0.5f), 26, 26, _arc);
-        _arc.Style = SKPaintStyle.Stroke;
     }
 
     private void DrawRing(SKCanvas canvas, float radius, float thickness, float start, float sweep, SKColor color)
@@ -127,22 +114,34 @@ public sealed class F1ClassicRenderer : IHudRenderer
         foreach (var value in labels)
         {
             var angle = StartAngle + SweepAngle * (value / (float)max);
-            var rad = angle * MathF.PI / 180f;
-            var x = CenterX + (SpeedRadius + 16) * MathF.Cos(rad);
-            var y = CenterY + (SpeedRadius + 16) * MathF.Sin(rad);
-
-            canvas.Save();
-            canvas.Translate(x, y);
-            canvas.RotateDegrees(angle + 90);
             var text = value.ToString();
-            _text.Color = value / (float)max <= ratio ? new SKColor(220, 228, 245) : new SKColor(110, 120, 140);
-            var width = font.MeasureText(text);
-            canvas.DrawText(text, -width / 2, font.Metrics.CapHeight / 2, font, _text);
-            canvas.Restore();
+            _text.Color = value / (float)max <= ratio ? new SKColor(235, 240, 250) : new SKColor(120, 130, 150);
+            DrawCurvedTextAt(canvas, text, SpeedRadius, angle, font, _text.Color);
         }
     }
 
-    private void DrawArcLabel(SKCanvas canvas, string text, float radius, float angle, SKFont font, SKColor color)
+    private void DrawCurvedText(SKCanvas canvas, string text, float radius, float centerAngle, SKFont font, SKColor color)
+    {
+        var widths = new float[text.Length];
+        var total = 0f;
+        for (var i = 0; i < text.Length; i++)
+        {
+            widths[i] = font.MeasureText(text[i].ToString());
+            total += widths[i];
+        }
+
+        var angularTotal = total / radius * 180f / MathF.PI;
+        var angle = centerAngle - angularTotal / 2f;
+
+        for (var i = 0; i < text.Length; i++)
+        {
+            var charAngle = angle + widths[i] / radius * 180f / MathF.PI / 2f;
+            DrawCurvedTextAt(canvas, text[i].ToString(), radius, charAngle, font, color, widths[i]);
+            angle += widths[i] / radius * 180f / MathF.PI;
+        }
+    }
+
+    private void DrawCurvedTextAt(SKCanvas canvas, string text, float radius, float angle, SKFont font, SKColor color, float? width = null)
     {
         var rad = angle * MathF.PI / 180f;
         var x = CenterX + radius * MathF.Cos(rad);
@@ -152,8 +151,8 @@ public sealed class F1ClassicRenderer : IHudRenderer
         canvas.Translate(x, y);
         canvas.RotateDegrees(angle + 90);
         _text.Color = color;
-        var width = font.MeasureText(text);
-        canvas.DrawText(text, -width / 2, 5, font, _text);
+        var textWidth = width ?? font.MeasureText(text);
+        canvas.DrawText(text, -textWidth / 2, font.Metrics.CapHeight / 2, font, _text);
         canvas.Restore();
     }
 
