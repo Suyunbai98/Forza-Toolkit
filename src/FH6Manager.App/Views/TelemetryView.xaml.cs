@@ -31,6 +31,16 @@ public partial class TelemetryView : UserControl
             RefreshPreviews();
         };
         Unloaded += (_, _) => _statusTimer.Stop();
+
+        IsVisibleChanged += (_, e) =>
+        {
+            if (e.NewValue is true)
+            {
+                RefreshScale();
+                RefreshPreviews();
+                UpdateStatus();
+            }
+        };
     }
 
     private void RefreshScale()
