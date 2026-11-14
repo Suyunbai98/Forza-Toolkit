@@ -88,7 +88,7 @@ WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
 
 ### 位置与缩放
 
-- 默认：主显示器工作区右下角，边距 24 px
+- 默认：主显示器工作区**底部居中**，距底边 24 px（可在遥测页重置）
 - 保存：显示器设备名 + 相对工作区偏移 + 缩放 + 透明度
 - 显示器断开/分辨率变化：位置夹紧到工作区内
 - DPI：按所在显示器 DpiScale 渲染，保证文字清晰
@@ -165,10 +165,13 @@ settings.json 中新增 hud 节点（合并现有 theme）：
 | opacity | 1.0 | 0.5-1.0 |
 | fps | 60 | 60（默认）/ 30 |
 | units | kmh | kmh / mph |
-| showWhenNotRacing | false | 非比赛是否显示（设置项，玩家自选） |
+| showWhenNotRacing | true | 非比赛是否显示（设置项，玩家自选） |
 | clickThrough | true | 点击穿透 |
+| ip | 127.0.0.1 | 监听地址（游戏 Data Out 填相同值） |
+| powerUnit | kW | kW / PS / HP |
 | toggleHotkey | F8 | 显示/隐藏（可自定义） |
 | editHotkey | F9 | 编辑模式（可自定义） |
+| editModeTrigger | Hold | 长按 / 点击切换 |
 
 写入失败（程序目录只读）时静默降级为内存配置。
 
@@ -223,7 +226,7 @@ settings.json 中新增 hud 节点（合并现有 theme）：
 ## 14. 已确认决策
 
 - 帧率：默认 **60 Hz**，设置里可切 30
-- 非比赛显示：**设置项**，玩家自行选择（默认关闭）
-- 热键：默认 **F8 / F9**，允许自定义
+- 非比赛显示：**设置项**，默认常驻显示
+- 热键：默认 **F8 / F9**，允许自定义；编辑模式支持长按或点击切换
 - 主窗口关闭：**直接退出**，不做托盘
 - 预设 02：待设计

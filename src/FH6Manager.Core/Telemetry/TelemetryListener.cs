@@ -6,19 +6,28 @@ namespace FH6Manager.Core.Telemetry;
 /// <summary>监听 Forza Data Out UDP 包，解析后写入 <see cref="TelemetryHub"/>。</summary>
 public sealed class TelemetryListener : IDisposable
 {
+    private readonly IPAddress _address;
     private readonly int _port;
     private UdpClient? _client;
     private CancellationTokenSource? _cts;
     private Task? _loop;
 
     public TelemetryListener(int port = 5300)
+        : this(IPAddress.Loopback, port)
     {
+    }
+
+    public TelemetryListener(IPAddress address, int port = 5300)
+    {
+        _address = address;
         _port = port;
     }
 
     public TelemetryHub Hub { get; } = new();
 
     public int Port => _port;
+
+    public IPAddress Address => _address;
 
     public bool IsRunning => _loop is { IsCompleted: false };
 
@@ -28,7 +37,7 @@ public sealed class TelemetryListener : IDisposable
     {
         if (IsRunning) return;
 
-        var client = new UdpClient(new IPEndPoint(IPAddress.Any, _port))
+        var client = new UdpClient(new IPEndPoint(_address, _port))
         {
             Client = { ReceiveBufferSize = 4 * 1024 * 1024 },
         };

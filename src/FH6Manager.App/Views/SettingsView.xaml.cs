@@ -53,54 +53,56 @@ public partial class SettingsView : UserControl
         try
         {
             var s = HudService.Instance.Settings;
+            HudIpBox.Text = s.ListenAddress;
             HudPortBox.Text = s.Port.ToString();
             HudFpsBox.SelectedIndex = s.ClampedFps == 30 ? 1 : 0;
+            HudPowerBox.SelectedIndex = s.PowerUnit.ToUpperInvariant() switch
+            {
+                "PS" => 1,
+                "HP" => 2,
+                _ => 0,
+            };
             HudUnitsBox.SelectedIndex = s.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            HudScaleSlider.Value = s.ClampedScale;
-            HudOpacitySlider.Value = s.ClampedOpacity;
             ShowNotRacingBox.IsChecked = s.ShowWhenNotRacing;
+            HudOpacitySlider.Value = s.ClampedOpacity;
             HudToggleKeyBox.Text = s.ToggleHotkey;
             HudEditKeyBox.Text = s.EditHotkey;
-            HudScaleText.Text = $"{s.ClampedScale * 100:0}%";
+            HudEditTriggerBox.SelectedIndex = s.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         }
         finally
         {
             _loadingHud = false;
         }
-
-        UpdateHudState();
-    }
-
-    private void UpdateHudState()
-    {
-        var running = HudService.Instance.IsRunning;
-        HudStartButton.Content = running ? "停止 HUD" : "启动 HUD";
-        HudStateText.Text = running ? "运行中 · 置顶 + 点击穿透" : "未启动";
-
-        if (!string.IsNullOrWhiteSpace(HudService.Instance.LastError))
-            HudStateText.Text += " · " + HudService.Instance.LastError;
     }
 
     private void ApplyHud()
     {
         if (_loadingHud) return;
-        if (HudPortBox is null || HudFpsBox is null || HudUnitsBox is null || HudScaleSlider is null ||
-            HudOpacitySlider is null || ShowNotRacingBox is null || HudToggleKeyBox is null ||
-            HudEditKeyBox is null || HudScaleText is null)
+        if (HudIpBox is null || HudPortBox is null || HudFpsBox is null || HudPowerBox is null ||
+            HudUnitsBox is null || ShowNotRacingBox is null || HudOpacitySlider is null ||
+            HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null)
         {
             return;
         }
 
         var s = HudService.Instance.Settings;
 
+        var ip = HudIpBox.Text.Trim();
+        if (ip.Length > 0) s.ListenAddress = ip;
+
         if (int.TryParse(HudPortBox.Text, out var port) && port is > 0 and < 65536)
             s.Port = port;
 
         s.Fps = HudFpsBox.SelectedIndex == 1 ? 30 : 60;
+        s.PowerUnit = HudPowerBox.SelectedIndex switch
+        {
+            1 => "PS",
+            2 => "HP",
+            _ => "kW",
+        };
         s.Units = HudUnitsBox.SelectedIndex == 1 ? "mph" : "kmh";
-        s.Scale = HudScaleSlider.Value;
-        s.Opacity = HudOpacitySlider.Value;
         s.ShowWhenNotRacing = ShowNotRacingBox.IsChecked == true;
+        s.Opacity = HudOpacitySlider.Value;
 
         var toggle = HudToggleKeyBox.Text.Trim();
         if (toggle.Length > 0) s.ToggleHotkey = toggle;
@@ -108,42 +110,16 @@ public partial class SettingsView : UserControl
         var edit = HudEditKeyBox.Text.Trim();
         if (edit.Length > 0) s.EditHotkey = edit;
 
-        HudScaleText.Text = $"{s.ClampedScale * 100:0}%";
+        s.EditModeTrigger = HudEditTriggerBox.SelectedIndex == 1 ? "Toggle" : "Hold";
+
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
-        UpdateHudState();
     }
 
     private void OnHudTextChanged(object sender, RoutedEventArgs e) => ApplyHud();
     private void OnHudSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => ApplyHud();
     private void OnHudSelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyHud();
     private void OnHudChecked(object sender, RoutedEventArgs e) => ApplyHud();
-
-    private void OnHudStartClick(object sender, RoutedEventArgs e)
-    {
-        if (HudService.Instance.IsRunning)
-        {
-            HudService.Instance.Stop();
-            HudService.Instance.Settings.Enabled = false;
-        }
-        else
-        {
-            ApplyHud();
-
-            if (HudService.Instance.Start())
-            {
-                HudService.Instance.Settings.Enabled = true;
-            }
-            else
-            {
-                MessageBox.Show(Window.GetWindow(this)!, HudService.Instance.LastError ?? "启动失败", "HUD",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-
-        SettingsStore.Save();
-        UpdateHudState();
-    }
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
     {

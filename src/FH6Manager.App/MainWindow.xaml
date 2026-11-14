@@ -547,14 +547,7 @@
 
     <!-- 遥测 -->
     <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsTelemetryPage, Converter={StaticResource BoolToVis}}">
-      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
-        <TextBlock Text="&#xEC4A;" FontFamily="Segoe MDL2 Assets" FontSize="44"
-                   Foreground="{DynamicResource TextGhost}" HorizontalAlignment="Center"/>
-        <TextBlock Text="遥测（UDP）" Foreground="{DynamicResource TextPrimary}" FontSize="18"
-                   FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,14,0,0"/>
-        <TextBlock Text="在 设置 → HUD 悬浮窗 中启动（默认 F8 显示/隐藏）" Foreground="{DynamicResource TextMuted}" FontSize="12"
-                   HorizontalAlignment="Center" Margin="0,6,0,0"/>
-      </StackPanel>
+      <views:TelemetryView/>
     </Grid>
 
     <!-- 设置 -->

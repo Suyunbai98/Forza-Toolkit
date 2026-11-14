@@ -1,3 +1,4 @@
+using System.Net;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -62,15 +63,14 @@ public sealed class HudService
         SettingsStore.Load();
         LastError = null;
 
-        var listener = new TelemetryListener(Settings.Port);
+        TelemetryListener listener;
         try
         {
-            listener.Start();
+            listener = CreateListener();
         }
         catch (Exception ex)
         {
-            LastError = "无法监听 UDP " + Settings.Port + "：" + ex.Message;
-            listener.Dispose();
+            LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
             return false;
         }
 
@@ -132,19 +132,21 @@ public sealed class HudService
     {
         if (_window is null) return;
 
-        if (_listener is not null && _listener.Port != Settings.Port)
+        var addressChanged = _listener is not null &&
+                             (!_listener.Address.Equals(ParseAddress()) || _listener.Port != Settings.Port);
+
+        if (addressChanged)
         {
-            _listener.Dispose();
-            var listener = new TelemetryListener(Settings.Port);
+            _listener!.Dispose();
             try
             {
-                listener.Start();
-                _listener = listener;
+                _listener = CreateListener();
                 LastError = null;
             }
             catch (Exception ex)
             {
-                LastError = "无法监听 UDP " + Settings.Port + "：" + ex.Message;
+                _listener = null;
+                LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
             }
         }
 
@@ -157,6 +159,12 @@ public sealed class HudService
         StateChanged?.Invoke();
     }
 
+    public void ResetPosition()
+    {
+        _window?.ResetPosition();
+        SavePosition();
+    }
+
     public void SavePosition()
     {
         if (_window is null) return;
@@ -164,6 +172,21 @@ public sealed class HudService
         Settings.X = _window.Left;
         Settings.Y = _window.Top;
         SettingsStore.Save();
+    }
+
+    private TelemetryListener CreateListener()
+    {
+        var listener = new TelemetryListener(ParseAddress(), Settings.Port);
+        listener.Start();
+        return listener;
+    }
+
+    private IPAddress ParseAddress()
+    {
+        var text = Settings.ListenAddress?.Trim();
+        return string.IsNullOrEmpty(text) || !IPAddress.TryParse(text, out var address)
+            ? IPAddress.Loopback
+            : address;
     }
 
     private void OnToggleHotkey()

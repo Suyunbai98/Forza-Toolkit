@@ -90,11 +90,17 @@
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="状态" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <TextBlock x:Name="HudStateText" Grid.Column="1" Foreground="{DynamicResource TextValue}" FontSize="12"
-                       VerticalAlignment="Center"/>
-            <Button x:Name="HudStartButton" Grid.Column="2" Content="启动 HUD" Width="96" Height="32"
-                    Click="OnHudStartClick"/>
+            <TextBlock Text="IP 地址" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <StackPanel Grid.Column="1" Orientation="Horizontal">
+              <TextBox x:Name="HudIpBox" Width="150" Height="30" VerticalContentAlignment="Center"
+                       LostFocus="OnHudTextChanged"/>
+              <TextBlock Text="端口" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"
+                         Margin="18,0,8,0"/>
+              <TextBox x:Name="HudPortBox" Width="80" Height="30" HorizontalContentAlignment="Center"
+                       VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
+            </StackPanel>
+            <TextBlock Grid.Column="2" Text="（游戏 Data Out 填入相同 IP / 端口）"
+                       Foreground="{DynamicResource TextGhost}" FontSize="11" VerticalAlignment="Center"/>
           </Grid>
 
           <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14"/>
@@ -105,16 +111,20 @@
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="端口" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <TextBox x:Name="HudPortBox" Grid.Column="1" Width="90" Height="30" HorizontalAlignment="Left"
-                     LostFocus="OnHudTextChanged" VerticalContentAlignment="Center"/>
+            <TextBlock Text="帧率" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="HudFpsBox" Grid.Column="1" Style="{StaticResource DarkCombo}" Width="100"
+                      Height="30" HorizontalAlignment="Left" SelectionChanged="OnHudSelectionChanged">
+              <ComboBoxItem Content="60"/>
+              <ComboBoxItem Content="30"/>
+            </ComboBox>
             <StackPanel Grid.Column="2" Orientation="Horizontal">
-              <TextBlock Text="帧率" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"
-                         Margin="0,0,8,0"/>
-              <ComboBox x:Name="HudFpsBox" Style="{StaticResource DarkCombo}" Width="80" Height="30"
+              <TextBlock Text="功率单位" Foreground="{DynamicResource TextMuted}" FontSize="13"
+                         VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <ComboBox x:Name="HudPowerBox" Style="{StaticResource DarkCombo}" Width="110" Height="30"
                         SelectionChanged="OnHudSelectionChanged">
-                <ComboBoxItem Content="60"/>
-                <ComboBoxItem Content="30"/>
+                <ComboBoxItem Content="kW"/>
+                <ComboBoxItem Content="PS"/>
+                <ComboBoxItem Content="HP"/>
               </ComboBox>
             </StackPanel>
           </Grid>
@@ -125,18 +135,15 @@
               <ColumnDefinition Width="*"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-              <Slider x:Name="HudScaleSlider" Width="120" Minimum="0.6" Maximum="2.0" Value="1"
-                      ValueChanged="OnHudSliderChanged" Foreground="{DynamicResource Accent}"/>
-              <TextBlock x:Name="HudScaleText" Foreground="{DynamicResource TextSubtle}" FontSize="11"
-                         Width="44" VerticalAlignment="Center" Margin="6,0,0,0"/>
-            </StackPanel>
-            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-              <TextBlock Text="透明度" Foreground="{DynamicResource TextMuted}" FontSize="13" Margin="0,0,8,0"/>
-              <Slider x:Name="HudOpacitySlider" Width="100" Minimum="0.5" Maximum="1.0" Value="1"
-                      ValueChanged="OnHudSliderChanged" Foreground="{DynamicResource Accent}"/>
-            </StackPanel>
+            <TextBlock Text="速度单位" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="HudUnitsBox" Grid.Column="1" Style="{StaticResource DarkCombo}" Width="100"
+                      Height="30" HorizontalAlignment="Left" SelectionChanged="OnHudSelectionChanged">
+              <ComboBoxItem Content="km/h"/>
+              <ComboBoxItem Content="mph"/>
+            </ComboBox>
+            <CheckBox x:Name="ShowNotRacingBox" Grid.Column="2" Content="非比赛时也显示"
+                      Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"
+                      Checked="OnHudChecked" Unchecked="OnHudChecked"/>
           </Grid>
 
           <Grid Margin="0,12,0,0">
@@ -144,36 +151,37 @@
               <ColumnDefinition Width="140"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
-            <TextBlock Text="单位" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <StackPanel Grid.Column="1" Orientation="Horizontal">
-              <ComboBox x:Name="HudUnitsBox" Style="{StaticResource DarkCombo}" Width="100" Height="30"
-                        SelectionChanged="OnHudSelectionChanged">
-                <ComboBoxItem Content="km/h"/>
-                <ComboBoxItem Content="mph"/>
-              </ComboBox>
-              <CheckBox x:Name="ShowNotRacingBox" Content="非比赛时也显示" Foreground="{DynamicResource TextSecondary}"
-                        FontSize="12" Margin="18,0,0,0" VerticalAlignment="Center"
-                        Checked="OnHudChecked" Unchecked="OnHudChecked"/>
-            </StackPanel>
+            <TextBlock Text="透明度" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <Slider x:Name="HudOpacitySlider" Grid.Column="1" Width="160" Minimum="0.5" Maximum="1.0" Value="1"
+                    HorizontalAlignment="Left" ValueChanged="OnHudSliderChanged"
+                    Foreground="{DynamicResource Accent}"/>
           </Grid>
 
           <Grid Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="140"/>
               <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="热键" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal">
               <TextBlock Text="显示/隐藏" Foreground="{DynamicResource TextFaint}" FontSize="12"
                          VerticalAlignment="Center" Margin="0,0,6,0"/>
               <TextBox x:Name="HudToggleKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
-                       LostFocus="OnHudTextChanged" VerticalContentAlignment="Center"/>
+                       VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
               <TextBlock Text="编辑模式" Foreground="{DynamicResource TextFaint}" FontSize="12"
                          VerticalAlignment="Center" Margin="18,0,6,0"/>
               <TextBox x:Name="HudEditKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
-                       LostFocus="OnHudTextChanged" VerticalContentAlignment="Center"/>
-              <TextBlock Text="（F1–F12 / A–Z / 0–9）" Foreground="{DynamicResource TextGhost}" FontSize="11"
-                         VerticalAlignment="Center" Margin="12,0,0,0"/>
+                       VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+              <TextBlock Text="编辑触发" Foreground="{DynamicResource TextMuted}" FontSize="13"
+                         VerticalAlignment="Center" Margin="0,0,8,0"/>
+              <ComboBox x:Name="HudEditTriggerBox" Style="{StaticResource DarkCombo}" Width="110" Height="30"
+                        SelectionChanged="OnHudSelectionChanged">
+                <ComboBoxItem Content="长按"/>
+                <ComboBoxItem Content="点击切换"/>
+              </ComboBox>
             </StackPanel>
           </Grid>
         </StackPanel>

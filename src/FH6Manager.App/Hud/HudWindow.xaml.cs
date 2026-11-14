@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
+using System.Windows.Threading;
 using System.Windows.Media;
 
 namespace FH6Manager.App.Hud;
@@ -25,6 +26,9 @@ public partial class HudWindow : Window
     private IntPtr _hwnd;
     private HwndSource? _source;
     private bool _clickThrough = true;
+    private DispatcherTimer? _holdWatch;
+    private DateTime _holdStartedAt;
+    private uint _editVk;
 
     public event Action? ToggleHotkeyPressed;
     public event Action? EditHotkeyPressed;
@@ -57,6 +61,21 @@ public partial class HudWindow : Window
         Width = 450 * _settings.ClampedScale;
         Height = 140 * _settings.ClampedScale;
         Opacity = _settings.ClampedOpacity;
+        ClampToWorkArea();
+    }
+
+    public void ResetPosition()
+    {
+        _settings.X = double.NaN;
+        _settings.Y = double.NaN;
+        PositionFromSettings();
+    }
+
+    private void ClampToWorkArea()
+    {
+        var area = SystemParameters.WorkArea;
+        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
+        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
     }
 
     public void EnsureTopmost()
@@ -121,7 +140,7 @@ public partial class HudWindow : Window
 
         if (double.IsNaN(_settings.X) || double.IsNaN(_settings.Y))
         {
-            Left = area.Right - Width - 24;
+            Left = area.Left + (area.Width - Width) / 2;
             Top = area.Bottom - Height - 24;
         }
         else
@@ -137,6 +156,7 @@ public partial class HudWindow : Window
 
         var toggleVk = HotkeyParser.ParseVirtualKey(_settings.ToggleHotkey);
         var editVk = HotkeyParser.ParseVirtualKey(_settings.EditHotkey);
+        _editVk = editVk;
 
         if (toggleVk == 0 || !RegisterHotKey(_hwnd, 1, ModNoRepeat, toggleVk))
             HotkeyError = $"无法注册热键 {_settings.ToggleHotkey}（可能被占用）";
@@ -173,11 +193,68 @@ public partial class HudWindow : Window
         {
             var id = wParam.ToInt32();
             if (id == 1) ToggleHotkeyPressed?.Invoke();
-            else if (id == 2) EditHotkeyPressed?.Invoke();
+            else if (id == 2)
+            {
+                if (_settings.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase))
+                    EditHotkeyPressed?.Invoke();
+                else
+                    StartHoldWatch();
+            }
             handled = true;
         }
 
         return IntPtr.Zero;
+    }
+
+    private void StartHoldWatch()
+    {
+        if (IsEditing) return;
+
+        _holdStartedAt = DateTime.UtcNow;
+
+        if (_holdWatch is null)
+        {
+            _holdWatch = new DispatcherTimer(DispatcherPriority.Input)
+            {
+                Interval = TimeSpan.FromMilliseconds(60),
+            };
+            _holdWatch.Tick += (_, _) => WatchHold();
+        }
+
+        _holdWatch.Start();
+    }
+
+    private void WatchHold()
+    {
+        if (_editVk == 0)
+        {
+            _holdWatch?.Stop();
+            return;
+        }
+
+        var down = (GetAsyncKeyState((int)_editVk) & 0x8000) != 0;
+
+        if (IsEditing)
+        {
+            if (!down)
+            {
+                SetEditing(false);
+                _holdWatch?.Stop();
+            }
+
+            return;
+        }
+
+        if (!down)
+        {
+            _holdWatch?.Stop();
+            return;
+        }
+
+        if (DateTime.UtcNow - _holdStartedAt >= TimeSpan.FromMilliseconds(350))
+        {
+            SetEditing(true);
+        }
     }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
@@ -210,4 +287,7 @@ public partial class HudWindow : Window
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool UnregisterHotKey(IntPtr hWnd, int id);
+
+    [DllImport("user32.dll")]
+    private static extern short GetAsyncKeyState(int vKey);
 }

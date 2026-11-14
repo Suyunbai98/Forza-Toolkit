@@ -1,0 +1,106 @@
+<UserControl x:Class="FH6Manager.App.Views.TelemetryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
+  <ScrollViewer VerticalScrollBarVisibility="Auto">
+    <StackPanel Margin="28,20,28,28" MaxWidth="1020" HorizontalAlignment="Left">
+
+      <!-- 状态 -->
+      <TextBlock Text="遥测 HUD" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"/>
+      <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="18" Margin="0,10,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*"/>
+            <ColumnDefinition Width="Auto"/>
+          </Grid.ColumnDefinitions>
+          <StackPanel>
+            <StackPanel Orientation="Horizontal">
+              <Ellipse x:Name="StatusDot" Width="9" Height="9" Fill="{DynamicResource TextGhost}"
+                       VerticalAlignment="Center"/>
+              <TextBlock x:Name="StatusText" Text="未启动" Foreground="{DynamicResource TextPrimary}" FontSize="14"
+                         Margin="8,0,0,0" VerticalAlignment="Center"/>
+              <TextBlock x:Name="RateText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="14,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <TextBlock x:Name="EndpointText" Foreground="{DynamicResource TextFaint}" FontSize="11" Margin="0,6,0,0"/>
+          </StackPanel>
+          <Button x:Name="ToggleButton" Grid.Column="1" Content="启动 HUD" Width="108" Height="34"
+                  Click="OnToggleHudClick"/>
+        </Grid>
+      </Border>
+
+      <!-- 缩放 -->
+      <TextBlock Text="显示" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+                 Margin="0,24,0,0"/>
+      <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="18" Margin="0,10,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="140"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+          <TextBlock Text="HUD 缩放" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+          <Slider x:Name="ScaleSlider" Grid.Column="1" Width="220" Minimum="0.6" Maximum="2.0" Value="1"
+                  ValueChanged="OnScaleChanged" Foreground="{DynamicResource Accent}"/>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+            <TextBlock x:Name="ScaleText" Foreground="{DynamicResource TextSubtle}" FontSize="12"
+                       VerticalAlignment="Center"/>
+            <Button Content="重置位置" Width="86" Height="30" Margin="18,0,0,0" Click="OnResetPositionClick"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- 主 HUD 预设 -->
+      <TextBlock Text="主 HUD 预设" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+                 Margin="0,24,0,0"/>
+      <WrapPanel Margin="0,10,0,0">
+        <Border x:Name="Preset01Card" Width="392" Background="{DynamicResource Card}"
+                BorderBrush="{DynamicResource Accent}" BorderThickness="1" CornerRadius="12" Padding="14"
+                Margin="0,0,16,16" Cursor="Hand">
+          <StackPanel>
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="10" ClipToBounds="True">
+              <Image x:Name="Preset01Image" Stretch="Uniform"/>
+            </Border>
+            <Grid Margin="0,10,0,0">
+              <StackPanel>
+                <TextBlock Text="预设 01 · Racing Strip" Foreground="{DynamicResource TextPrimary}" FontSize="14"
+                           FontWeight="SemiBold"/>
+                <TextBlock Text="速度 · 挡位 · 转速 · 踏板" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                           Margin="0,3,0,0"/>
+              </StackPanel>
+              <Border HorizontalAlignment="Right" VerticalAlignment="Center" Background="{DynamicResource SidebarActive}"
+                      CornerRadius="10" Padding="8,2">
+                <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border Width="392" Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}"
+                BorderThickness="1" CornerRadius="12" Padding="14" Margin="0,0,16,16" Opacity="0.6">
+          <StackPanel>
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Height="132">
+              <TextBlock Text="更多预设开发中" Foreground="{DynamicResource TextGhost}" FontSize="12"
+                         HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <TextBlock Text="敬请期待" Foreground="{DynamicResource TextMuted}" FontSize="14" Margin="0,10,0,0"/>
+          </StackPanel>
+        </Border>
+      </WrapPanel>
+
+      <!-- 副 HUD -->
+      <TextBlock Text="副 HUD" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+                 Margin="0,12,0,0"/>
+      <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="18" Margin="0,10,0,0">
+        <StackPanel>
+          <TextBlock Text="副 HUD（开发中）" Foreground="{DynamicResource TextMuted}" FontSize="13"/>
+          <TextBlock Text="后续会以卡片形式提供轮胎、G 值、计时等扩展信息，由玩家选择显示。"
+                     Foreground="{DynamicResource TextFaint}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+      </Border>
+    </StackPanel>
+  </ScrollViewer>
+</UserControl>
