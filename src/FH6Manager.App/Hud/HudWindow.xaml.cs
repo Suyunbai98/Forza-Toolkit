@@ -35,6 +35,8 @@ public partial class HudWindow : Window
     public event Action? ToggleHotkeyPressed;
     public event Action? EditHotkeyPressed;
     public event Action? PositionChanged;
+    public event Action? GForceResetHotkeyPressed;
+    public event Action<bool>? EditStateChanged;
 
     public bool IsEditing { get; private set; }
     public string? HotkeyError { get; private set; }
@@ -106,6 +108,8 @@ public partial class HudWindow : Window
 
     public void SetEditing(bool editing)
     {
+        if (IsEditing == editing) return;
+
         IsEditing = editing;
         SetClickThrough(!editing);
 
@@ -120,6 +124,8 @@ public partial class HudWindow : Window
             Cursor = Cursors.Arrow;
             PositionChanged?.Invoke();
         }
+
+        EditStateChanged?.Invoke(editing);
     }
 
     private void OnSourceInitialized(object? sender, EventArgs e)
@@ -178,6 +184,11 @@ public partial class HudWindow : Window
         if (editVk == 0 || !RegisterHotKey(_hwnd, 2, ModNoRepeat, editVk))
             HotkeyError = (HotkeyError is null ? "" : HotkeyError + "；") +
                           $"无法注册热键 {_settings.EditHotkey}（可能被占用）";
+
+        var resetVk = HotkeyParser.ParseVirtualKey(_settings.GForceResetHotkey);
+        if (resetVk == 0 || !RegisterHotKey(_hwnd, 3, ModNoRepeat, resetVk))
+            HotkeyError = (HotkeyError is null ? "" : HotkeyError + "；") +
+                          $"无法注册热键 {_settings.GForceResetHotkey}（可能被占用）";
     }
 
     public void RebindHotkeys()
@@ -186,6 +197,7 @@ public partial class HudWindow : Window
 
         UnregisterHotKey(_hwnd, 1);
         UnregisterHotKey(_hwnd, 2);
+        UnregisterHotKey(_hwnd, 3);
         RegisterHotkeys();
     }
 
@@ -195,6 +207,7 @@ public partial class HudWindow : Window
         {
             UnregisterHotKey(_hwnd, 1);
             UnregisterHotKey(_hwnd, 2);
+            UnregisterHotKey(_hwnd, 3);
         }
 
         _source?.RemoveHook(WndProc);
@@ -213,6 +226,10 @@ public partial class HudWindow : Window
                     EditHotkeyPressed?.Invoke();
                 else
                     StartHoldWatch();
+            }
+            else if (id == 3)
+            {
+                GForceResetHotkeyPressed?.Invoke();
             }
             handled = true;
         }

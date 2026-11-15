@@ -45,11 +45,13 @@ public partial class MainWindow : Window
 
             if (!string.IsNullOrWhiteSpace(App.HudGForceScreenshotPath))
             {
-                HudService.Instance.StartGForce();
+                HudService.Instance.Start();
+                HudService.Instance.Settings.GForce.Enabled = true;
+                HudService.Instance.ApplySettings();
                 await Task.Delay(1500);
                 if (HudService.Instance.GForceWindow is { } gWindow)
                     CaptureWindow(gWindow, App.HudGForceScreenshotPath!);
-                HudService.Instance.StopGForce();
+                HudService.Instance.Stop();
                 Application.Current.Shutdown();
                 return;
             }
@@ -65,9 +67,13 @@ public partial class MainWindow : Window
                 return;
             }
 
-            if (App.StartGForce) HudService.Instance.StartGForce();
-            if (App.StartHud) HudService.Instance.Start();
+            if (App.StartHud || App.StartGForce) HudService.Instance.Start();
             else HudService.Instance.AutoStart();
+            if (App.StartGForce)
+            {
+                HudService.Instance.Settings.GForce.Enabled = true;
+                HudService.Instance.ApplySettings();
+            }
 
             if (App.ZoomOverride is { } zoomOverride)
             {

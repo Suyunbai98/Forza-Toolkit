@@ -43,8 +43,7 @@ public sealed class HudService
     private bool _gHasFrame;
     private float _gLat;
     private float _gLon;
-    private float _gPeakLat;
-    private float _gPeakLon;
+    private float _gPeak;
     private bool _loopAttached;
     private float _smoothedRpm;
     private float _smoothedThrottle;
@@ -85,7 +84,6 @@ public sealed class HudService
     public void AutoStart()
     {
         if (Settings.Enabled) Start();
-        if (Settings.GForce.Enabled) StartGForce();
     }
 
     public bool Start()
@@ -101,12 +99,15 @@ public sealed class HudService
         window.ToggleHotkeyPressed += OnToggleHotkey;
         window.EditHotkeyPressed += OnEditHotkey;
         window.PositionChanged += SavePosition;
+        window.EditStateChanged += OnMainEditStateChanged;
+        window.GForceResetHotkeyPressed += ResetGForcePeak;
 
         _window = window;
         window.Show();
         window.EnsureTopmost();
 
         EnsureLoop();
+        if (Settings.GForce.Enabled) ShowGForceWindow();
 
         StateChanged?.Invoke();
         return true;
@@ -117,9 +118,13 @@ public sealed class HudService
         if (_window is not null)
         {
             _window.PositionChanged -= SavePosition;
+            _window.EditStateChanged -= OnMainEditStateChanged;
+            _window.GForceResetHotkeyPressed -= ResetGForcePeak;
             _window.Close();
             _window = null;
         }
+
+        CloseGForceWindow();
 
         _bitmap?.Dispose();
         _bitmap = null;
@@ -132,38 +137,49 @@ public sealed class HudService
         StateChanged?.Invoke();
     }
 
-    public bool StartGForce()
+    public void SetGForceEnabled(bool enabled)
     {
-        if (IsGForceRunning) return false;
+        Settings.GForce.Enabled = enabled;
+        SettingsStore.Save();
 
-        LastError = null;
-        if (!EnsureListener()) return false;
+        if (IsRunning)
+        {
+            if (enabled) ShowGForceWindow();
+            else CloseGForceWindow();
+        }
 
-        var settings = Settings.GForce;
-        var window = new GForceWindow(settings);
+        StateChanged?.Invoke();
+    }
+
+    public void ResetGForcePeak()
+    {
+        _gPeak = 0;
+        _gHasFrame = false;
+    }
+
+    private void ShowGForceWindow()
+    {
+        if (_gWindow is not null || !IsRunning) return;
+
+        var window = new GForceWindow(Settings.GForce);
         window.PositionChanged += SaveGForcePosition;
 
         _gWindow = window;
-        _gPeakLat = 0;
-        _gPeakLon = 0;
         _gHasFrame = false;
+        _gPeak = 0;
         _gRenderer.ResetTrail();
         window.Show();
         window.EnsureTopmost();
-
-        EnsureLoop();
         StateChanged?.Invoke();
-        return true;
     }
 
-    public void StopGForce()
+    private void CloseGForceWindow()
     {
-        if (_gWindow is not null)
-        {
-            _gWindow.PositionChanged -= SaveGForcePosition;
-            _gWindow.Close();
-            _gWindow = null;
-        }
+        if (_gWindow is null) return;
+
+        _gWindow.PositionChanged -= SaveGForcePosition;
+        _gWindow.Close();
+        _gWindow = null;
 
         _gBitmap?.Dispose();
         _gBitmap = null;
@@ -171,8 +187,6 @@ public sealed class HudService
         _gPixelWidth = 0;
         _gPixelHeight = 0;
         _gHasFrame = false;
-
-        StopInfrastructureIfIdle();
         StateChanged?.Invoke();
     }
 
@@ -203,6 +217,13 @@ public sealed class HudService
         _window?.ApplySettings();
         _window?.RebindHotkeys();
         _window?.EnsureTopmost();
+
+        if (IsRunning)
+        {
+            if (Settings.GForce.Enabled && _gWindow is null) ShowGForceWindow();
+            else if (!Settings.GForce.Enabled && _gWindow is not null) CloseGForceWindow();
+        }
+
         _gWindow?.ApplySettings();
         _gWindow?.EnsureTopmost();
         _gRenderer.ResetTrail();
@@ -369,6 +390,11 @@ public sealed class HudService
         if (_window is not null) _window.SetEditing(!_window.IsEditing);
     }
 
+    private void OnMainEditStateChanged(bool editing)
+    {
+        _gWindow?.SetEditing(editing);
+    }
+
     private void Tick()
     {
         if (_window is null || _listener is null || !_window.IsVisible) return;
@@ -517,10 +543,12 @@ public sealed class HudService
 
         _gLat += (lateral - _gLat) * 0.35f;
         _gLon += (longitudinal - _gLon) * 0.35f;
-        _gPeakLat = MathF.Max(_gPeakLat, MathF.Abs(lateral));
-        _gPeakLon = MathF.Max(_gPeakLon, MathF.Abs(longitudinal));
 
-        var frame = new GForceFrame(_gLat, _gLon, _gPeakLat, _gPeakLon);
+        var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
+        var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);
+        _gPeak = MathF.Max(_gPeak, instantG);
+
+        var frame = new GForceFrame(_gLat, _gLon, currentG, _gPeak);
         if (_gHasFrame && frame.Equals(_gLastFrame)) return;
 
         _gLastFrame = frame;
@@ -552,7 +580,7 @@ public sealed class HudService
         {
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(width / GForceRenderer.DesignWidth, height / GForceRenderer.DesignHeight);
-            _gRenderer.Render(canvas, frame.Lateral, frame.Longitudinal, frame.PeakLateral, frame.PeakLongitudinal,
+            _gRenderer.Render(canvas, frame.Lateral, frame.Longitudinal, frame.CurrentG, frame.MaxG,
                 settings.Color, settings.TrailEnabled, settings.ClampedTrailSeconds, (float)settings.ClampedBackdrop);
         }
 

@@ -173,6 +173,10 @@
                          VerticalAlignment="Center" Margin="18,0,6,0"/>
               <TextBox x:Name="HudEditKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
                        VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
+              <TextBlock Text="G 复位" Foreground="{DynamicResource TextFaint}" FontSize="12"
+                         VerticalAlignment="Center" Margin="18,0,6,0"/>
+              <TextBox x:Name="HudGForceResetKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
+                       VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal">
               <TextBlock Text="编辑触发" Foreground="{DynamicResource TextMuted}" FontSize="13"

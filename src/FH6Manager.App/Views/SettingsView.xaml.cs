@@ -69,6 +69,7 @@ public partial class SettingsView : UserControl
             HudToggleKeyBox.Text = s.ToggleHotkey;
             HudEditKeyBox.Text = s.EditHotkey;
             HudEditTriggerBox.SelectedIndex = s.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            HudGForceResetKeyBox.Text = s.GForceResetHotkey;
         }
         finally
         {
@@ -81,7 +82,7 @@ public partial class SettingsView : UserControl
         if (_loadingHud) return;
         if (HudIpBox is null || HudPortBox is null || HudFpsBox is null || HudPowerBox is null ||
             HudUnitsBox is null || ShowNotRacingBox is null || HudOpacitySlider is null ||
-            HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null)
+            HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null || HudGForceResetKeyBox is null)
         {
             return;
         }
@@ -112,6 +113,9 @@ public partial class SettingsView : UserControl
         if (edit.Length > 0) s.EditHotkey = edit;
 
         s.EditModeTrigger = HudEditTriggerBox.SelectedIndex == 1 ? "Toggle" : "Hold";
+
+        var reset = HudGForceResetKeyBox.Text.Trim();
+        if (reset.Length > 0) s.GForceResetHotkey = reset;
 
         SettingsStore.Save();
         HudService.Instance.ApplySettings();

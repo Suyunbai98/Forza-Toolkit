@@ -12,6 +12,7 @@ public sealed class HudSettings
     public string ToggleHotkey { get; set; } = "F8";
     public string EditHotkey { get; set; } = "F9";
     public string EditModeTrigger { get; set; } = "Hold";
+    public string GForceResetHotkey { get; set; } = "F10";
     public string PresetId { get; set; } = "racing-classic";
 
     /// <summary>按预设 ID 保存的显示设置。</summary>

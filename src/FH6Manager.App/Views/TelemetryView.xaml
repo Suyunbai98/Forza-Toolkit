@@ -178,8 +178,8 @@
             <Grid>
               <TextBlock Text="G 值表" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
                          VerticalAlignment="Center"/>
-              <Button x:Name="GForceToggleButton" Content="启动 G 值表"
-                      HorizontalAlignment="Right" Click="OnGForceToggleClick" Padding="12,4"/>
+              <CheckBox x:Name="GForceEnabledBox" Content="显示 G 值表" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Checked="OnGForceEnabledChanged" Unchecked="OnGForceEnabledChanged"/>
             </Grid>
 
             <Grid Margin="0,14,0,0">
@@ -265,8 +265,8 @@
               </StackPanel>
               <Button x:Name="GForceResetButton" Grid.Column="2" Content="重置位置"
                       Padding="10,4" Margin="14,0,0,0" Click="OnGForceResetClick"/>
-              <Button x:Name="GForceEditButton" Grid.Column="3" Content="编辑位置"
-                      Padding="10,4" Margin="8,0,0,0" Click="OnGForceEditClick"/>
+              <TextBlock x:Name="GForceHintText" Grid.Column="3" Foreground="{DynamicResource TextFaint}"
+                         FontSize="11" VerticalAlignment="Center" Margin="14,0,0,0"/>
             </Grid>
           </StackPanel>
         </Grid>

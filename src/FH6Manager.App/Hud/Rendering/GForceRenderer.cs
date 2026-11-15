@@ -14,7 +14,6 @@ public sealed class GForceRenderer
 
     private static readonly SKColor Text = SKColor.Parse("#F2F5FA");
     private static readonly SKColor Muted = SKColor.Parse("#8A93A6");
-    private static readonly SKColor Dim = SKColor.Parse("#5A6274");
 
     private readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
@@ -22,8 +21,6 @@ public sealed class GForceRenderer
 
     private readonly SKFont _gFont = new(HudFonts.SemiBold, 20f);
     private readonly SKFont _valueFont = new(HudFonts.SemiBold, 14f);
-    private readonly SKFont _smallFont = new(HudFonts.Medium, 11f);
-    private readonly SKFont _peakFont = new(HudFonts.Medium, 10f);
 
     private readonly Queue<TrailPoint> _trail = new();
     private const int MaxTrail = 160;
@@ -31,7 +28,7 @@ public sealed class GForceRenderer
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
     public void Render(SKCanvas canvas, float lateralG, float longitudinalG,
-        float peakLateral, float peakLongitudinal, string colorHex,
+        float currentG, float maxG, string colorHex,
         bool trailEnabled, double trailSeconds, float backdropOpacity)
     {
         var color = ParseColor(colorHex);
@@ -99,10 +96,8 @@ public sealed class GForceRenderer
         _text.Color = Muted;
         canvas.DrawText("G", CenterX - 82f, CenterY - Radius + 18f, _gFont, _text);
 
-        DrawCentered(canvas, $"LAT  {lateralG:+0.00;-0.00;0.00}", _valueFont, CenterY + Radius + 18f, Muted);
-        DrawCentered(canvas, $"LONG {longitudinalG:+0.00;-0.00;0.00}", _valueFont, CenterY + Radius + 38f, Muted);
-        DrawCentered(canvas, $"PEAK {MathF.Max(MathF.Abs(peakLateral), MathF.Abs(peakLongitudinal)):0.00} g", _peakFont, CenterY + Radius + 56f, Dim);
-        DrawCentered(canvas, "±2.0 g", _smallFont, CenterY + Radius + 72f, Dim);
+        DrawCentered(canvas, $"G     {currentG:0.00}", _valueFont, CenterY + Radius + 30f, Text);
+        DrawCentered(canvas, $"MAX  {maxG:0.00}", _valueFont, CenterY + Radius + 56f, Muted);
     }
 
     public void ResetTrail() => _trail.Clear();

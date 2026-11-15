@@ -92,20 +92,19 @@ public partial class TelemetryView : UserControl
 
         _gLoading = true;
 
-        if (GForceToggleButton is not null)
-            GForceToggleButton.Content = service.IsGForceRunning ? "停止 G 值表" : "启动 G 值表";
+        if (GForceEnabledBox is not null)
+            GForceEnabledBox.IsChecked = settings.Enabled;
 
         if (GForceStatusText is not null)
         {
             GForceStatusText.Text = service.IsGForceRunning
                 ? (service.GForceWindow?.IsEditing == true ? "运行中 · 拖动定位" : "运行中")
-                : "未启动";
+                : (service.IsRunning ? "已勾选，未显示" : "主 HUD 未启动");
         }
 
-        if (GForceEditButton is not null)
+        if (GForceHintText is not null)
         {
-            GForceEditButton.Content = service.GForceWindow?.IsEditing == true ? "完成" : "编辑位置";
-            GForceEditButton.IsEnabled = service.IsGForceRunning;
+            GForceHintText.Text = $"F9 编辑位置 · {service.Settings.GForceResetHotkey} 复位最大值";
         }
 
         if (GForceColorHex is not null)
@@ -173,12 +172,13 @@ public partial class TelemetryView : UserControl
             {
                 var lat = -0.30f - i * 0.05f;
                 var lon = 0.10f + i * 0.05f;
-                renderer.Render(canvas, lat, lon, 1.32f, 0.92f, settings.Color,
+                var g = MathF.Sqrt(lat * lat + lon * lon);
+                renderer.Render(canvas, lat, lon, g, 1.32f, settings.Color,
                     true, settings.ClampedTrailSeconds, (float)settings.ClampedBackdrop);
             }
         }
 
-        renderer.Render(canvas, -0.90f, 0.62f, 1.32f, 0.92f, settings.Color,
+        renderer.Render(canvas, -0.90f, 0.62f, 1.10f, 1.32f, settings.Color,
             settings.TrailEnabled, settings.ClampedTrailSeconds, (float)settings.ClampedBackdrop);
 
         var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
@@ -188,30 +188,11 @@ public partial class TelemetryView : UserControl
         return writeable;
     }
 
-    private void OnGForceToggleClick(object sender, RoutedEventArgs e)
+    private void OnGForceEnabledChanged(object sender, RoutedEventArgs e)
     {
-        var service = HudService.Instance;
-        var settings = service.Settings.GForce;
+        if (_gLoading || GForceEnabledBox is null) return;
 
-        if (service.IsGForceRunning)
-        {
-            service.StopGForce();
-            settings.Enabled = false;
-        }
-        else
-        {
-            if (service.StartGForce())
-            {
-                settings.Enabled = true;
-            }
-            else
-            {
-                MessageBox.Show(Window.GetWindow(this)!, service.LastError ?? "启动失败", "G 值表",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-
-        SettingsStore.Save();
+        HudService.Instance.SetGForceEnabled(GForceEnabledBox.IsChecked == true);
         RefreshGForce();
         UpdateStatus();
     }
@@ -320,12 +301,6 @@ public partial class TelemetryView : UserControl
     {
         HudService.Instance.ResetGForcePosition();
         SettingsStore.Save();
-    }
-
-    private void OnGForceEditClick(object sender, RoutedEventArgs e)
-    {
-        HudService.Instance.ToggleGForceEditing();
-        RefreshGForce();
     }
 
     private void UpdatePresetSelection()
