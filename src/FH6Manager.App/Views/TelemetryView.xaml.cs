@@ -203,6 +203,6 @@ public partial class TelemetryView : UserControl
             _lastSampleAt = now;
         }
 
-        RateText.Text = $"{_rate:0.0} 包/秒";
+        RateText.Text = $"{_rate:0.0} 包/秒 · 渲染 {service.LastRenderMs:0.0} ms";
     }
 }

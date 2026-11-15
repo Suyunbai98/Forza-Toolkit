@@ -36,6 +36,13 @@ public sealed class RacingStripRenderer : IHudRenderer
     private readonly SKPaint _paint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _textPaint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
 
+    private readonly SKFont _gearFont = new(HudFonts.Bold, GearSize);
+    private readonly SKFont _numberFont = new(HudFonts.SemiBold, NumberSize);
+    private readonly SKFont _unitFont = new(HudFonts.Medium, UnitSize);
+    private readonly SKFont _labelFont = new(HudFonts.Medium, 11f);
+    private readonly SKFont _percentFont = new(HudFonts.SemiBold, 13f);
+    private readonly SKFont _smallFont = new(HudFonts.Medium, 9f);
+
     public string Name => "竞速经典";
 
     public SKSize DesignSize => new(450, 140);

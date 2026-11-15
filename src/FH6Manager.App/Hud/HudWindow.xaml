@@ -6,6 +6,6 @@
         WindowStartupLocation="Manual" FontFamily="Microsoft YaHei UI">
   <Grid x:Name="Root" Background="Transparent">
     <Image x:Name="HudImage" Stretch="Fill" SnapsToDevicePixels="False"
-           RenderOptions.BitmapScalingMode="HighQuality"/>
+           RenderOptions.BitmapScalingMode="LowQuality"/>
   </Grid>
 </Window>

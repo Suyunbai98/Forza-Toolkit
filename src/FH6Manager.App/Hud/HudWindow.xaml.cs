@@ -56,7 +56,8 @@ public partial class HudWindow : Window
 
     public void SetFrame(ImageSource image)
     {
-        HudImage.Source = image;
+        if (!ReferenceEquals(HudImage.Source, image))
+            HudImage.Source = image;
     }
 
     public void ApplySettings()

@@ -27,19 +27,36 @@ public sealed class DetailedInfoRenderer : IHudRenderer
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
     private readonly SKPaint _text = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
 
+    private readonly SKFont _gearFont = new(HudFonts.Bold, 70f);
+    private readonly SKFont _numberFont = new(HudFonts.SemiBold, 30f);
+    private readonly SKFont _rpmFont = new(HudFonts.SemiBold, 30f);
+    private readonly SKFont _labelFont = new(HudFonts.Medium, 9f);
+    private readonly SKFont _unitFont = new(HudFonts.Medium, 9f);
+    private readonly SKFont _smallFont = new(HudFonts.Medium, 10f);
+    private readonly SKFont _percentFont = new(HudFonts.SemiBold, 10f);
+
+    private readonly SKPaint _glowPaint = new()
+    {
+        IsAntialias = true,
+        Color = new SKColor(255, 60, 90, 170),
+        MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3f),
+    };
+
+    private SKShader? _barShader;
+
     public string Name => "详实信息";
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
-        using var gearFont = new SKFont(HudFonts.Bold, 70f);
-        using var numberFont = new SKFont(HudFonts.SemiBold, 30f);
-        using var rpmFont = new SKFont(HudFonts.SemiBold, 30f);
-        using var labelFont = new SKFont(HudFonts.Medium, 9f);
-        using var unitFont = new SKFont(HudFonts.Medium, 9f);
-        using var smallFont = new SKFont(HudFonts.Medium, 10f);
-        using var percentFont = new SKFont(HudFonts.SemiBold, 10f);
+        var gearFont = _gearFont;
+        var numberFont = _numberFont;
+        var rpmFont = _rpmFont;
+        var labelFont = _labelFont;
+        var unitFont = _unitFont;
+        var smallFont = _smallFont;
+        var percentFont = _percentFont;
 
         DrawPlate(canvas, backdropOpacity);
 
@@ -117,24 +134,18 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         var fillEnd = BarX0 + fillWidth;
         using var fill = Chamfer(BarX0, Math.Max(BarX0 + 1, fillEnd), top, bottom, BarCut);
 
-        using var shader = SKShader.CreateLinearGradient(
+        _barShader ??= SKShader.CreateLinearGradient(
             new SKPoint(BarX0, 0), new SKPoint(BarX1, 0),
             [SKColor.Parse("#F2F5FA"), Accent],
             null, SKShaderTileMode.Clamp);
 
         _fill.Color = SKColors.White;
-        _fill.Shader = shader;
+        _fill.Shader = _barShader;
         canvas.DrawPath(fill, _fill);
         _fill.Shader = null;
 
         // 前沿光带
-        using var glow = new SKPaint
-        {
-            IsAntialias = true,
-            Color = new SKColor(255, 60, 90, 170),
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 3f),
-        };
-        canvas.DrawRect(new SKRect(fillEnd - 1, top, fillEnd + 4, bottom), glow);
+        canvas.DrawRect(new SKRect(fillEnd - 1, top, fillEnd + 4, bottom), _glowPaint);
     }
 
     private void DrawReadouts(SKCanvas canvas, in HudFrame frame, SKFont numberFont, SKFont labelFont, SKFont unitFont)

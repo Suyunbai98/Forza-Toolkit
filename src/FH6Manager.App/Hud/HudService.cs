@@ -23,7 +23,6 @@ public sealed class HudService
 
     private TelemetryListener? _listener;
     private HudWindow? _window;
-    private DispatcherTimer? _timer;
     private DispatcherTimer? _topmostTimer;
 
     private SKBitmap? _bitmap;
@@ -43,6 +42,8 @@ public sealed class HudService
     private CarCatalog? _catalog;
     private int _lastCarId;
     private long _lastTickTimestamp;
+    private long _lastFrameTimestamp;
+    private int _frameIntervalMs = 16;
     private DrsState _drsState;
 
     public event Action? StateChanged;
@@ -58,6 +59,8 @@ public sealed class HudService
     public bool IsRunning => _window is not null;
 
     public string? LastError { get; private set; }
+
+    public double LastRenderMs { get; private set; }
 
     public void AutoStart()
     {
@@ -96,12 +99,9 @@ public sealed class HudService
         window.Show();
         window.EnsureTopmost();
 
-        _timer = new DispatcherTimer(DispatcherPriority.Render)
-        {
-            Interval = TimeSpan.FromMilliseconds(1000.0 / Settings.ClampedFps),
-        };
-        _timer.Tick += (_, _) => Tick();
-        _timer.Start();
+        _frameIntervalMs = (int)Math.Round(1000.0 / Settings.ClampedFps);
+        _lastFrameTimestamp = 0;
+        CompositionTarget.Rendering += OnCompositionRendering;
 
         _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
         _topmostTimer.Tick += (_, _) => _window?.EnsureTopmost();
@@ -113,8 +113,7 @@ public sealed class HudService
 
     public void Stop()
     {
-        _timer?.Stop();
-        _timer = null;
+        CompositionTarget.Rendering -= OnCompositionRendering;
 
         _topmostTimer?.Stop();
         _topmostTimer = null;
@@ -161,8 +160,7 @@ public sealed class HudService
             }
         }
 
-        if (_timer is not null)
-            _timer.Interval = TimeSpan.FromMilliseconds(1000.0 / Settings.ClampedFps);
+        _frameIntervalMs = (int)Math.Round(1000.0 / Settings.ClampedFps);
 
         _window.ApplySettings();
         _window.RebindHotkeys();
@@ -222,6 +220,19 @@ public sealed class HudService
         return string.IsNullOrEmpty(text) || !IPAddress.TryParse(text, out var address)
             ? IPAddress.Loopback
             : address;
+    }
+
+    private void OnCompositionRendering(object? sender, EventArgs e)
+    {
+        var now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (_lastFrameTimestamp != 0)
+        {
+            var gapMs = System.Diagnostics.Stopwatch.GetElapsedTime(_lastFrameTimestamp, now).TotalMilliseconds;
+            if (gapMs < _frameIntervalMs) return;
+        }
+
+        _lastFrameTimestamp = now;
+        Tick();
     }
 
     private void OnToggleHotkey()
@@ -370,6 +381,8 @@ public sealed class HudService
     {
         if (_window is null) return;
 
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
         var dpi = VisualTreeHelper.GetDpi(_window);
         var design = Preset.DesignSize;
         var width = Math.Max(1, (int)Math.Round(design.Width * Settings.Current.ClampedScale * dpi.DpiScaleX));
@@ -395,5 +408,7 @@ public sealed class HudService
             _bitmap.GetPixels(), _bitmap.RowBytes * height, _bitmap.RowBytes);
 
         _window.SetFrame(_writeable);
+
+        LastRenderMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 }

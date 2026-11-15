@@ -38,21 +38,31 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _text = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
 
+    private readonly SKFont _labelFont = new(HudFonts.Medium, 11f);
+    private readonly SKFont _unitFont = new(HudFonts.Medium, 14f);
+    private readonly SKFont _smallFont = new(HudFonts.Medium, 12f);
+    private readonly SKFont _arcLabelFont = new(HudFonts.Bold, 16f);
+    private readonly SKFont _speedFont = new(HudFonts.Stencil, 94f);
+    private readonly SKFont _rpmFont = new(HudFonts.Stencil, 44f);
+    private readonly SKFont _gearFont = new(HudFonts.Stencil, 42f);
+    private readonly SKFont _gearLabelFont = new(HudFonts.Medium, 14f);
+    private readonly SKFont _drsFont = new(HudFonts.Bold, 16f);
+
     public string Name => "F1经典";
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
-        using var labelFont = new SKFont(HudFonts.Medium, 11f);
-        using var unitFont = new SKFont(HudFonts.Medium, 14f);
-        using var smallFont = new SKFont(HudFonts.Medium, 12f);
-        using var arcLabelFont = new SKFont(HudFonts.Bold, 16f);
-        using var speedFont = new SKFont(HudFonts.Stencil, 94f);
-        using var rpmFont = new SKFont(HudFonts.Stencil, 44f);
-        using var gearFont = new SKFont(HudFonts.Stencil, 42f);
-        using var gearLabelFont = new SKFont(HudFonts.Medium, 14f);
-        using var drsFont = new SKFont(HudFonts.Bold, 16f);
+        var labelFont = _labelFont;
+        var unitFont = _unitFont;
+        var smallFont = _smallFont;
+        var arcLabelFont = _arcLabelFont;
+        var speedFont = _speedFont;
+        var rpmFont = _rpmFont;
+        var gearFont = _gearFont;
+        var gearLabelFont = _gearLabelFont;
+        var drsFont = _drsFont;
 
         var mph = frame.SpeedUnit.Equals("MPH", StringComparison.OrdinalIgnoreCase);
         var maxSpeed = mph ? 220f : 350f;
