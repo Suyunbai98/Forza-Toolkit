@@ -32,6 +32,20 @@ public sealed class HudService
 
     private HudFrame _lastFrame;
     private bool _hasFrame;
+
+    private GForceWindow? _gWindow;
+    private SKBitmap? _gBitmap;
+    private WriteableBitmap? _gWriteable;
+    private int _gPixelWidth;
+    private int _gPixelHeight;
+    private readonly GForceRenderer _gRenderer = new();
+    private GForceFrame _gLastFrame;
+    private bool _gHasFrame;
+    private float _gLat;
+    private float _gLon;
+    private float _gPeakLat;
+    private float _gPeakLon;
+    private bool _loopAttached;
     private float _smoothedRpm;
     private float _smoothedThrottle;
     private float _smoothedBrake;
@@ -58,6 +72,12 @@ public sealed class HudService
 
     public bool IsRunning => _window is not null;
 
+    public bool IsGForceRunning => _gWindow is not null;
+
+    public bool IsAnyRunning => IsRunning || IsGForceRunning;
+
+    public GForceWindow? GForceWindow => _gWindow;
+
     public string? LastError { get; private set; }
 
     public double LastRenderMs { get; private set; }
@@ -65,6 +85,7 @@ public sealed class HudService
     public void AutoStart()
     {
         if (Settings.Enabled) Start();
+        if (Settings.GForce.Enabled) StartGForce();
     }
 
     public bool Start()
@@ -74,21 +95,7 @@ public sealed class HudService
         SettingsStore.Load();
         LastError = null;
 
-        TelemetryListener listener;
-        try
-        {
-            listener = CreateListener();
-        }
-        catch (Exception ex)
-        {
-            LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
-            return false;
-        }
-
-        _listener = listener;
-        _catalog = TryLoadCatalog();
-        _drs.Reset();
-        _lastCarId = 0;
+        if (!EnsureListener()) return false;
 
         var window = new HudWindow(Settings);
         window.ToggleHotkeyPressed += OnToggleHotkey;
@@ -99,13 +106,7 @@ public sealed class HudService
         window.Show();
         window.EnsureTopmost();
 
-        _frameIntervalMs = (int)Math.Round(1000.0 / Settings.ClampedFps);
-        _lastFrameTimestamp = 0;
-        CompositionTarget.Rendering += OnCompositionRendering;
-
-        _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
-        _topmostTimer.Tick += (_, _) => _window?.EnsureTopmost();
-        _topmostTimer.Start();
+        EnsureLoop();
 
         StateChanged?.Invoke();
         return true;
@@ -113,20 +114,12 @@ public sealed class HudService
 
     public void Stop()
     {
-        CompositionTarget.Rendering -= OnCompositionRendering;
-
-        _topmostTimer?.Stop();
-        _topmostTimer = null;
-
         if (_window is not null)
         {
             _window.PositionChanged -= SavePosition;
             _window.Close();
             _window = null;
         }
-
-        _listener?.Dispose();
-        _listener = null;
 
         _bitmap?.Dispose();
         _bitmap = null;
@@ -135,12 +128,57 @@ public sealed class HudService
         _pixelHeight = 0;
         _hasFrame = false;
 
+        StopInfrastructureIfIdle();
+        StateChanged?.Invoke();
+    }
+
+    public bool StartGForce()
+    {
+        if (IsGForceRunning) return false;
+
+        LastError = null;
+        if (!EnsureListener()) return false;
+
+        var settings = Settings.GForce;
+        var window = new GForceWindow(settings);
+        window.PositionChanged += SaveGForcePosition;
+
+        _gWindow = window;
+        _gPeakLat = 0;
+        _gPeakLon = 0;
+        _gHasFrame = false;
+        _gRenderer.ResetTrail();
+        window.Show();
+        window.EnsureTopmost();
+
+        EnsureLoop();
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void StopGForce()
+    {
+        if (_gWindow is not null)
+        {
+            _gWindow.PositionChanged -= SaveGForcePosition;
+            _gWindow.Close();
+            _gWindow = null;
+        }
+
+        _gBitmap?.Dispose();
+        _gBitmap = null;
+        _gWriteable = null;
+        _gPixelWidth = 0;
+        _gPixelHeight = 0;
+        _gHasFrame = false;
+
+        StopInfrastructureIfIdle();
         StateChanged?.Invoke();
     }
 
     public void ApplySettings()
     {
-        if (_window is null) return;
+        if (!IsAnyRunning) return;
 
         var addressChanged = _listener is not null &&
                              (!_listener.Address.Equals(ParseAddress()) || _listener.Port != Settings.Port);
@@ -162,9 +200,12 @@ public sealed class HudService
 
         _frameIntervalMs = (int)Math.Round(1000.0 / Settings.ClampedFps);
 
-        _window.ApplySettings();
-        _window.RebindHotkeys();
-        _window.EnsureTopmost();
+        _window?.ApplySettings();
+        _window?.RebindHotkeys();
+        _window?.EnsureTopmost();
+        _gWindow?.ApplySettings();
+        _gWindow?.EnsureTopmost();
+        _gRenderer.ResetTrail();
         StateChanged?.Invoke();
     }
 
@@ -193,6 +234,81 @@ public sealed class HudService
         Settings.Current.X = _window.Left;
         Settings.Current.Y = _window.Top;
         SettingsStore.Save();
+    }
+
+    public void ToggleGForceEditing()
+    {
+        _gWindow?.SetEditing(!_gWindow.IsEditing);
+    }
+
+    public void ResetGForcePosition()
+    {
+        _gWindow?.ResetPosition();
+        SaveGForcePosition();
+    }
+
+    public void SaveGForcePosition()
+    {
+        if (_gWindow is null) return;
+
+        Settings.GForce.X = _gWindow.Left;
+        Settings.GForce.Y = _gWindow.Top;
+        SettingsStore.Save();
+    }
+
+    private bool EnsureListener()
+    {
+        if (_listener is not null) return true;
+
+        try
+        {
+            _listener = CreateListener();
+            _catalog = TryLoadCatalog();
+            _drs.Reset();
+            _lastCarId = 0;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _listener = null;
+            LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
+            return false;
+        }
+    }
+
+    private void EnsureLoop()
+    {
+        if (_loopAttached) return;
+
+        _frameIntervalMs = (int)Math.Round(1000.0 / Settings.ClampedFps);
+        _lastFrameTimestamp = 0;
+        CompositionTarget.Rendering += OnCompositionRendering;
+
+        _topmostTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+        _topmostTimer.Tick += (_, _) =>
+        {
+            _window?.EnsureTopmost();
+            _gWindow?.EnsureTopmost();
+        };
+        _topmostTimer.Start();
+        _loopAttached = true;
+    }
+
+    private void StopInfrastructureIfIdle()
+    {
+        if (IsAnyRunning) return;
+
+        if (_loopAttached)
+        {
+            CompositionTarget.Rendering -= OnCompositionRendering;
+            _loopAttached = false;
+        }
+
+        _topmostTimer?.Stop();
+        _topmostTimer = null;
+
+        _listener?.Dispose();
+        _listener = null;
     }
 
     private static CarCatalog? TryLoadCatalog()
@@ -233,6 +349,7 @@ public sealed class HudService
 
         _lastFrameTimestamp = now;
         Tick();
+        TickGForce();
     }
 
     private void OnToggleHotkey()
@@ -376,6 +493,74 @@ public sealed class HudService
         _lastFrame = frame;
         _hasFrame = true;
         Render(frame);
+    }
+
+    private void TickGForce()
+    {
+        if (_gWindow is null || _listener is null || !_gWindow.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+
+        if (!show)
+        {
+            if (_gWindow.Opacity > 0) _gWindow.Opacity = 0;
+            return;
+        }
+
+        if (_gWindow.Opacity <= 0) _gWindow.Opacity = Settings.GForce.ClampedOpacity;
+
+        var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
+        var longitudinal = hasData ? packet.AccelerationZ / 9.80665f : 0f;
+
+        _gLat += (lateral - _gLat) * 0.35f;
+        _gLon += (longitudinal - _gLon) * 0.35f;
+        _gPeakLat = MathF.Max(_gPeakLat, MathF.Abs(lateral));
+        _gPeakLon = MathF.Max(_gPeakLon, MathF.Abs(longitudinal));
+
+        var frame = new GForceFrame(_gLat, _gLon, _gPeakLat, _gPeakLon);
+        if (_gHasFrame && frame.Equals(_gLastFrame)) return;
+
+        _gLastFrame = frame;
+        _gHasFrame = true;
+        RenderGForce(frame);
+    }
+
+    private void RenderGForce(in GForceFrame frame)
+    {
+        if (_gWindow is null) return;
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var settings = Settings.GForce;
+
+        var dpi = VisualTreeHelper.GetDpi(_gWindow);
+        var width = Math.Max(1, (int)Math.Round(GForceRenderer.DesignWidth * settings.ClampedScale * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Round(GForceRenderer.DesignHeight * settings.ClampedScale * dpi.DpiScaleY));
+
+        if (_gBitmap is null || _gPixelWidth != width || _gPixelHeight != height)
+        {
+            _gBitmap?.Dispose();
+            _gBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            _gWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _gPixelWidth = width;
+            _gPixelHeight = height;
+        }
+
+        using (var canvas = new SKCanvas(_gBitmap))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(width / GForceRenderer.DesignWidth, height / GForceRenderer.DesignHeight);
+            _gRenderer.Render(canvas, frame.Lateral, frame.Longitudinal, frame.PeakLateral, frame.PeakLongitudinal,
+                settings.Color, settings.TrailEnabled, settings.ClampedTrailSeconds, (float)settings.ClampedBackdrop);
+        }
+
+        _gWriteable!.WritePixels(new Int32Rect(0, 0, width, height),
+            _gBitmap.GetPixels(), _gBitmap.RowBytes * height, _gBitmap.RowBytes);
+
+        _gWindow.SetFrame(_gWriteable);
+        LastRenderMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
     private void Render(in HudFrame frame)

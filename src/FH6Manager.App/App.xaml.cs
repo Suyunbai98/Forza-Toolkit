@@ -17,7 +17,10 @@ public partial class App : Application
     public static string? ViewerScreenshotPath { get; private set; }
     public static double? ZoomOverride { get; private set; }
     public static bool StartHud { get; private set; }
+    public static bool StartGForce { get; private set; }
+    public static bool ScrollToBottom { get; private set; }
     public static string? HudScreenshotPath { get; private set; }
+    public static string? HudGForceScreenshotPath { get; private set; }
     public static string? PresetOverride { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -38,7 +41,10 @@ public partial class App : Application
                 case "--screenshot-viewer": if (i + 1 < e.Args.Length) ViewerScreenshotPath = e.Args[i + 1]; break;
                 case "--zoom": if (i + 1 < e.Args.Length && double.TryParse(e.Args[i + 1], out var zoom)) ZoomOverride = zoom; break;
                 case "--hud": StartHud = true; break;
+                case "--gforce": StartGForce = true; break;
+                case "--scroll-bottom": ScrollToBottom = true; break;
                 case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
+                case "--screenshot-gforce": if (i + 1 < e.Args.Length) HudGForceScreenshotPath = e.Args[i + 1]; break;
                 case "--preset": if (i + 1 < e.Args.Length) PresetOverride = e.Args[i + 1]; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }

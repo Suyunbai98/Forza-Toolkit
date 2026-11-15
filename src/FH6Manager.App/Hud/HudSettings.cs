@@ -17,6 +17,8 @@ public sealed class HudSettings
     /// <summary>按预设 ID 保存的显示设置。</summary>
     public Dictionary<string, HudPresetSettings> Presets { get; set; } = new();
 
+    public GForceSettings GForce { get; set; } = new();
+
     // 旧版本共享字段，仅用于迁移
     public double X { get; set; } = double.NaN;
     public double Y { get; set; } = double.NaN;

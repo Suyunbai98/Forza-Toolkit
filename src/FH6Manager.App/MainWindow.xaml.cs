@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using FH6Manager.App.Hud;
@@ -42,6 +43,17 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
 
+            if (!string.IsNullOrWhiteSpace(App.HudGForceScreenshotPath))
+            {
+                HudService.Instance.StartGForce();
+                await Task.Delay(1500);
+                if (HudService.Instance.GForceWindow is { } gWindow)
+                    CaptureWindow(gWindow, App.HudGForceScreenshotPath!);
+                HudService.Instance.StopGForce();
+                Application.Current.Shutdown();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.HudScreenshotPath))
             {
                 HudService.Instance.Start();
@@ -53,6 +65,7 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (App.StartGForce) HudService.Instance.StartGForce();
             if (App.StartHud) HudService.Instance.Start();
             else HudService.Instance.AutoStart();
 
@@ -104,9 +117,28 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (App.ScrollToBottom)
+            {
+                if (FindChild<Views.TelemetryView>(this) is { } tv && FindChild<ScrollViewer>(tv) is { } sv)
+                    sv.ScrollToEnd();
+                await Task.Delay(400);
+            }
+
             if (!string.IsNullOrWhiteSpace(App.ScreenshotPath))
                 await CaptureAndExitAsync(App.ScreenshotPath!);
         };
+    }
+
+    private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) return match;
+            if (FindChild<T>(child) is { } nested) return nested;
+        }
+
+        return null;
     }
 
     private async Task ShowImportScreenshotAsync(string zip, string png)

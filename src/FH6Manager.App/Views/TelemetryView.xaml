@@ -160,11 +160,116 @@
                  Margin="0,12,0,0"/>
       <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
               CornerRadius="12" Padding="18" Margin="0,10,0,0">
-        <StackPanel>
-          <TextBlock Text="副 HUD（开发中）" Foreground="{DynamicResource TextMuted}" FontSize="13"/>
-          <TextBlock Text="后续会以卡片形式提供轮胎、G 值、计时等扩展信息，由玩家选择显示。"
-                     Foreground="{DynamicResource TextFaint}" FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap"/>
-        </StackPanel>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0">
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="6" HorizontalAlignment="Left">
+              <Image x:Name="GForcePreviewImage" Width="180" Height="237" Stretch="Uniform"/>
+            </Border>
+            <TextBlock x:Name="GForceStatusText" Text="未启动" Foreground="{DynamicResource TextMuted}"
+                       FontSize="11" Margin="2,8,0,0"/>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Margin="20,0,0,0">
+            <Grid>
+              <TextBlock Text="G 值表" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
+                         VerticalAlignment="Center"/>
+              <Button x:Name="GForceToggleButton" Content="启动 G 值表"
+                      HorizontalAlignment="Right" Click="OnGForceToggleClick" Padding="12,4"/>
+            </Grid>
+
+            <Grid Margin="0,14,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="150"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="颜色" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <ComboBox x:Name="GForceColorBox" Grid.Column="1" Margin="10,0,0,0" Height="28"
+                        SelectionChanged="OnGForceColorChanged">
+                <ComboBoxItem Content="绿色" Tag="#34D399"/>
+                <ComboBoxItem Content="青色" Tag="#22D3EE"/>
+                <ComboBoxItem Content="琥珀" Tag="#FFB020"/>
+                <ComboBoxItem Content="红色" Tag="#FF5A6E"/>
+                <ComboBoxItem Content="白色" Tag="#E9EDF5"/>
+                <ComboBoxItem Content="紫色" Tag="#A78BFA"/>
+              </ComboBox>
+              <TextBlock Text="自定义" Grid.Column="2" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="14,0,0,0" VerticalAlignment="Center"/>
+              <TextBox x:Name="GForceColorHex" Grid.Column="3" Margin="10,0,0,0" Height="28"
+                       KeyDown="OnGForceColorHexKeyDown" LostFocus="OnGForceColorHexLostFocus"/>
+            </Grid>
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="90"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="轨迹" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <CheckBox x:Name="GForceTrailBox" Grid.Column="1" Margin="10,0,0,0" VerticalAlignment="Center"
+                        Checked="OnGForceTrailChanged" Unchecked="OnGForceTrailChanged"/>
+              <TextBlock Text="时长" Grid.Column="2" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="18,0,0,0" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="GForceTrailSlider" Width="140" Minimum="0.2" Maximum="3.0"
+                        ValueChanged="OnGForceTrailSecondsChanged"/>
+                <TextBlock x:Name="GForceTrailText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="GForceScaleSlider" Width="140" Minimum="0.5" Maximum="2.0"
+                        ValueChanged="OnGForceScaleChanged"/>
+                <TextBlock x:Name="GForceScaleText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <TextBlock Text="底板" Grid.Column="2" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="14,0,0,0" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="GForceBackdropSlider" Width="140" Minimum="0" Maximum="1"
+                        ValueChanged="OnGForceBackdropChanged"/>
+                <TextBlock x:Name="GForceBackdropText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="透明度" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="GForceOpacitySlider" Width="140" Minimum="0.4" Maximum="1.0"
+                        ValueChanged="OnGForceOpacityChanged"/>
+                <TextBlock x:Name="GForceOpacityText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <Button x:Name="GForceResetButton" Grid.Column="2" Content="重置位置"
+                      Padding="10,4" Margin="14,0,0,0" Click="OnGForceResetClick"/>
+              <Button x:Name="GForceEditButton" Grid.Column="3" Content="编辑位置"
+                      Padding="10,4" Margin="8,0,0,0" Click="OnGForceEditClick"/>
+            </Grid>
+          </StackPanel>
+        </Grid>
       </Border>
     </StackPanel>
   </ScrollViewer>
