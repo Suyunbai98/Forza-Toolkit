@@ -25,7 +25,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private static readonly SKColor Blue = SKColor.Parse("#2E6BFF");
     private static readonly SKColor Green = SKColor.Parse("#22C55E");
     private static readonly SKColor Red = SKColor.Parse("#FF4D4F");
-    private static readonly SKColor Track = SKColor.Parse("#1B2130");
+    private static readonly SKColor Track = SKColor.Parse("#050505");
     private static readonly SKColor Panel = SKColor.Parse("#0A0D14");
 
     private readonly SKPaint _arc = new()
@@ -63,6 +63,8 @@ public sealed class F1ClassicRenderer : IHudRenderer
         var gearFont = _gearFont;
         var gearLabelFont = _gearLabelFont;
         var drsFont = _drsFont;
+
+        DrawBackplate(canvas, backdropOpacity);
 
         var mph = frame.SpeedUnit.Equals("MPH", StringComparison.OrdinalIgnoreCase);
         var maxSpeed = mph ? 220f : 350f;
@@ -132,6 +134,15 @@ public sealed class F1ClassicRenderer : IHudRenderer
         canvas.DrawArc(rect, start, sweep, false, _arc);
     }
 
+    private void DrawBackplate(SKCanvas canvas, float backdropOpacity)
+    {
+        var alpha = (byte)Math.Clamp(backdropOpacity * 255f, 0f, 255f);
+        if (alpha <= 2) return;
+
+        _fill.Color = new SKColor(5, 7, 12, alpha);
+        canvas.DrawCircle(CenterX, CenterY, SpeedRadius + 15f, _fill);
+    }
+
     private void DrawSpeedLabels(SKCanvas canvas, SKFont font, bool mph, float ratio)
     {
         var max = mph ? 220 : 350;
@@ -150,8 +161,10 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
     private void DrawCurvedText(SKCanvas canvas, string text, float radius, float centerAngle, SKFont font, SKColor color)
     {
+        const float tracking = 1.6f;
+
         var widths = new float[text.Length];
-        var total = 0f;
+        var total = tracking * Math.Max(0, text.Length - 1);
         for (var i = 0; i < text.Length; i++)
         {
             widths[i] = font.MeasureText(text[i].ToString());
@@ -165,7 +178,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
         {
             var charAngle = angle + widths[i] / radius * 180f / MathF.PI / 2f;
             DrawCurvedTextAt(canvas, text[i].ToString(), radius, charAngle, font, color, widths[i]);
-            angle += widths[i] / radius * 180f / MathF.PI;
+            angle += (widths[i] + tracking) / radius * 180f / MathF.PI;
         }
     }
 
@@ -203,7 +216,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
         {
             _fill.Color = Green;
             canvas.DrawRoundRect(rect, 6, 6, _fill);
-            _text.Color = new SKColor(6, 17, 10);
+            _text.Color = SKColors.White;
         }
         else
         {
