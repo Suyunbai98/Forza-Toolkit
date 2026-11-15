@@ -275,9 +275,10 @@ public sealed class HudService
         var targetThrottle = hasData ? packet.Throttle / 255f : 0f;
         var targetBrake = hasData ? packet.Brake / 255f : 0f;
 
-        _smoothedRpm += (targetRpm - _smoothedRpm) * 0.35f;
-        _smoothedThrottle += (targetThrottle - _smoothedThrottle) * 0.35f;
-        _smoothedBrake += (targetBrake - _smoothedBrake) * 0.35f;
+        // 油门/刹车直接映射，避免输入滞后；转速做轻量平滑
+        _smoothedThrottle = targetThrottle;
+        _smoothedBrake = targetBrake;
+        _smoothedRpm += (targetRpm - _smoothedRpm) * 0.65f;
 
         if (hasData)
         {
