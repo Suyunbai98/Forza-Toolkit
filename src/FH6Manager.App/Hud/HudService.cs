@@ -601,7 +601,7 @@ public sealed class HudService
 
         var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
-        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
@@ -726,7 +726,7 @@ public sealed class HudService
         var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
         var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
-        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
@@ -761,7 +761,7 @@ public sealed class HudService
         var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
         var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
-        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
@@ -825,7 +825,7 @@ public sealed class HudService
         var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
         var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
-        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
