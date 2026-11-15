@@ -94,7 +94,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
         DrawCentered(canvas, frame.Rpm.ToString("0"), rpmFont, CenterX, 326, Text);
         DrawCentered(canvas, "RPM", smallFont, CenterX, 346, Muted);
 
-        DrawDrs(canvas, drsFont);
+        DrawDrs(canvas, drsFont, frame.DrsSupported, frame.DrsActive);
 
         // 档位：GEAR 对齐数字腰部，整体上抬
         var gearText = frame.Gear;
@@ -181,21 +181,34 @@ public sealed class F1ClassicRenderer : IHudRenderer
         canvas.DrawText(text, x - width / 2, baseline, font, _text);
     }
 
-    private void DrawDrs(SKCanvas canvas, SKFont font)
+    private void DrawDrs(SKCanvas canvas, SKFont font, bool supported, bool active)
     {
         const float width = 84f;
         const float height = 26f;
         var left = CenterX - width / 2;
         var top = 368f;
+        var rect = new SKRect(left, top, left + width, top + height);
 
-        _fill.Color = new SKColor(16, 20, 30, 255);
-        canvas.DrawRoundRect(new SKRect(left, top, left + width, top + height), 6, 6, _fill);
+        if (active)
+        {
+            _fill.Color = Green;
+            canvas.DrawRoundRect(rect, 6, 6, _fill);
+            _text.Color = new SKColor(6, 17, 10);
+        }
+        else
+        {
+            _fill.Color = new SKColor(16, 20, 30, 235);
+            canvas.DrawRoundRect(rect, 6, 6, _fill);
 
-        _arc.StrokeWidth = 1f;
-        _arc.Color = new SKColor(255, 255, 255, 40);
-        canvas.DrawRoundRect(new SKRect(left, top, left + width, top + height), 6, 6, _arc);
+            _arc.StrokeWidth = 1f;
+            _arc.Color = supported
+                ? new SKColor(255, 255, 255, 60)
+                : new SKColor(255, 255, 255, 20);
+            canvas.DrawRoundRect(rect, 6, 6, _arc);
 
-        _text.Color = Text;
+            _text.Color = supported ? Muted : new SKColor(78, 86, 104);
+        }
+
         var textWidth = font.MeasureText("DRS");
         canvas.DrawText("DRS", CenterX - textWidth / 2, top + height / 2 + 5, font, _text);
     }

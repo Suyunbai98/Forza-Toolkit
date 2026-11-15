@@ -5,6 +5,8 @@ using System.Windows.Media.Imaging;
 using System.Windows.Threading;
 using FH6Manager.App.Hud.Rendering;
 using FH6Manager.App.Services;
+using FH6Manager.Core.Cars;
+using FH6Manager.Core.Save;
 using FH6Manager.Core.Telemetry;
 using SkiaSharp;
 
@@ -37,6 +39,11 @@ public sealed class HudService
     private string _gear = "N";
     private bool _blink;
     private DateTime _lastBlinkAt;
+    private readonly DrsEvaluator _drs = new();
+    private CarCatalog? _catalog;
+    private int _lastCarId;
+    private long _lastTickTimestamp;
+    private DrsState _drsState;
 
     public event Action? StateChanged;
 
@@ -76,6 +83,9 @@ public sealed class HudService
         }
 
         _listener = listener;
+        _catalog = TryLoadCatalog();
+        _drs.Reset();
+        _lastCarId = 0;
 
         var window = new HudWindow(Settings);
         window.ToggleHotkeyPressed += OnToggleHotkey;
@@ -187,6 +197,18 @@ public sealed class HudService
         SettingsStore.Save();
     }
 
+    private static CarCatalog? TryLoadCatalog()
+    {
+        try
+        {
+            return CarCatalog.LoadDefault(GameTitle.FH6);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
     private TelemetryListener CreateListener()
     {
         var listener = new TelemetryListener(ParseAddress(), Settings.Port);
@@ -262,6 +284,35 @@ public sealed class HudService
             }
         }
 
+        var nowTs = System.Diagnostics.Stopwatch.GetTimestamp();
+        var delta = _lastTickTimestamp == 0
+            ? TimeSpan.Zero
+            : System.Diagnostics.Stopwatch.GetElapsedTime(_lastTickTimestamp, nowTs);
+        _lastTickTimestamp = nowTs;
+        if (delta > TimeSpan.FromMilliseconds(250)) delta = TimeSpan.FromMilliseconds(250);
+
+        if (hasData && racing)
+        {
+            if (packet.CarOrdinal != _lastCarId)
+            {
+                _lastCarId = packet.CarOrdinal;
+                _drs.Reset();
+            }
+
+            var entry = DrsCars.All.FirstOrDefault(c => c.CarId == packet.CarOrdinal);
+            var catalogName = _catalog is not null && _catalog.TryGet(packet.CarOrdinal, out var info)
+                ? info.Name
+                : null;
+
+            _drsState = _drs.Update(entry, catalogName, packet.Speed * 3.6f,
+                packet.Brake / 255f, packet.Throttle / 255f, delta);
+        }
+        else
+        {
+            _drs.Reset();
+            _drsState = default;
+        }
+
         var mph = Settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase);
         var speed = hasData ? packet.Speed * (mph ? 2.2369363f : 3.6f) : 0f;
 
@@ -304,7 +355,9 @@ public sealed class HudService
             redline,
             hasData && packet.Gear == 11,
             stale,
-            redline && _blink);
+            redline && _blink,
+            _drsState.Supported,
+            _drsState.Active);
 
         if (_hasFrame && frame.Equals(_lastFrame)) return;
 

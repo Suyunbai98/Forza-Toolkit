@@ -1,0 +1,22 @@
+[
+  {
+    "id": 3781,
+    "name": "Porsche 911 GT3 RS 23",
+    "thresholdKmh": 200
+  },
+  {
+    "id": 4232,
+    "name": "Porsche Cayman GT3 WTAC 05",
+    "thresholdKmh": 200
+  },
+  {
+    "id": 4270,
+    "name": "Ford Mustang GTD 25",
+    "thresholdKmh": 200
+  },
+  {
+    "id": 4118,
+    "name": "McLaren W1 25",
+    "thresholdKmh": 250
+  }
+]

@@ -24,7 +24,7 @@ internal static class HudPreview
                 0.82f, 0.18f, 0f, 0f,
                 412f, "kW", 612f, 1.27f,
                 true, speedUnit,
-                false, false, false, false);
+                false, false, false, false, true, true);
 
             preset.Renderer.Render(canvas, frame, backdropOpacity);
         }

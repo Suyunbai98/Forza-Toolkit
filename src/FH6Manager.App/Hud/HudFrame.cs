@@ -19,4 +19,6 @@ public readonly record struct HudFrame(
     bool Redline,
     bool Shifting,
     bool Stale,
-    bool Blink);
+    bool Blink,
+    bool DrsSupported,
+    bool DrsActive);
