@@ -93,6 +93,7 @@ public partial class MainWindow : Window
                 return;
             }
 
+            if (App.PreviewMode) HudService.Instance.TogglePreview();
             if (App.StartHud || App.StartGForce) HudService.Instance.Start();
             else HudService.Instance.AutoStart();
             if (App.StartGForce)

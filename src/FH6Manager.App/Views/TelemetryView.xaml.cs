@@ -70,22 +70,6 @@ public partial class TelemetryView : UserControl
     {
         var service = HudService.Instance;
         var settings = service.Settings;
-        var unit = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? "MPH" : "KM/H";
-        var backdrop = (float)settings.Current.BackdropOpacity;
-
-        var current = service.Preset;
-        var previewScale = 420.0 / Math.Max(current.DesignSize.Width, current.DesignSize.Height);
-        EffectPreviewImage.Width = current.DesignSize.Width * previewScale;
-        EffectPreviewImage.Height = current.DesignSize.Height * previewScale;
-        EffectPreviewImage.Source = HudPreview.Render(current, previewScale, unit, backdrop);
-
-        var classic = HudPreset.Get("racing-classic");
-        var detailed = HudPreset.Get("detailed-info");
-        var f1 = HudPreset.Get("f1-classic");
-        PresetClassicImage.Source = HudPreview.Render(classic, 360.0 / classic.DesignSize.Width, unit, backdrop);
-        PresetDetailedImage.Source = HudPreview.Render(detailed, 360.0 / detailed.DesignSize.Width, unit, backdrop);
-        PresetF1Image.Source = HudPreview.Render(f1, 360.0 / f1.DesignSize.Width, unit, backdrop);
-
         UpdatePresetSelection();
     }
 
@@ -585,6 +569,18 @@ public partial class TelemetryView : UserControl
         UpdateStatus();
     }
 
+    private void OnPreviewClick(object sender, RoutedEventArgs e)
+    {
+        if (!HudService.Instance.TogglePreview())
+        {
+            MessageBox.Show(Window.GetWindow(this)!, HudService.Instance.LastError ?? "无法进入预览模式", "预览",
+                MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+
+        RefreshAll();
+        UpdateStatus();
+    }
+
     private void OnToggleHudClick(object sender, RoutedEventArgs e)
     {
         if (HudService.Instance.IsRunning)
@@ -596,7 +592,7 @@ public partial class TelemetryView : UserControl
         {
             if (HudService.Instance.Start()) HudService.Instance.Settings.Enabled = true;
             else
-                MessageBox.Show(Window.GetWindow(this)!, HudService.Instance.LastError ?? "启动失败", "HUD",
+                MessageBox.Show(Window.GetWindow(this)!, HudService.Instance.LastError ?? "启动失败", "仪表盘",
                     MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
@@ -639,8 +635,9 @@ public partial class TelemetryView : UserControl
         var service = HudService.Instance;
         var running = service.IsRunning;
 
-        ToggleButton.Content = running ? "停止 HUD" : "启动 HUD";
-        StatusText.Text = running ? "运行中" : "未启动";
+        ToggleButton.Content = running ? "停止仪表盘" : "启动仪表盘";
+        PreviewButton.Content = service.IsPreviewMode ? "退出预览" : "预览模式";
+        StatusText.Text = service.IsPreviewMode ? "预览中 · 拖动定位请按 F9" : (running ? "运行中" : "未启动");
         StatusDot.Fill = running ? (Brush)FindResource("Accent") : (Brush)FindResource("TextGhost");
 
         var settings = service.Settings;

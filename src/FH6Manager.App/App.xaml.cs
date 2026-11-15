@@ -19,6 +19,7 @@ public partial class App : Application
     public static bool StartHud { get; private set; }
     public static bool StartGForce { get; private set; }
     public static bool ScrollToBottom { get; private set; }
+    public static bool PreviewMode { get; private set; }
     public static string? HudScreenshotPath { get; private set; }
     public static string? HudGForceScreenshotPath { get; private set; }
     public static string? HudTireScreenshotPath { get; private set; }
@@ -45,6 +46,7 @@ public partial class App : Application
                 case "--hud": StartHud = true; break;
                 case "--gforce": StartGForce = true; break;
                 case "--scroll-bottom": ScrollToBottom = true; break;
+                case "--preview": PreviewMode = true; break;
                 case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-gforce": if (i + 1 < e.Args.Length) HudGForceScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-tire": if (i + 1 < e.Args.Length) HudTireScreenshotPath = e.Args[i + 1]; break;

@@ -1,12 +1,12 @@
-# FH6 Manager V0.9.3
+# FH6 工具箱 V0.9.3
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V0.9.3**（HUD 三预设 · 涂装/调校/备份）
+当前版本：**V0.9.3**（仪表盘三预设 · 更多车辆信息 · 涂装/调校/备份）
 
 ## 启动
 
-- 桌面快捷方式：**FH6 Manager V0.1**
+- 桌面快捷方式：**FH6 工具箱 V0.9.3**
 - 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-0.9.3\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 

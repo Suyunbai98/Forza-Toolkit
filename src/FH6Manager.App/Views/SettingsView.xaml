@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
   <ScrollViewer VerticalScrollBarVisibility="Auto">
-    <StackPanel Margin="28,20,28,28" MaxWidth="900" HorizontalAlignment="Left">
+    <StackPanel Margin="28,20,28,28" MaxWidth="900" HorizontalAlignment="Center">
 
       <!-- 外观 -->
       <TextBlock Text="外观" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"/>
@@ -79,7 +79,7 @@
       </Border>
 
       <!-- HUD 悬浮窗 -->
-      <TextBlock Text="HUD 悬浮窗" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+      <TextBlock Text="仪表盘悬浮窗" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
                  Margin="0,24,0,0"/>
       <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
               CornerRadius="12" Padding="18" Margin="0,10,0,0">
@@ -92,11 +92,11 @@
             </Grid.ColumnDefinitions>
             <TextBlock Text="IP 地址" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
             <StackPanel Grid.Column="1" Orientation="Horizontal">
-              <TextBox x:Name="HudIpBox" Width="150" Height="30" VerticalContentAlignment="Center"
+              <TextBox x:Name="HudIpBox" Width="150" Height="36" VerticalContentAlignment="Center"
                        LostFocus="OnHudTextChanged"/>
               <TextBlock Text="端口" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"
                          Margin="18,0,8,0"/>
-              <TextBox x:Name="HudPortBox" Width="80" Height="30" HorizontalContentAlignment="Center"
+              <TextBox x:Name="HudPortBox" Width="80" Height="36" HorizontalContentAlignment="Center"
                        VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
             </StackPanel>
             <TextBlock Grid.Column="2" Text="（游戏 Data Out 填入相同 IP / 端口）"
@@ -167,15 +167,15 @@
             <StackPanel Grid.Column="1" Orientation="Horizontal">
               <TextBlock Text="显示/隐藏" Foreground="{DynamicResource TextFaint}" FontSize="12"
                          VerticalAlignment="Center" Margin="0,0,6,0"/>
-              <TextBox x:Name="HudToggleKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
+              <TextBox x:Name="HudToggleKeyBox" Width="64" Height="36" HorizontalContentAlignment="Center"
                        VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
               <TextBlock Text="编辑模式" Foreground="{DynamicResource TextFaint}" FontSize="12"
                          VerticalAlignment="Center" Margin="18,0,6,0"/>
-              <TextBox x:Name="HudEditKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
+              <TextBox x:Name="HudEditKeyBox" Width="64" Height="36" HorizontalContentAlignment="Center"
                        VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
               <TextBlock Text="G 复位" Foreground="{DynamicResource TextFaint}" FontSize="12"
                          VerticalAlignment="Center" Margin="18,0,6,0"/>
-              <TextBox x:Name="HudGForceResetKeyBox" Width="64" Height="30" HorizontalContentAlignment="Center"
+              <TextBox x:Name="HudGForceResetKeyBox" Width="64" Height="36" HorizontalContentAlignment="Center"
                        VerticalContentAlignment="Center" LostFocus="OnHudTextChanged"/>
             </StackPanel>
             <StackPanel Grid.Column="2" Orientation="Horizontal">

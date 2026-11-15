@@ -89,6 +89,10 @@ public sealed class HudService
 
     public bool IsRunning => _window is not null;
 
+    public bool IsPreviewMode { get; private set; }
+
+    private bool _previewWasRunning;
+
     public bool IsGForceRunning => _gWindow is not null;
 
     public bool IsTireRunning => _tireWindow is not null;
@@ -143,6 +147,8 @@ public sealed class HudService
 
     public void Stop()
     {
+        IsPreviewMode = false;
+
         if (_window is not null)
         {
             _window.PositionChanged -= SavePosition;
@@ -337,6 +343,34 @@ public sealed class HudService
         _gPixelWidth = 0;
         _gPixelHeight = 0;
         _gHasFrame = false;
+        StateChanged?.Invoke();
+    }
+
+    public bool TogglePreview()
+    {
+        if (IsPreviewMode)
+        {
+            ExitPreview();
+            return true;
+        }
+
+        _previewWasRunning = IsRunning;
+
+        if (!IsRunning && !Start()) return false;
+
+        IsPreviewMode = true;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void ExitPreview()
+    {
+        if (!IsPreviewMode) return;
+
+        IsPreviewMode = false;
+
+        if (!_previewWasRunning) Stop();
+
         StateChanged?.Invoke();
     }
 
