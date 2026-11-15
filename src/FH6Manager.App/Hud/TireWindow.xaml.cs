@@ -125,7 +125,7 @@ public partial class TireWindow : Window
 
         if (double.IsNaN(_settings.X) || double.IsNaN(_settings.Y))
         {
-            Left = area.Left + 24;
+            Left = area.Left + 264;
             Top = area.Bottom - Height - 24;
         }
         else

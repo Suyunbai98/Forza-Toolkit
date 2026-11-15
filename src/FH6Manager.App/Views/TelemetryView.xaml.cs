@@ -20,6 +20,7 @@ public partial class TelemetryView : UserControl
     private bool _loading;
     private bool _gLoading;
     private bool _tLoading;
+    private bool _sLoading;
 
     public TelemetryView()
     {
@@ -45,6 +46,7 @@ public partial class TelemetryView : UserControl
         RefreshPreviews();
         RefreshGForce();
         RefreshTire();
+        RefreshSuspension();
         UpdateStatus();
     }
 
@@ -201,6 +203,116 @@ public partial class TelemetryView : UserControl
 
         if (TirePreviewImage is not null)
             TirePreviewImage.Source = RenderTirePreview(settings);
+    }
+
+    private void RefreshSuspension()
+    {
+        var service = HudService.Instance;
+        var settings = service.Settings.Suspension;
+
+        _sLoading = true;
+
+        if (SuspensionEnabledBox is not null) SuspensionEnabledBox.IsChecked = settings.Enabled;
+
+        if (SuspensionStatusText is not null)
+        {
+            SuspensionStatusText.Text = service.IsSuspensionRunning
+                ? (service.SuspensionWindow?.IsEditing == true ? "运行中 · 拖动定位" : "运行中")
+                : (service.IsRunning ? "已勾选，未显示" : "主 HUD 未启动");
+        }
+
+        if (SuspensionScaleSlider is not null)
+        {
+            SuspensionScaleSlider.Value = settings.ClampedScale;
+            SuspensionScaleText!.Text = $"{settings.ClampedScale * 100:0}%";
+        }
+
+        if (SuspensionBackdropSlider is not null)
+        {
+            SuspensionBackdropSlider.Value = settings.ClampedBackdrop;
+            SuspensionBackdropText!.Text = $"{settings.ClampedBackdrop * 100:0}%";
+        }
+
+        if (SuspensionOpacitySlider is not null)
+        {
+            SuspensionOpacitySlider.Value = settings.ClampedOpacity;
+            SuspensionOpacityText!.Text = $"{settings.ClampedOpacity * 100:0}%";
+        }
+
+        if (SuspensionHintText is not null) SuspensionHintText.Text = "F9 编辑位置";
+
+        _sLoading = false;
+
+        if (SuspensionPreviewImage is not null)
+            SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
+    }
+
+    private static ImageSource RenderSuspensionPreview(SuspensionSettings settings)
+    {
+        const int width = 190;
+        const int height = 160;
+
+        var renderer = new SuspensionRenderer();
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        renderer.Render(canvas, 0.55f, 0.53f, 0.78f, 0.77f, (float)settings.ClampedBackdrop);
+
+        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        writeable.WritePixels(new Int32Rect(0, 0, width, height),
+            bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
+        writeable.Freeze();
+        return writeable;
+    }
+
+    private void OnSuspensionEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_sLoading || SuspensionEnabledBox is null) return;
+
+        HudService.Instance.SetSuspensionEnabled(SuspensionEnabledBox.IsChecked == true);
+        RefreshSuspension();
+        UpdateStatus();
+    }
+
+    private void OnSuspensionScaleChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_sLoading || SuspensionScaleText is null) return;
+
+        var settings = HudService.Instance.Settings.Suspension;
+        settings.Scale = SuspensionScaleSlider.Value;
+        SuspensionScaleText.Text = $"{settings.ClampedScale * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
+    }
+
+    private void OnSuspensionBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_sLoading || SuspensionBackdropText is null) return;
+
+        var settings = HudService.Instance.Settings.Suspension;
+        settings.BackdropOpacity = SuspensionBackdropSlider.Value;
+        SuspensionBackdropText.Text = $"{settings.ClampedBackdrop * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
+    }
+
+    private void OnSuspensionOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_sLoading || SuspensionOpacityText is null) return;
+
+        var settings = HudService.Instance.Settings.Suspension;
+        settings.Opacity = SuspensionOpacitySlider.Value;
+        SuspensionOpacityText.Text = $"{settings.ClampedOpacity * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+    }
+
+    private void OnSuspensionResetClick(object sender, RoutedEventArgs e)
+    {
+        HudService.Instance.ResetSuspensionPosition();
+        SettingsStore.Save();
     }
 
     private static ImageSource RenderTirePreview(TireSettings settings)

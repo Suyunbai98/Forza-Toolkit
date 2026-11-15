@@ -33,6 +33,15 @@ public sealed class HudService
     private HudFrame _lastFrame;
     private bool _hasFrame;
 
+    private SuspensionWindow? _suspensionWindow;
+    private SKBitmap? _suspensionBitmap;
+    private WriteableBitmap? _suspensionWriteable;
+    private int _suspensionPixelWidth;
+    private int _suspensionPixelHeight;
+    private readonly SuspensionRenderer _suspensionRenderer = new();
+    private SuspensionFrame _suspensionLastFrame;
+    private bool _suspensionHasFrame;
+
     private TireWindow? _tireWindow;
     private SKBitmap? _tireBitmap;
     private WriteableBitmap? _tireWriteable;
@@ -84,9 +93,13 @@ public sealed class HudService
 
     public bool IsTireRunning => _tireWindow is not null;
 
+    public bool IsSuspensionRunning => _suspensionWindow is not null;
+
+    public SuspensionWindow? SuspensionWindow => _suspensionWindow;
+
     public TireWindow? TireWindow => _tireWindow;
 
-    public bool IsAnyRunning => IsRunning || IsGForceRunning || IsTireRunning;
+    public bool IsAnyRunning => IsRunning || IsGForceRunning || IsTireRunning || IsSuspensionRunning;
 
     public GForceWindow? GForceWindow => _gWindow;
 
@@ -122,6 +135,7 @@ public sealed class HudService
         EnsureLoop();
         if (Settings.GForce.Enabled) ShowGForceWindow();
         if (Settings.Tire.Enabled) ShowTireWindow();
+        if (Settings.Suspension.Enabled) ShowSuspensionWindow();
 
         StateChanged?.Invoke();
         return true;
@@ -140,6 +154,7 @@ public sealed class HudService
 
         CloseGForceWindow();
         CloseTireWindow();
+        CloseSuspensionWindow();
 
         _bitmap?.Dispose();
         _bitmap = null;
@@ -164,6 +179,66 @@ public sealed class HudService
         }
 
         StateChanged?.Invoke();
+    }
+
+    public void SetSuspensionEnabled(bool enabled)
+    {
+        Settings.Suspension.Enabled = enabled;
+        SettingsStore.Save();
+
+        if (IsRunning)
+        {
+            if (enabled) ShowSuspensionWindow();
+            else CloseSuspensionWindow();
+        }
+
+        StateChanged?.Invoke();
+    }
+
+    private void ShowSuspensionWindow()
+    {
+        if (_suspensionWindow is not null || !IsRunning) return;
+
+        var window = new SuspensionWindow(Settings.Suspension);
+        window.PositionChanged += SaveSuspensionPosition;
+
+        _suspensionWindow = window;
+        _suspensionHasFrame = false;
+        window.Show();
+        window.EnsureTopmost();
+        StateChanged?.Invoke();
+    }
+
+    private void CloseSuspensionWindow()
+    {
+        if (_suspensionWindow is null) return;
+
+        _suspensionWindow.PositionChanged -= SaveSuspensionPosition;
+        _suspensionWindow.Close();
+        _suspensionWindow = null;
+
+        _suspensionBitmap?.Dispose();
+        _suspensionBitmap = null;
+        _suspensionWriteable = null;
+        _suspensionPixelWidth = 0;
+        _suspensionPixelHeight = 0;
+        _suspensionHasFrame = false;
+        StateChanged?.Invoke();
+    }
+
+    public void SaveSuspensionPosition()
+    {
+        if (_suspensionWindow is null) return;
+
+        Settings.Suspension.X = _suspensionWindow.Left;
+        Settings.Suspension.Y = _suspensionWindow.Top;
+        SettingsStore.Save();
+    }
+
+    public void ResetSuspensionPosition()
+    {
+        _suspensionWindow?.ResetPosition();
+        SaveSuspensionPosition();
     }
 
     public void SetTireEnabled(bool enabled)
@@ -300,12 +375,17 @@ public sealed class HudService
 
             if (Settings.Tire.Enabled && _tireWindow is null) ShowTireWindow();
             else if (!Settings.Tire.Enabled && _tireWindow is not null) CloseTireWindow();
+
+            if (Settings.Suspension.Enabled && _suspensionWindow is null) ShowSuspensionWindow();
+            else if (!Settings.Suspension.Enabled && _suspensionWindow is not null) CloseSuspensionWindow();
         }
 
         _gWindow?.ApplySettings();
         _gWindow?.EnsureTopmost();
         _tireWindow?.ApplySettings();
         _tireWindow?.EnsureTopmost();
+        _suspensionWindow?.ApplySettings();
+        _suspensionWindow?.EnsureTopmost();
         _gRenderer.ResetTrail();
         StateChanged?.Invoke();
     }
@@ -452,6 +532,7 @@ public sealed class HudService
         Tick();
         TickGForce();
         TickTire();
+        TickSuspension();
     }
 
     private void OnToggleHotkey()
@@ -475,6 +556,7 @@ public sealed class HudService
     {
         _gWindow?.SetEditing(editing);
         _tireWindow?.SetEditing(editing);
+        _suspensionWindow?.SetEditing(editing);
     }
 
     private void Tick()
@@ -636,6 +718,70 @@ public sealed class HudService
         _gLastFrame = frame;
         _gHasFrame = true;
         RenderGForce(frame);
+    }
+
+    private void TickSuspension()
+    {
+        if (_suspensionWindow is null || _listener is null || !_suspensionWindow.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+
+        if (!show)
+        {
+            if (_suspensionWindow.Opacity > 0) _suspensionWindow.Opacity = 0;
+            return;
+        }
+
+        if (_suspensionWindow.Opacity <= 0) _suspensionWindow.Opacity = Settings.Suspension.ClampedOpacity;
+
+        var frame = new SuspensionFrame(
+            hasData ? Math.Clamp(packet.SuspensionTravelFrontLeft, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelFrontRight, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelRearLeft, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelRearRight, 0f, 1f) : 0f);
+
+        if (_suspensionHasFrame && frame.Equals(_suspensionLastFrame)) return;
+
+        _suspensionLastFrame = frame;
+        _suspensionHasFrame = true;
+        RenderSuspension(frame);
+    }
+
+    private void RenderSuspension(in SuspensionFrame frame)
+    {
+        if (_suspensionWindow is null) return;
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var settings = Settings.Suspension;
+        var dpi = VisualTreeHelper.GetDpi(_suspensionWindow);
+        var width = Math.Max(1, (int)Math.Round(SuspensionRenderer.DesignWidth * settings.ClampedScale * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Round(SuspensionRenderer.DesignHeight * settings.ClampedScale * dpi.DpiScaleY));
+
+        if (_suspensionBitmap is null || _suspensionPixelWidth != width || _suspensionPixelHeight != height)
+        {
+            _suspensionBitmap?.Dispose();
+            _suspensionBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            _suspensionWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _suspensionPixelWidth = width;
+            _suspensionPixelHeight = height;
+        }
+
+        using (var canvas = new SKCanvas(_suspensionBitmap))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(width / SuspensionRenderer.DesignWidth, height / SuspensionRenderer.DesignHeight);
+            _suspensionRenderer.Render(canvas, frame.FrontLeft, frame.FrontRight, frame.RearLeft, frame.RearRight,
+                (float)settings.ClampedBackdrop);
+        }
+
+        _suspensionWriteable!.WritePixels(new Int32Rect(0, 0, width, height),
+            _suspensionBitmap.GetPixels(), _suspensionBitmap.RowBytes * height, _suspensionBitmap.RowBytes);
+
+        _suspensionWindow.SetFrame(_suspensionWriteable);
+        LastRenderMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
     private void TickTire()

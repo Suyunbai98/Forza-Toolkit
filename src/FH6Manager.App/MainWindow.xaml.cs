@@ -43,6 +43,19 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
 
+            if (!string.IsNullOrWhiteSpace(App.HudSuspensionScreenshotPath))
+            {
+                HudService.Instance.Start();
+                HudService.Instance.Settings.Suspension.Enabled = true;
+                HudService.Instance.ApplySettings();
+                await Task.Delay(1500);
+                if (HudService.Instance.SuspensionWindow is { } suspensionWindow)
+                    CaptureWindow(suspensionWindow, App.HudSuspensionScreenshotPath!);
+                HudService.Instance.Stop();
+                Application.Current.Shutdown();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.HudTireScreenshotPath))
             {
                 HudService.Instance.Start();

@@ -20,6 +20,7 @@ public sealed class HudSettings
 
     public GForceSettings GForce { get; set; } = new();
     public TireSettings Tire { get; set; } = new();
+    public SuspensionSettings Suspension { get; set; } = new();
 
     // 旧版本共享字段，仅用于迁移
     public double X { get; set; } = double.NaN;

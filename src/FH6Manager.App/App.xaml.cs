@@ -22,6 +22,7 @@ public partial class App : Application
     public static string? HudScreenshotPath { get; private set; }
     public static string? HudGForceScreenshotPath { get; private set; }
     public static string? HudTireScreenshotPath { get; private set; }
+    public static string? HudSuspensionScreenshotPath { get; private set; }
     public static string? PresetOverride { get; private set; }
 
     protected override void OnStartup(StartupEventArgs e)
@@ -47,6 +48,7 @@ public partial class App : Application
                 case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-gforce": if (i + 1 < e.Args.Length) HudGForceScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-tire": if (i + 1 < e.Args.Length) HudTireScreenshotPath = e.Args[i + 1]; break;
+                case "--screenshot-susp": if (i + 1 < e.Args.Length) HudSuspensionScreenshotPath = e.Args[i + 1]; break;
                 case "--preset": if (i + 1 < e.Args.Length) PresetOverride = e.Args[i + 1]; break;
                 case "--screenshot-import": ImportScreenshotPath = e.Args[i + 1]; break;
             }
