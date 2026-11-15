@@ -21,6 +21,7 @@
   <ItemGroup>
     <None Include="../../data/car_ids.json" Link="data/car_ids.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../data/cars-gitee.json" Link="data/cars-gitee.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../data/drs-cars.json" Link="data/drs-cars.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Assets\Fonts\*.ttf" />

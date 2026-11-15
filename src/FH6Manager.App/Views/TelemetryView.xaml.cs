@@ -103,7 +103,10 @@ public partial class TelemetryView : UserControl
         }
 
         if (GForceEditButton is not null)
+        {
             GForceEditButton.Content = service.GForceWindow?.IsEditing == true ? "完成" : "编辑位置";
+            GForceEditButton.IsEnabled = service.IsGForceRunning;
+        }
 
         if (GForceColorHex is not null)
             GForceColorHex.Text = settings.Color;
