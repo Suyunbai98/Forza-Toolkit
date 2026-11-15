@@ -271,6 +271,91 @@
           </StackPanel>
         </Grid>
       </Border>
+
+      <!-- 四轮信息 -->
+      <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="18" Margin="0,12,0,0">
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="220"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column="0">
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="6" HorizontalAlignment="Left">
+              <Image x:Name="TirePreviewImage" Width="180" Height="188" Stretch="Uniform"/>
+            </Border>
+            <TextBlock x:Name="TireStatusText" Text="未启动" Foreground="{DynamicResource TextMuted}"
+                       FontSize="11" Margin="2,8,0,0"/>
+          </StackPanel>
+
+          <StackPanel Grid.Column="1" Margin="20,0,0,0">
+            <Grid>
+              <TextBlock Text="四轮信息" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
+                         VerticalAlignment="Center"/>
+              <CheckBox x:Name="TireEnabledBox" Content="显示四轮信息" HorizontalAlignment="Right"
+                        VerticalAlignment="Center" Checked="OnTireEnabledChanged" Unchecked="OnTireEnabledChanged"/>
+            </Grid>
+
+            <Grid Margin="0,14,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="90"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="单位" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <ComboBox x:Name="TireUnitBox" Grid.Column="1" Margin="10,0,0,0" Height="28"
+                        SelectionChanged="OnTireUnitChanged">
+                <ComboBoxItem Content="°C"/>
+                <ComboBoxItem Content="°F"/>
+              </ComboBox>
+              <TextBlock Text="缩放" Grid.Column="2" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="18,0,0,0" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="TireScaleSlider" Width="130" Minimum="0.5" Maximum="2.0"
+                        ValueChanged="OnTireScaleChanged"/>
+                <TextBlock x:Name="TireScaleText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <TextBlock Text="底板" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="TireBackdropSlider" Width="130" Minimum="0" Maximum="1"
+                        ValueChanged="OnTireBackdropChanged"/>
+                <TextBlock x:Name="TireBackdropText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+              <TextBlock Text="透明度" Grid.Column="2" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                         Margin="18,0,0,0" VerticalAlignment="Center"/>
+              <StackPanel Grid.Column="3" Orientation="Horizontal" Margin="10,0,0,0">
+                <Slider x:Name="TireOpacitySlider" Width="130" Minimum="0.4" Maximum="1.0"
+                        ValueChanged="OnTireOpacityChanged"/>
+                <TextBlock x:Name="TireOpacityText" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+              </StackPanel>
+            </Grid>
+
+            <Grid Margin="0,12,0,0">
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+              </Grid.ColumnDefinitions>
+              <Button x:Name="TireResetButton" Content="重置位置" Padding="10,4" Click="OnTireResetClick"/>
+              <TextBlock x:Name="TireHintText" Grid.Column="1" Foreground="{DynamicResource TextFaint}"
+                         FontSize="11" VerticalAlignment="Center" Margin="14,0,0,0"/>
+            </Grid>
+          </StackPanel>
+        </Grid>
+      </Border>
     </StackPanel>
   </ScrollViewer>
 </UserControl>

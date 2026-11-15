@@ -19,6 +19,7 @@ public partial class TelemetryView : UserControl
     private double _rate;
     private bool _loading;
     private bool _gLoading;
+    private bool _tLoading;
 
     public TelemetryView()
     {
@@ -43,6 +44,7 @@ public partial class TelemetryView : UserControl
         RefreshBackdrop();
         RefreshPreviews();
         RefreshGForce();
+        RefreshTire();
         UpdateStatus();
     }
 
@@ -154,6 +156,131 @@ public partial class TelemetryView : UserControl
 
         if (GForcePreviewImage is not null)
             GForcePreviewImage.Source = RenderGForcePreview(settings);
+    }
+
+    private void RefreshTire()
+    {
+        var service = HudService.Instance;
+        var settings = service.Settings.Tire;
+
+        _tLoading = true;
+
+        if (TireEnabledBox is not null) TireEnabledBox.IsChecked = settings.Enabled;
+
+        if (TireStatusText is not null)
+        {
+            TireStatusText.Text = service.IsTireRunning
+                ? (service.TireWindow?.IsEditing == true ? "运行中 · 拖动定位" : "运行中")
+                : (service.IsRunning ? "已勾选，未显示" : "主 HUD 未启动");
+        }
+
+        if (TireUnitBox is not null) TireUnitBox.SelectedIndex = settings.Unit.Equals("F", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+        if (TireScaleSlider is not null)
+        {
+            TireScaleSlider.Value = settings.ClampedScale;
+            TireScaleText!.Text = $"{settings.ClampedScale * 100:0}%";
+        }
+
+        if (TireBackdropSlider is not null)
+        {
+            TireBackdropSlider.Value = settings.ClampedBackdrop;
+            TireBackdropText!.Text = $"{settings.ClampedBackdrop * 100:0}%";
+        }
+
+        if (TireOpacitySlider is not null)
+        {
+            TireOpacitySlider.Value = settings.ClampedOpacity;
+            TireOpacityText!.Text = $"{settings.ClampedOpacity * 100:0}%";
+        }
+
+        if (TireHintText is not null)
+            TireHintText.Text = "F9 编辑位置";
+
+        _tLoading = false;
+
+        if (TirePreviewImage is not null)
+            TirePreviewImage.Source = RenderTirePreview(settings);
+    }
+
+    private static ImageSource RenderTirePreview(TireSettings settings)
+    {
+        const int width = 220;
+        const int height = 230;
+
+        var renderer = new TireInfoRenderer();
+        using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bitmap);
+        canvas.Clear(SKColors.Transparent);
+        renderer.Render(canvas, 82, 86, 74, 105, 0.42f, 0.42f, 0.39f, 0.39f,
+            settings.Unit, (float)settings.ClampedBackdrop);
+
+        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        writeable.WritePixels(new Int32Rect(0, 0, width, height),
+            bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
+        writeable.Freeze();
+        return writeable;
+    }
+
+    private void OnTireEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_tLoading || TireEnabledBox is null) return;
+
+        HudService.Instance.SetTireEnabled(TireEnabledBox.IsChecked == true);
+        RefreshTire();
+        UpdateStatus();
+    }
+
+    private void OnTireUnitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_tLoading || TireUnitBox is null) return;
+
+        var settings = HudService.Instance.Settings.Tire;
+        settings.Unit = TireUnitBox.SelectedIndex == 1 ? "F" : "C";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        RefreshTire();
+    }
+
+    private void OnTireScaleChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tLoading || TireScaleText is null) return;
+
+        var settings = HudService.Instance.Settings.Tire;
+        settings.Scale = TireScaleSlider.Value;
+        TireScaleText.Text = $"{settings.ClampedScale * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        TirePreviewImage.Source = RenderTirePreview(settings);
+    }
+
+    private void OnTireBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tLoading || TireBackdropText is null) return;
+
+        var settings = HudService.Instance.Settings.Tire;
+        settings.BackdropOpacity = TireBackdropSlider.Value;
+        TireBackdropText.Text = $"{settings.ClampedBackdrop * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+        TirePreviewImage.Source = RenderTirePreview(settings);
+    }
+
+    private void OnTireOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tLoading || TireOpacityText is null) return;
+
+        var settings = HudService.Instance.Settings.Tire;
+        settings.Opacity = TireOpacitySlider.Value;
+        TireOpacityText.Text = $"{settings.ClampedOpacity * 100:0}%";
+        SettingsStore.Save();
+        HudService.Instance.ApplySettings();
+    }
+
+    private void OnTireResetClick(object sender, RoutedEventArgs e)
+    {
+        HudService.Instance.ResetTirePosition();
+        SettingsStore.Save();
     }
 
     private static ImageSource RenderGForcePreview(GForceSettings settings)

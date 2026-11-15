@@ -33,6 +33,15 @@ public sealed class HudService
     private HudFrame _lastFrame;
     private bool _hasFrame;
 
+    private TireWindow? _tireWindow;
+    private SKBitmap? _tireBitmap;
+    private WriteableBitmap? _tireWriteable;
+    private int _tirePixelWidth;
+    private int _tirePixelHeight;
+    private readonly TireInfoRenderer _tireRenderer = new();
+    private TireFrame _tireLastFrame;
+    private bool _tireHasFrame;
+
     private GForceWindow? _gWindow;
     private SKBitmap? _gBitmap;
     private WriteableBitmap? _gWriteable;
@@ -73,7 +82,11 @@ public sealed class HudService
 
     public bool IsGForceRunning => _gWindow is not null;
 
-    public bool IsAnyRunning => IsRunning || IsGForceRunning;
+    public bool IsTireRunning => _tireWindow is not null;
+
+    public TireWindow? TireWindow => _tireWindow;
+
+    public bool IsAnyRunning => IsRunning || IsGForceRunning || IsTireRunning;
 
     public GForceWindow? GForceWindow => _gWindow;
 
@@ -108,6 +121,7 @@ public sealed class HudService
 
         EnsureLoop();
         if (Settings.GForce.Enabled) ShowGForceWindow();
+        if (Settings.Tire.Enabled) ShowTireWindow();
 
         StateChanged?.Invoke();
         return true;
@@ -125,6 +139,7 @@ public sealed class HudService
         }
 
         CloseGForceWindow();
+        CloseTireWindow();
 
         _bitmap?.Dispose();
         _bitmap = null;
@@ -149,6 +164,66 @@ public sealed class HudService
         }
 
         StateChanged?.Invoke();
+    }
+
+    public void SetTireEnabled(bool enabled)
+    {
+        Settings.Tire.Enabled = enabled;
+        SettingsStore.Save();
+
+        if (IsRunning)
+        {
+            if (enabled) ShowTireWindow();
+            else CloseTireWindow();
+        }
+
+        StateChanged?.Invoke();
+    }
+
+    private void ShowTireWindow()
+    {
+        if (_tireWindow is not null || !IsRunning) return;
+
+        var window = new TireWindow(Settings.Tire);
+        window.PositionChanged += SaveTirePosition;
+
+        _tireWindow = window;
+        _tireHasFrame = false;
+        window.Show();
+        window.EnsureTopmost();
+        StateChanged?.Invoke();
+    }
+
+    private void CloseTireWindow()
+    {
+        if (_tireWindow is null) return;
+
+        _tireWindow.PositionChanged -= SaveTirePosition;
+        _tireWindow.Close();
+        _tireWindow = null;
+
+        _tireBitmap?.Dispose();
+        _tireBitmap = null;
+        _tireWriteable = null;
+        _tirePixelWidth = 0;
+        _tirePixelHeight = 0;
+        _tireHasFrame = false;
+        StateChanged?.Invoke();
+    }
+
+    public void SaveTirePosition()
+    {
+        if (_tireWindow is null) return;
+
+        Settings.Tire.X = _tireWindow.Left;
+        Settings.Tire.Y = _tireWindow.Top;
+        SettingsStore.Save();
+    }
+
+    public void ResetTirePosition()
+    {
+        _tireWindow?.ResetPosition();
+        SaveTirePosition();
     }
 
     public void ResetGForcePeak()
@@ -222,10 +297,15 @@ public sealed class HudService
         {
             if (Settings.GForce.Enabled && _gWindow is null) ShowGForceWindow();
             else if (!Settings.GForce.Enabled && _gWindow is not null) CloseGForceWindow();
+
+            if (Settings.Tire.Enabled && _tireWindow is null) ShowTireWindow();
+            else if (!Settings.Tire.Enabled && _tireWindow is not null) CloseTireWindow();
         }
 
         _gWindow?.ApplySettings();
         _gWindow?.EnsureTopmost();
+        _tireWindow?.ApplySettings();
+        _tireWindow?.EnsureTopmost();
         _gRenderer.ResetTrail();
         StateChanged?.Invoke();
     }
@@ -371,6 +451,7 @@ public sealed class HudService
         _lastFrameTimestamp = now;
         Tick();
         TickGForce();
+        TickTire();
     }
 
     private void OnToggleHotkey()
@@ -393,6 +474,7 @@ public sealed class HudService
     private void OnMainEditStateChanged(bool editing)
     {
         _gWindow?.SetEditing(editing);
+        _tireWindow?.SetEditing(editing);
     }
 
     private void Tick()
@@ -554,6 +636,79 @@ public sealed class HudService
         _gLastFrame = frame;
         _gHasFrame = true;
         RenderGForce(frame);
+    }
+
+    private void TickTire()
+    {
+        if (_tireWindow is null || _listener is null || !_tireWindow.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = !stale && (racing || Settings.ShowWhenNotRacing);
+
+        if (!show)
+        {
+            if (_tireWindow.Opacity > 0) _tireWindow.Opacity = 0;
+            return;
+        }
+
+        if (_tireWindow.Opacity <= 0) _tireWindow.Opacity = Settings.Tire.ClampedOpacity;
+
+        var useF = Settings.Tire.Unit.Equals("F", StringComparison.OrdinalIgnoreCase);
+        float Convert(float f) => useF ? f : (f - 32f) * 5f / 9f;
+
+        var frame = new TireFrame(
+            hasData ? Convert(packet.TireTempFrontLeft) : 0,
+            hasData ? Convert(packet.TireTempFrontRight) : 0,
+            hasData ? Convert(packet.TireTempRearLeft) : 0,
+            hasData ? Convert(packet.TireTempRearRight) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioFrontLeft) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioFrontRight) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioRearLeft) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioRearRight) : 0,
+            useF ? "F" : "C");
+
+        if (_tireHasFrame && frame.Equals(_tireLastFrame)) return;
+
+        _tireLastFrame = frame;
+        _tireHasFrame = true;
+        RenderTire(frame);
+    }
+
+    private void RenderTire(in TireFrame frame)
+    {
+        if (_tireWindow is null) return;
+
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var settings = Settings.Tire;
+        var dpi = VisualTreeHelper.GetDpi(_tireWindow);
+        var width = Math.Max(1, (int)Math.Round(TireInfoRenderer.DesignWidth * settings.ClampedScale * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)Math.Round(TireInfoRenderer.DesignHeight * settings.ClampedScale * dpi.DpiScaleY));
+
+        if (_tireBitmap is null || _tirePixelWidth != width || _tirePixelHeight != height)
+        {
+            _tireBitmap?.Dispose();
+            _tireBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            _tireWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _tirePixelWidth = width;
+            _tirePixelHeight = height;
+        }
+
+        using (var canvas = new SKCanvas(_tireBitmap))
+        {
+            canvas.Clear(SKColors.Transparent);
+            canvas.Scale(width / TireInfoRenderer.DesignWidth, height / TireInfoRenderer.DesignHeight);
+            _tireRenderer.Render(canvas, frame.FrontLeft, frame.FrontRight, frame.RearLeft, frame.RearRight,
+                frame.SlipFrontLeft, frame.SlipFrontRight, frame.SlipRearLeft, frame.SlipRearRight,
+                frame.Unit, (float)settings.ClampedBackdrop);
+        }
+
+        _tireWriteable!.WritePixels(new Int32Rect(0, 0, width, height),
+            _tireBitmap.GetPixels(), _tireBitmap.RowBytes * height, _tireBitmap.RowBytes);
+
+        _tireWindow.SetFrame(_tireWriteable);
+        LastRenderMs = System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
     private void RenderGForce(in GForceFrame frame)

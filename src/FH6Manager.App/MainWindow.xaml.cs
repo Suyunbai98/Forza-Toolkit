@@ -43,6 +43,19 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
 
+            if (!string.IsNullOrWhiteSpace(App.HudTireScreenshotPath))
+            {
+                HudService.Instance.Start();
+                HudService.Instance.Settings.Tire.Enabled = true;
+                HudService.Instance.ApplySettings();
+                await Task.Delay(1500);
+                if (HudService.Instance.TireWindow is { } tireWindow)
+                    CaptureWindow(tireWindow, App.HudTireScreenshotPath!);
+                HudService.Instance.Stop();
+                Application.Current.Shutdown();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.HudGForceScreenshotPath))
             {
                 HudService.Instance.Start();
