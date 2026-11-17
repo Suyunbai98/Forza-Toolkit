@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Input;
 using System.Windows.Controls;
 using FH6Manager.App.Hud;
 using FH6Manager.App.Services;
@@ -70,6 +71,12 @@ public partial class SettingsView : UserControl
             HudEditKeyBox.Text = s.EditHotkey;
             HudEditTriggerBox.SelectedIndex = s.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             HudGForceResetKeyBox.Text = s.GForceResetHotkey;
+            HudThrottleEmaSlider.Value = s.ClampedThrottleEma;
+            HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
+            HudRpmEmaSlider.Value = s.ClampedRpmEma;
+            HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
+            HudGEmaSlider.Value = s.ClampedGForceEma;
+            HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
         }
         finally
         {
@@ -82,7 +89,9 @@ public partial class SettingsView : UserControl
         if (_loadingHud) return;
         if (HudIpBox is null || HudPortBox is null || HudFpsBox is null || HudPowerBox is null ||
             HudUnitsBox is null || ShowNotRacingBox is null || HudOpacitySlider is null ||
-            HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null || HudGForceResetKeyBox is null)
+            HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null || HudGForceResetKeyBox is null ||
+            HudThrottleEmaSlider is null || HudRpmEmaSlider is null || HudGEmaSlider is null ||
+            HudThrottleEmaBox is null || HudRpmEmaBox is null || HudGEmaBox is null)
         {
             return;
         }
@@ -114,11 +123,50 @@ public partial class SettingsView : UserControl
 
         s.EditModeTrigger = HudEditTriggerBox.SelectedIndex == 1 ? "Toggle" : "Hold";
 
+        s.ThrottleEma = HudThrottleEmaSlider.Value;
+        s.RpmEma = HudRpmEmaSlider.Value;
+        s.GForceEma = HudGEmaSlider.Value;
+        HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
+        HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
+        HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
+
         var reset = HudGForceResetKeyBox.Text.Trim();
         if (reset.Length > 0) s.GForceResetHotkey = reset;
 
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
+    }
+
+    private void OnHudEmaBoxKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) ApplyEmaBoxes();
+    }
+
+    private void OnHudEmaBoxLostFocus(object sender, RoutedEventArgs e) => ApplyEmaBoxes();
+
+    private void ApplyEmaBoxes()
+    {
+        if (_loadingHud || HudThrottleEmaBox is null) return;
+
+        var s = HudService.Instance.Settings;
+        var okT = double.TryParse(HudThrottleEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var t);
+        var okR = double.TryParse(HudRpmEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var r);
+        var okG = double.TryParse(HudGEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var g);
+
+        _loadingHud = true;
+        if (okT) HudThrottleEmaSlider.Value = Math.Clamp(t, 0.05, 1.0);
+        if (okR) HudRpmEmaSlider.Value = Math.Clamp(r, 0.05, 1.0);
+        if (okG) HudGEmaSlider.Value = Math.Clamp(g, 0.05, 1.0);
+        _loadingHud = false;
+
+        HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
+        HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
+        HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
+
+        ApplyHud();
     }
 
     private void OnHudTextChanged(object sender, RoutedEventArgs e) => ApplyHud();

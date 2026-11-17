@@ -421,7 +421,16 @@ public sealed class HudService
         _suspensionWindow?.ApplySettings();
         _suspensionWindow?.EnsureTopmost();
         _gRenderer.ResetTrail();
+        InvalidateFrames();
         StateChanged?.Invoke();
+    }
+
+    public void InvalidateFrames()
+    {
+        _hasFrame = false;
+        _gHasFrame = false;
+        _tireHasFrame = false;
+        _suspensionHasFrame = false;
     }
 
     public void SetPreset(string presetId)
@@ -432,7 +441,7 @@ public sealed class HudService
         SettingsStore.Save();
         ApplySettings();
         _window?.ApplyPresetPosition();
-        _hasFrame = false;
+        InvalidateFrames();
         StateChanged?.Invoke();
     }
 
@@ -617,9 +626,9 @@ public sealed class HudService
         var targetBrake = hasData ? packet.Brake / 255f : 0f;
 
         // 油门/刹车保留轻量平滑（视觉更稳），转速快速跟随
-        _smoothedThrottle += (targetThrottle - _smoothedThrottle) * 0.5f;
-        _smoothedBrake += (targetBrake - _smoothedBrake) * 0.5f;
-        _smoothedRpm += (targetRpm - _smoothedRpm) * 0.65f;
+        _smoothedThrottle += (targetThrottle - _smoothedThrottle) * (float)Settings.ClampedThrottleEma;
+        _smoothedBrake += (targetBrake - _smoothedBrake) * (float)Settings.ClampedThrottleEma;
+        _smoothedRpm += (targetRpm - _smoothedRpm) * (float)Settings.ClampedRpmEma;
 
         if (hasData)
         {
@@ -739,8 +748,8 @@ public sealed class HudService
         var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
         var longitudinal = hasData ? packet.AccelerationZ / 9.80665f : 0f;
 
-        _gLat += (lateral - _gLat) * 0.35f;
-        _gLon += (longitudinal - _gLon) * 0.35f;
+        _gLat += (lateral - _gLat) * (float)Settings.ClampedGForceEma;
+        _gLon += (longitudinal - _gLon) * (float)Settings.ClampedGForceEma;
 
         var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
         var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);

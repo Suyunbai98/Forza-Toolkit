@@ -13,6 +13,9 @@ public sealed class HudSettings
     public string EditHotkey { get; set; } = "F9";
     public string EditModeTrigger { get; set; } = "Hold";
     public string GForceResetHotkey { get; set; } = "F10";
+    public double ThrottleEma { get; set; } = 0.5;
+    public double RpmEma { get; set; } = 0.65;
+    public double GForceEma { get; set; } = 0.35;
     public string PresetId { get; set; } = "racing-classic";
 
     /// <summary>按预设 ID 保存的显示设置。</summary>
@@ -30,6 +33,10 @@ public sealed class HudSettings
     public double BackdropOpacity { get; set; } = 0.5;
 
     public int ClampedFps => Fps == 30 ? 30 : 60;
+
+    public double ClampedThrottleEma => Math.Clamp(ThrottleEma, 0.05, 1.0);
+    public double ClampedRpmEma => Math.Clamp(RpmEma, 0.05, 1.0);
+    public double ClampedGForceEma => Math.Clamp(GForceEma, 0.05, 1.0);
 
     public HudPresetSettings Current => For(PresetId);
 

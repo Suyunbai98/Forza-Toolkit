@@ -21,6 +21,7 @@ public partial class App : Application
     public static bool ScrollToBottom { get; private set; }
     public static bool PreviewMode { get; private set; }
     public static string? PreviewScreenshotPath { get; private set; }
+    public static string? BackdropTestPath { get; private set; }
     public static string? HudScreenshotPath { get; private set; }
     public static string? HudGForceScreenshotPath { get; private set; }
     public static string? HudTireScreenshotPath { get; private set; }
@@ -49,6 +50,7 @@ public partial class App : Application
                 case "--scroll-bottom": ScrollToBottom = true; break;
                 case "--preview": PreviewMode = true; break;
                 case "--screenshot-preview": if (i + 1 < e.Args.Length) PreviewScreenshotPath = e.Args[i + 1]; break;
+                case "--test-backdrop": if (i + 1 < e.Args.Length) BackdropTestPath = e.Args[i + 1]; break;
                 case "--screenshot-hud": if (i + 1 < e.Args.Length) HudScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-gforce": if (i + 1 < e.Args.Length) HudGForceScreenshotPath = e.Args[i + 1]; break;
                 case "--screenshot-tire": if (i + 1 < e.Args.Length) HudTireScreenshotPath = e.Args[i + 1]; break;

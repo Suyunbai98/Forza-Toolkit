@@ -43,6 +43,25 @@ public partial class MainWindow : Window
             if (!string.IsNullOrWhiteSpace(App.PageOverride))
                 await _viewModel.NavigateToAsync(App.PageOverride!);
 
+            if (!string.IsNullOrWhiteSpace(App.BackdropTestPath))
+            {
+                HudService.Instance.TogglePreview();
+                Services.SettingsStore.Current.Hud.PresetId = "f1-classic";
+                HudService.Instance.Settings.Current.BackdropOpacity = 0.0;
+                HudService.Instance.ApplySettings();
+                await Task.Delay(800);
+                if (HudService.Instance.Window is { } windowA)
+                    CaptureWindow(windowA, App.BackdropTestPath!.Replace(".png", "-a.png"));
+                HudService.Instance.Settings.Current.BackdropOpacity = 1.0;
+                HudService.Instance.ApplySettings();
+                await Task.Delay(500);
+                if (HudService.Instance.Window is { } windowB)
+                    CaptureWindow(windowB, App.BackdropTestPath!.Replace(".png", "-b.png"));
+                HudService.Instance.Stop();
+                Application.Current.Shutdown();
+                return;
+            }
+
             if (!string.IsNullOrWhiteSpace(App.PreviewScreenshotPath))
             {
                 HudService.Instance.TogglePreview();
