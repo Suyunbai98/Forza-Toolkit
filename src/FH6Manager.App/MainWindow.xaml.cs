@@ -429,6 +429,22 @@ public partial class MainWindow : Window
         else if (_viewModel.IsSettingsPage) SettingsPage.Refresh();
     }
 
+    private void OnMinimizeClick(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void OnMaximizeClick(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void OnCloseClick(object sender, RoutedEventArgs e) => Close();
+
+    private void OnWindowStateChanged(object? sender, EventArgs e)
+    {
+        if (MaximizeButton is null) return;
+
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = maximized ? "❐" : "□";
+        MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
+    }
+
     private static void CaptureWindow(Window window, string path)
     {
         var visual = window.Content as FrameworkElement ?? window;
@@ -449,11 +465,12 @@ public partial class MainWindow : Window
         await Task.Delay(1800);
 
         var dpi = VisualTreeHelper.GetDpi(this);
-        var width = Math.Max(1, (int)(Root.ActualWidth * dpi.DpiScaleX));
-        var height = Math.Max(1, (int)(Root.ActualHeight * dpi.DpiScaleY));
+        var visual = ShellRoot;
+        var width = Math.Max(1, (int)(visual.ActualWidth * dpi.DpiScaleX));
+        var height = Math.Max(1, (int)(visual.ActualHeight * dpi.DpiScaleY));
 
         var bitmap = new RenderTargetBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32);
-        bitmap.Render(Root);
+        bitmap.Render(visual);
 
         var full = Path.GetFullPath(path);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);

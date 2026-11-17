@@ -31,20 +31,14 @@ public sealed class DrsTests
     }
 
     [Fact]
-    public void ActivatesAfterThrottleDelay()
+    public void ActivatesImmediatelyWithoutThrottleCheck()
     {
         var evaluator = new DrsEvaluator();
         var car = new DrsCarEntry(3781, "Porsche 911 GT3 RS 23", 200);
-        var step = TimeSpan.FromMilliseconds(100);
-        var state = default(DrsState);
 
-        for (var i = 0; i < 8; i++)
-            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, 0.9f, step);
+        var state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, TimeSpan.FromMilliseconds(100));
 
         Assert.True(state.Supported);
-        Assert.False(state.Active);
-
-        state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, 0.9f, step);
         Assert.True(state.Active);
     }
 
@@ -57,18 +51,18 @@ public sealed class DrsTests
         var state = default(DrsState);
 
         for (var i = 0; i < 12; i++)
-            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, 0.9f, step);
+            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, step);
         Assert.True(state.Active);
 
-        state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 150, 0.3f, 0.9f, step);
+        state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 150, 0.3f, step);
         Assert.False(state.Active);
 
         for (var i = 0; i < 6; i++)
-            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 150, 0.3f, 0.9f, step);
+            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 150, 0.3f, step);
         Assert.False(state.Active);
 
         for (var i = 0; i < 12; i++)
-            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, 0.9f, step);
+            state = evaluator.Update(car, "2023 Porsche 911 GT3 RS", 210, 0, step);
         Assert.True(state.Active);
     }
 
@@ -81,11 +75,11 @@ public sealed class DrsTests
         var state = default(DrsState);
 
         for (var i = 0; i < 12; i++)
-            state = evaluator.Update(car, "2025 McLaren W1", 220, 0, 0.9f, step);
+            state = evaluator.Update(car, "2025 McLaren W1", 220, 0, step);
         Assert.False(state.Active);
 
         for (var i = 0; i < 12; i++)
-            state = evaluator.Update(car, "2025 McLaren W1", 260, 0, 0.9f, step);
+            state = evaluator.Update(car, "2025 McLaren W1", 260, 0, step);
         Assert.True(state.Active);
     }
 }

@@ -153,11 +153,10 @@
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="油门/刹车 EMA" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <Slider x:Name="HudThrottleEmaSlider" Grid.Column="1" Width="160" Minimum="0.05" Maximum="1.0" Value="0.5"
-                    HorizontalAlignment="Left" ValueChanged="OnHudSliderChanged" Foreground="{DynamicResource Accent}"/>
-            <TextBox x:Name="HudThrottleEmaBox" Grid.Column="2" Width="58" Height="30" HorizontalContentAlignment="Center"
-                     VerticalContentAlignment="Center" Margin="10,0,0,0"
-                     LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
+            <TextBox x:Name="HudThrottleEmaBox" Grid.Column="1" Width="72" Height="30" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
+            <TextBlock Grid.Column="2" Text="0–1，0 关闭平滑" Foreground="{DynamicResource TextFaint}" FontSize="12"
+                       Margin="10,0,0,0" VerticalAlignment="Center"/>
           </Grid>
 
           <Grid Margin="0,8,0,0">
@@ -167,11 +166,8 @@
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="转速 EMA" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <Slider x:Name="HudRpmEmaSlider" Grid.Column="1" Width="160" Minimum="0.05" Maximum="1.0" Value="0.65"
-                    HorizontalAlignment="Left" ValueChanged="OnHudSliderChanged" Foreground="{DynamicResource Accent}"/>
-            <TextBox x:Name="HudRpmEmaBox" Grid.Column="2" Width="58" Height="30" HorizontalContentAlignment="Center"
-                     VerticalContentAlignment="Center" Margin="10,0,0,0"
-                     LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
+            <TextBox x:Name="HudRpmEmaBox" Grid.Column="1" Width="72" Height="30" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
           </Grid>
 
           <Grid Margin="0,8,0,0">
@@ -181,11 +177,8 @@
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="G 值 EMA" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-            <Slider x:Name="HudGEmaSlider" Grid.Column="1" Width="160" Minimum="0.05" Maximum="1.0" Value="0.35"
-                    HorizontalAlignment="Left" ValueChanged="OnHudSliderChanged" Foreground="{DynamicResource Accent}"/>
-            <TextBox x:Name="HudGEmaBox" Grid.Column="2" Width="58" Height="30" HorizontalContentAlignment="Center"
-                     VerticalContentAlignment="Center" Margin="10,0,0,0"
-                     LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
+            <TextBox x:Name="HudGEmaBox" Grid.Column="1" Width="72" Height="30" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnHudEmaBoxLostFocus" KeyDown="OnHudEmaBoxKeyDown"/>
           </Grid>
 
           <Grid Margin="0,12,0,0">

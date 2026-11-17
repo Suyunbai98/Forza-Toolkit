@@ -626,9 +626,9 @@ public sealed class HudService
         var targetBrake = hasData ? packet.Brake / 255f : 0f;
 
         // 油门/刹车保留轻量平滑（视觉更稳），转速快速跟随
-        _smoothedThrottle += (targetThrottle - _smoothedThrottle) * (float)Settings.ClampedThrottleEma;
-        _smoothedBrake += (targetBrake - _smoothedBrake) * (float)Settings.ClampedThrottleEma;
-        _smoothedRpm += (targetRpm - _smoothedRpm) * (float)Settings.ClampedRpmEma;
+        _smoothedThrottle = Smooth(_smoothedThrottle, targetThrottle, Settings.ClampedThrottleEma);
+        _smoothedBrake = Smooth(_smoothedBrake, targetBrake, Settings.ClampedThrottleEma);
+        _smoothedRpm = Smooth(_smoothedRpm, targetRpm, Settings.ClampedRpmEma);
 
         if (hasData)
         {
@@ -667,7 +667,7 @@ public sealed class HudService
                 : null;
 
             _drsState = _drs.Update(entry, catalogName, packet.Speed * 3.6f,
-                packet.Brake / 255f, packet.Throttle / 255f, delta);
+                packet.Brake / 255f, delta);
         }
         else
         {
@@ -728,6 +728,12 @@ public sealed class HudService
         Render(frame);
     }
 
+    private static float Smooth(float current, float target, double alpha)
+    {
+        if (alpha <= 0) return target;
+        return current + (target - current) * (float)Math.Clamp(alpha, 0.0, 1.0);
+    }
+
     private void TickGForce()
     {
         if (_gWindow is null || _listener is null || !_gWindow.IsVisible) return;
@@ -748,8 +754,8 @@ public sealed class HudService
         var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
         var longitudinal = hasData ? packet.AccelerationZ / 9.80665f : 0f;
 
-        _gLat += (lateral - _gLat) * (float)Settings.ClampedGForceEma;
-        _gLon += (longitudinal - _gLon) * (float)Settings.ClampedGForceEma;
+        _gLat = Smooth(_gLat, lateral, Settings.ClampedGForceEma);
+        _gLon = Smooth(_gLon, longitudinal, Settings.ClampedGForceEma);
 
         var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
         var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);

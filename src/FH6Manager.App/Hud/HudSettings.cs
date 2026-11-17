@@ -34,9 +34,9 @@ public sealed class HudSettings
 
     public int ClampedFps => Fps == 30 ? 30 : 60;
 
-    public double ClampedThrottleEma => Math.Clamp(ThrottleEma, 0.05, 1.0);
-    public double ClampedRpmEma => Math.Clamp(RpmEma, 0.05, 1.0);
-    public double ClampedGForceEma => Math.Clamp(GForceEma, 0.05, 1.0);
+    public double ClampedThrottleEma => Math.Clamp(ThrottleEma, 0.0, 1.0);
+    public double ClampedRpmEma => Math.Clamp(RpmEma, 0.0, 1.0);
+    public double ClampedGForceEma => Math.Clamp(GForceEma, 0.0, 1.0);
 
     public HudPresetSettings Current => For(PresetId);
 

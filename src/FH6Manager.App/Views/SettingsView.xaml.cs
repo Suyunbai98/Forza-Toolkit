@@ -71,11 +71,8 @@ public partial class SettingsView : UserControl
             HudEditKeyBox.Text = s.EditHotkey;
             HudEditTriggerBox.SelectedIndex = s.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
             HudGForceResetKeyBox.Text = s.GForceResetHotkey;
-            HudThrottleEmaSlider.Value = s.ClampedThrottleEma;
             HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
-            HudRpmEmaSlider.Value = s.ClampedRpmEma;
             HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
-            HudGEmaSlider.Value = s.ClampedGForceEma;
             HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
         }
         finally
@@ -90,7 +87,6 @@ public partial class SettingsView : UserControl
         if (HudIpBox is null || HudPortBox is null || HudFpsBox is null || HudPowerBox is null ||
             HudUnitsBox is null || ShowNotRacingBox is null || HudOpacitySlider is null ||
             HudToggleKeyBox is null || HudEditKeyBox is null || HudEditTriggerBox is null || HudGForceResetKeyBox is null ||
-            HudThrottleEmaSlider is null || HudRpmEmaSlider is null || HudGEmaSlider is null ||
             HudThrottleEmaBox is null || HudRpmEmaBox is null || HudGEmaBox is null)
         {
             return;
@@ -123,9 +119,9 @@ public partial class SettingsView : UserControl
 
         s.EditModeTrigger = HudEditTriggerBox.SelectedIndex == 1 ? "Toggle" : "Hold";
 
-        s.ThrottleEma = HudThrottleEmaSlider.Value;
-        s.RpmEma = HudRpmEmaSlider.Value;
-        s.GForceEma = HudGEmaSlider.Value;
+        s.ThrottleEma = ParseEma(HudThrottleEmaBox.Text, s.ThrottleEma);
+        s.RpmEma = ParseEma(HudRpmEmaBox.Text, s.RpmEma);
+        s.GForceEma = ParseEma(HudGEmaBox.Text, s.GForceEma);
         HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
         HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
         HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
@@ -144,29 +140,14 @@ public partial class SettingsView : UserControl
 
     private void OnHudEmaBoxLostFocus(object sender, RoutedEventArgs e) => ApplyEmaBoxes();
 
-    private void ApplyEmaBoxes()
+    private void ApplyEmaBoxes() => ApplyHud();
+
+    private static double ParseEma(string text, double fallback)
     {
-        if (_loadingHud || HudThrottleEmaBox is null) return;
-
-        var s = HudService.Instance.Settings;
-        var okT = double.TryParse(HudThrottleEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var t);
-        var okR = double.TryParse(HudRpmEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var r);
-        var okG = double.TryParse(HudGEmaBox.Text.Trim(), System.Globalization.NumberStyles.Float,
-            System.Globalization.CultureInfo.InvariantCulture, out var g);
-
-        _loadingHud = true;
-        if (okT) HudThrottleEmaSlider.Value = Math.Clamp(t, 0.05, 1.0);
-        if (okR) HudRpmEmaSlider.Value = Math.Clamp(r, 0.05, 1.0);
-        if (okG) HudGEmaSlider.Value = Math.Clamp(g, 0.05, 1.0);
-        _loadingHud = false;
-
-        HudThrottleEmaBox.Text = $"{s.ClampedThrottleEma:0.00}";
-        HudRpmEmaBox.Text = $"{s.ClampedRpmEma:0.00}";
-        HudGEmaBox.Text = $"{s.ClampedGForceEma:0.00}";
-
-        ApplyHud();
+        return double.TryParse(text.Trim(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var value)
+            ? Math.Clamp(value, 0.0, 1.0)
+            : Math.Clamp(fallback, 0.0, 1.0);
     }
 
     private void OnHudTextChanged(object sender, RoutedEventArgs e) => ApplyHud();

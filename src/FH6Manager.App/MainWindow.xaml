@@ -3,9 +3,78 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         Title="FH6 工具箱 V1.0" Width="1320" Height="860"
+        WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
-        FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display">
+        FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
+        StateChanged="OnWindowStateChanged">
+
+  <shell:WindowChrome.WindowChrome>
+    <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0"
+                        UseAeroCaptionButtons="False" CornerRadius="0"/>
+  </shell:WindowChrome.WindowChrome>
+
+  <Window.Resources>
+    <Style x:Key="TitleBarButton" TargetType="Button">
+      <Setter Property="Width" Value="46"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border Background="{TemplateBinding Background}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="{DynamicResource InputBg}"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+    <Style x:Key="TitleBarCloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
+      <Style.Triggers>
+        <Trigger Property="IsMouseOver" Value="True">
+          <Setter Property="Background" Value="#C42B1C"/>
+          <Setter Property="Foreground" Value="White"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
+  </Window.Resources>
+
+  <DockPanel x:Name="ShellRoot" Background="{DynamicResource Bg}">
+    <Grid DockPanel.Dock="Top" Height="34" Background="{DynamicResource Panel}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="Auto"/>
+      </Grid.ColumnDefinitions>
+
+      <StackPanel Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
+        <Border Width="4" Height="16" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,8,0"/>
+        <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextPrimary}" FontSize="12"
+                   FontWeight="SemiBold" VerticalAlignment="Center"/>
+        <TextBlock Text="V1.0" Foreground="{DynamicResource TextSubtle}" FontSize="10"
+                   Margin="8,1,0,0" VerticalAlignment="Center"/>
+      </StackPanel>
+
+      <StackPanel Grid.Column="1" Orientation="Horizontal">
+        <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Content="−"
+                ToolTip="最小化" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                Click="OnMinimizeClick"/>
+        <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}" Content="□"
+                ToolTip="最大化" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                Click="OnMaximizeClick"/>
+        <Button x:Name="CloseButton" Style="{StaticResource TitleBarCloseButton}" Content="✕"
+                ToolTip="关闭" shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                Click="OnCloseClick"/>
+      </StackPanel>
+    </Grid>
 
   <Grid x:Name="Root" Background="{DynamicResource Bg}">
     <Grid.ColumnDefinitions>
@@ -567,4 +636,5 @@
       </Grid>
     </Border>
   </Grid>
+  </DockPanel>
 </Window>
