@@ -208,7 +208,7 @@ public partial class SettingsView : UserControl
 
     private void OnOpenRepoClick(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://gitee.com/hx_zh/fh6-livery-viewer")
+        Process.Start(new ProcessStartInfo("https://www.forzacardb.top")
         {
             UseShellExecute = true,
         });

@@ -681,8 +681,6 @@ FH6 Manager CLI — M0（只读）
         Console.WriteLine($"解码成功 {texture.Width}x{texture.Height} → {output}");
         return 0;
     }
-    private const string CarsUrl = "https://gitee.com/hx_zh/fh6-livery-viewer/raw/main/cars.json";
-
     private static int Cars(string[] args)
     {
         if (args.Contains("--update")) return UpdateCars();

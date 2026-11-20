@@ -6,49 +6,178 @@ namespace FH6Manager.Core.Cars;
 
 public sealed record CarTableUpdateResult(bool Ok, int Entries, string? Source, string? Error, string? Path);
 
-/// <summary>在线车型表更新：Gitee → GitHub → jsDelivr 依次尝试，校验后写入本地。</summary>
+/// <summary>在线车型表更新：从 forzacardb.top 车辆索引页提取内置数据，校验后写入本地。</summary>
 public static class CarTableUpdater
 {
-    public static readonly string[] Sources =
-    [
-        "https://gitee.com/hx_zh/fh6-livery-viewer/raw/main/cars.json",
-        "https://raw.githubusercontent.com/Hx-zh/fh6-livery-viewer/main/cars.json",
-        "https://fastly.jsdelivr.net/gh/hx-zh/fh6-livery-viewer@main/cars.json",
-    ];
+    public const string SourceUrl = "https://www.forzacardb.top/output/zh-hans.html";
+
+    public static readonly string[] Sources = [SourceUrl];
 
     public const int MinimumFh6Entries = 600;
 
+    private static readonly JsonSerializerOptions WriteOptions = new()
+    {
+        WriteIndented = false,
+    };
+
     public static async Task<CarTableUpdateResult> UpdateAsync(CancellationToken cancellationToken = default)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(30) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/0.2");
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/1.0");
 
         string? lastError = null;
 
-        foreach (var source in Sources)
+        try
         {
-            try
+            var html = await http.GetStringAsync(SourceUrl, cancellationToken).ConfigureAwait(false);
+            if (!TryExtractDataJson(html, out var dataJson, out var extractError))
             {
-                var json = await http.GetStringAsync(source, cancellationToken).ConfigureAwait(false);
-                if (!Validate(json, out var count, out var error))
-                {
-                    lastError = error;
-                    continue;
-                }
-
-                var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "cars-gitee.json");
-                await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), cancellationToken)
-                    .ConfigureAwait(false);
-
-                return new CarTableUpdateResult(true, count, source, null, path);
+                return new CarTableUpdateResult(false, 0, SourceUrl, extractError, null);
             }
-            catch (Exception ex)
+
+            if (!TryBuildTable(dataJson, out var table, out var buildError))
             {
-                lastError = ex.Message;
+                return new CarTableUpdateResult(false, 0, SourceUrl, buildError, null);
+            }
+
+            var json = JsonSerializer.Serialize(new { fh6 = table }, WriteOptions);
+            if (!Validate(json, out var count, out var error))
+            {
+                return new CarTableUpdateResult(false, 0, SourceUrl, error, null);
+            }
+
+            var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "cars-gitee.json");
+            await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), cancellationToken)
+                .ConfigureAwait(false);
+
+            return new CarTableUpdateResult(true, count, SourceUrl, null, path);
+        }
+        catch (Exception ex)
+        {
+            lastError = ex.Message;
+        }
+
+        return new CarTableUpdateResult(false, 0, SourceUrl, lastError ?? "在线数据获取失败", null);
+    }
+
+    /// <summary>从页面中提取 const DATA = {...} 的 JSON 对象。</summary>
+    public static bool TryExtractDataJson(string html, out string json, out string? error)
+    {
+        json = string.Empty;
+        error = null;
+
+        var marker = html.IndexOf("const DATA", StringComparison.Ordinal);
+        if (marker < 0)
+        {
+            error = "页面中未找到车辆数据";
+            return false;
+        }
+
+        var start = html.IndexOf('{', marker);
+        if (start < 0)
+        {
+            error = "车辆数据格式无效";
+            return false;
+        }
+
+        var depth = 0;
+        var inString = false;
+        var escaped = false;
+
+        for (var i = start; i < html.Length; i++)
+        {
+            var ch = html[i];
+
+            if (inString)
+            {
+                if (escaped) escaped = false;
+                else if (ch == '\\') escaped = true;
+                else if (ch == '"') inString = false;
+                continue;
+            }
+
+            if (ch == '"') { inString = true; continue; }
+            if (ch == '{') depth++;
+            else if (ch == '}')
+            {
+                depth--;
+                if (depth == 0)
+                {
+                    json = html.Substring(start, i - start + 1);
+                    return true;
+                }
             }
         }
 
-        return new CarTableUpdateResult(false, 0, null, lastError ?? "全部数据源均失败", null);
+        error = "车辆数据不完整";
+        return false;
+    }
+
+    /// <summary>将 DATA.cols / DATA.rows 转为旧版 { fh6: { id: "年份 车名" } } 结构。</summary>
+    public static bool TryBuildTable(string dataJson, out SortedDictionary<int, string> table, out string? error)
+    {
+        table = new SortedDictionary<int, string>();
+        error = null;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(dataJson);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("cols", out var cols) || !root.TryGetProperty("rows", out var rows) ||
+                cols.ValueKind != JsonValueKind.Array || rows.ValueKind != JsonValueKind.Array)
+            {
+                error = "车辆数据结构不符";
+                return false;
+            }
+
+            var index = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            var i = 0;
+            foreach (var col in cols.EnumerateArray())
+            {
+                if (col.ValueKind == JsonValueKind.String && col.GetString() is { } name)
+                    index[name] = i;
+                i++;
+            }
+
+            if (!index.TryGetValue("id", out var idCol) ||
+                !index.TryGetValue("year", out var yearCol) ||
+                !index.TryGetValue("name_en", out var nameEnCol))
+            {
+                error = "车辆数据缺少 id/year/name_en 列";
+                return false;
+            }
+
+            var nameCol = index.TryGetValue("name", out var n) ? n : -1;
+
+            foreach (var row in rows.EnumerateArray())
+            {
+                if (row.ValueKind != JsonValueKind.Array || row.GetArrayLength() <= Math.Max(idCol, Math.Max(yearCol, nameEnCol)))
+                    continue;
+
+                if (!row[idCol].TryGetInt32(out var id) || id <= 0) continue;
+
+                var year = row[yearCol].ValueKind == JsonValueKind.Number && row[yearCol].TryGetInt32(out var y) ? y : 0;
+                var name = row[nameEnCol].ValueKind == JsonValueKind.String ? row[nameEnCol].GetString() : null;
+                if (string.IsNullOrWhiteSpace(name) && nameCol >= 0 && row[nameCol].ValueKind == JsonValueKind.String)
+                    name = row[nameCol].GetString();
+                if (string.IsNullOrWhiteSpace(name)) continue;
+
+                table[id] = year > 0 ? $"{year} {name.Trim()}" : name.Trim();
+            }
+
+            if (table.Count < MinimumFh6Entries)
+            {
+                error = $"车辆条目过少（{table.Count} < {MinimumFh6Entries}）";
+                return false;
+            }
+
+            return true;
+        }
+        catch (Exception ex)
+        {
+            error = "车辆数据解析失败：" + ex.Message;
+            return false;
+        }
     }
 
     public static bool Validate(string json, out int count, out string? error)

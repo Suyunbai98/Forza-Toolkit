@@ -257,7 +257,7 @@
 
           <TextBlock Grid.Row="3" Text="数据来源" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
           <TextBlock Grid.Row="3" Grid.Column="1" Foreground="{DynamicResource TextValue}" FontSize="11">
-            <Hyperlink Click="OnOpenRepoClick" Foreground="{DynamicResource Accent}">gitee.com/hx_zh/fh6-livery-viewer</Hyperlink>
+            <Hyperlink Click="OnOpenRepoClick" Foreground="{DynamicResource Accent}">www.forzacardb.top</Hyperlink>
             <Run Text="（车型表）"/>
           </TextBlock>
 

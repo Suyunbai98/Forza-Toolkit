@@ -110,7 +110,7 @@ dotnet run --project src/FH6Manager.Cli -- backup export --profile <存档键> -
 
 ## 车型表
 
-两份数据源自动合并：**命名统一为「年份 车名」**（在线表优先），本地表负责提供 model / version 字段；
+两份数据源自动合并：**命名统一为「年份 车名」**（在线表来自 www.forzacardb.top，优先），本地表负责提供 model / version 字段；
 本地独有车名会自动转成前缀年份（如 `Toyota 2000GT 69` → `1969 Toyota 2000GT`）。
 
 | 文件 | 结构 | 条目 |
