@@ -1,13 +1,13 @@
-# FH6 工具箱 V1.0
+# FH6 工具箱 V1.0.1
 
 Forza Horizon 6 存档 / UGC / 遥测管理器。
 
-当前版本：**V1.0 正式版**（仪表盘三预设 · 更多车辆信息 · 涂装/调校/备份）
+当前版本：**V1.0.1**（仪表盘三预设 · 更多车辆信息 · 涂装/调校/备份）
 
 ## 启动
 
-- 桌面快捷方式：**FH6 工具箱 V1.0**
-- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-1.0.0\FH6Manager.exe`（自包含发布，无需安装 .NET）
+- 桌面快捷方式：**FH6 工具箱 V1.0.1**
+- 或直接运行：`E:\软件\FH6Manager\dist\FH6Manager-1.0.1\FH6Manager.exe`（自包含发布，无需安装 .NET）
 - 开发调试：`dotnet run --project src/FH6Manager.App`
 
 ## 快速开始
@@ -179,3 +179,16 @@ dotnet run --project src/FH6Manager.Cli -- cars --update   # 下载最新 cars.j
 - 默认位置：屏幕底部居中
 - 渲染：WPF 透明窗 + SkiaSharp CPU 绘制到 WriteableBitmap；数值无变化时跳过绘制
 - 独占全屏模式下无法覆盖（需要切到无边框窗口化）
+
+
+## 发布包结构（V1.0.1）
+
+```text
+FH6工具箱-V1.0.1/
+  启动 FH6 工具箱.bat      # 唯一入口
+  程序/FH6Manager.exe      # 单文件自包含，无需安装 .NET
+  数据/                    # 车型表 + DRS 名单
+  文档/                    # 使用说明 + 全版本开发日志
+```
+
+单文件发布已包含 .NET 运行库，整体文件数量大幅精简。

@@ -136,6 +136,8 @@ public sealed class CarCatalog
         }
     }
 
+    private static readonly string[] DataFolderNames = ["data", "数据"];
+
     public static IEnumerable<string> CandidateDirectories()
     {
         var env = Environment.GetEnvironmentVariable("FH6_CAR_IDS");
@@ -145,25 +147,38 @@ public sealed class CarCatalog
             if (!string.IsNullOrWhiteSpace(dir)) yield return dir;
         }
 
-        yield return Path.Combine(AppContext.BaseDirectory, "data");
+        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
+            yield return dataEnv;
+
         yield return AppContext.BaseDirectory;
 
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 6 && current is not null; i++, current = current.Parent)
-            yield return Path.Combine(current.FullName, "data");
+        {
+            foreach (var name in DataFolderNames)
+                yield return Path.Combine(current.FullName, name);
+        }
     }
 
     /// <summary>写车型表的位置：优先仓库 data，其次程序目录 data。</summary>
     public static string ResolveDataDirectory()
     {
+        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
+            return dataEnv;
+
         var current = new DirectoryInfo(AppContext.BaseDirectory);
         for (var i = 0; i < 6 && current is not null; i++, current = current.Parent)
         {
-            var candidate = Path.Combine(current.FullName, "data");
-            if (Directory.Exists(candidate)) return candidate;
+            foreach (var name in DataFolderNames)
+            {
+                var candidate = Path.Combine(current.FullName, name);
+                if (Directory.Exists(candidate)) return candidate;
+            }
         }
 
-        var fallback = Path.Combine(AppContext.BaseDirectory, "data");
+        var fallback = Path.Combine(AppContext.BaseDirectory, "数据");
         Directory.CreateDirectory(fallback);
         return fallback;
     }
