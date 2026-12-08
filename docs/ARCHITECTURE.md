@@ -349,7 +349,7 @@ dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true \
-  -o dist/FH6Manager-1.0.1
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.1"
 ~~~
 
 - 测试：66/66。
