@@ -69,7 +69,7 @@ FH6 Manager CLI — M0（只读）
                                批量导出涂装压缩包（每个 zip 只含一个涂装目录）
   import <压缩包…> [--dry-run] 读取并导入涂装（支持 zip / 7z / rar / tar）
   thumb <输入> <输出.png>      解码 burG/BCXT 纹理缩略图
-  cars [--update]              查看车型表覆盖情况 / 从 Gitee 更新车型表
+  cars [--update]              查看车型表覆盖情况 / 从 forzacardb.top 更新车型表
   telemetry [--port 5300] [--seconds 6]
                                监听 Forza UDP 遥测，解析并打印实时数据（验证解析器）
   profiles                     列出本机所有存档配置及备份状态

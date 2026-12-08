@@ -1,0 +1,407 @@
+# FH6 工具箱 · 架构说明
+
+- **版本**：V1.0.1
+- **日期**：2026-12-01
+- **目标平台**：Windows 11 x64 / .NET 10 / WPF
+- **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
+
+---
+
+## 1. 系统定位
+
+FH6 工具箱围绕两类数据工作：
+
+1. **磁盘上的 FH6 存档**：只读扫描涂装/调校容器，按需导入/导出，提供整包备份与恢复。
+2. **游戏实时遥测**：接收 Forza Data Out UDP 数据包，解析后在透明悬浮窗中渲染仪表盘与车辆信息。
+
+系统采用“**无 UI 核心 + 多入口**”结构：WPF 桌面端、命令行、测试项目共享同一个 FH6Manager.Core。
+
+---
+
+## 2. 总体架构
+
+![系统分层架构](arch/system-layers.png)
+
+### 2.1 项目结构
+
+| 项目 | 类型 | 目标框架 | 主要依赖 | 职责 |
+|---|---|---|---|---|
+| FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
+| FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
+| FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 4.156.0、Core | 定位/扫描/导入导出/回放/备份运维 |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（66 项） |
+
+### 2.2 依赖方向
+
+~~~
+FH6Manager.App ─┐
+FH6Manager.Cli ─┼──> FH6Manager.Core
+Core.Tests ─────┘
+
+Core 不引用 WPF、System.Windows 或 App 类型。
+~~~
+
+Core 只处理文件、字节、记录类型和纯算法；UI 层负责线程调度、数据绑定和渲染。
+
+---
+
+## 3. 代码结构
+
+~~~
+src/FH6Manager.Core/
+  Save/         SaveLocator, ContainerName, SaveContainer, SaveHeader, SaveFingerprint
+  Scan/         SaveScanner
+  Livery/       LiveryLibrary, LiveryItem, LiveryArchive, LiveryLayers
+  Codecs/       LiveryCodec, TuningCodec
+  Thumbnails/   BurGTexture
+  Tuning/       TuningLibrary, TuningItem
+  Backup/       SaveProfile, BackupManifest, BackupService
+  Cars/         CarCatalog, CarTableUpdater, DrsCars
+  Telemetry/    ForzaTelemetryOffsets/Packet/Parser, TelemetryListener, TelemetryHub, DrsEvaluator
+
+src/FH6Manager.App/
+  MainWindow.xaml(.cs)        外壳、侧栏、页面导航
+  ViewModels/                MainViewModel、TuningViewModel、卡片模型
+  Views/                     Livery/Tuning/Backup/Telemetry/Settings 页面
+  Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailCache、CarNameKey
+  Hud/                       HudService、窗口、设置、帧、预设注册表、Rendering/
+  Themes/                    Dark.xaml、Light.xaml
+  Assets/                    图标、嵌入字体
+
+src/FH6Manager.Cli/          locate/scan/dump/roundtrip/... 命令行
+tests/FH6Manager.Core.Tests/ Core 测试
+data/                        车型表、DRS 名单
+docs/                        设计文档、HUD 文档、使用说明、开发日志、架构图
+~~~
+
+---
+
+## 4. 核心领域
+
+### 4.1 存档发现与容器模型
+
+FH6 的 Xbox 云存档位于 PGS 目录：
+
+~~~
+C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
+~~~
+
+- current 是平台软链接，指向 v348、v350 等版本目录。
+- SaveLocator.DiscoverAll() 枚举本机所有 u_*_16D460 配置，解析 current 目标和平台元数据（AUMID、同步状态、配额），并检测游戏进程 forzahorizon6 是否运行。
+- 每个容器目录（Livery_*、Tuning_*、User_* 等）由 ContainerName 解析成 ContainerKind。
+- SaveScanner 读取目录中的文件、载荷大小、可选 SHA-256，并解析 header。
+- SaveHeader 是 best-effort 解析：格式号、名称、描述、作者、时间戳、GUID；解析失败时保留原始字节，不影响上层使用。
+- SaveFingerprint 由 SaveVersion GUID + 容器名/大小集合计算，用于判断备份与写入是否兼容。
+
+### 4.2 涂装
+
+**扫描规则**
+
+- 只接受目录名严格匹配 Livery_<4位车号>_<14位时间戳>。
+- 排除 BaseLivery*、SoulBoundLivery*。
+- 车号以 C_livery 内 vlrc 头为准；目录名车号只用于对照，不一致会在 UI 标记为 Mismatch。
+
+**编解码**
+
+- LiveryCodec 解析 vlrc 封装、压缩长度、解压载荷和标签。
+- LiveryLayers 从 yrvl 统计表计算涂装层数。
+- LiveryItem 汇集标题、作者、创建/下载时间、车号、层数、缩略图路径等展示字段。
+
+**归档**
+
+- LiveryArchive 支持 .zip、.7z、.rar、.tar（SharpCompress）。
+- 一个涂装包对应一个目录；载荷文件 C_livery，可带 header 和缩略图。
+- 导入 = 把包内目录写回 ContainersRoot；导出 = 将单件涂装打包为 ZIP。
+
+**缩略图**
+
+- BurGTexture 解析 burG + TXCB + TXCH 纹理，支持 BC7 及 BC1–BC6/部分未压缩格式。
+- ThumbnailLoader 先查磁盘缓存，再解码为 SKImage，最后按最大宽度缩放。
+- 缓存键为源文件内容哈希；缓存位于 cache/thumbs，上限 256 MB，不可写时自动禁用。
+
+### 4.3 调校
+
+- TuningLibrary 扫描 Tuning_* 容器。
+- TuningCodec 解析 Data 载荷：版本 3，14 字节头，仅只读展示。
+- 项目不实现调校导入/导出，也不尝试逆向调校数值。
+
+### 4.4 备份
+
+BackupService 以“每个存档配置一个 ZIP 槽位”工作：
+
+~~~
+<BackupRoot>/<profileKey>.zip
+  manifest.json                 # fh6.backup/2
+  恢复说明.txt
+  <profileKey>/<version>/ContainersRoot/...
+  <profileKey>/<version>/current/          # 空目录占位，不跟随链接
+  <profileKey>/*.json                       # 平台元数据
+~~~
+
+- manifest.json 记录 Schema、账号、SaveVersion、版本目录、文件列表、每文件 SHA-256、总大小、创建时间、指纹。
+- 创建流程：扫描 → 生成清单 → 写临时 ZIP → 逐文件校验 → 原子替换旧备份。
+- Verify 校验 ZIP 内文件数量、大小、SHA-256。
+- Restore 先做 pre-restore 备份，再复制/删除文件，最后校验。
+- Export 将已有槽位复制为独立的恢复包。
+- 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
+
+### 4.5 车型表与 DRS
+
+**车型表**
+
+- car_ids.json：本地表，含 model/name/version。
+- cars-gitee.json：在线表，结构 { "fh6": { "247": "1969 Toyota 2000GT" } }。
+- CarCatalog 合并两份数据；在线表名称统一为“年份 车名”，本地表补充 model/version，并按游戏过滤。
+- CarTableUpdater 从 https://www.forzacardb.top/output/zh-hans.html 提取页面内的 const DATA 对象，读取 cols/rows 的 id/year/name_en，转为本地 {fh6:{id:name}} 后写入 data/数据 目录。
+- 数据目录：读取时优先 FH6_CAR_IDS / FH6_DATA_DIR，之后是程序目录与向上最多 6 级的 data / 数据。
+
+**DRS**
+
+- DrsCars 从 drs-cars.json 读取名单：车号、车名、触发速度（McLaren W1 250 km/h，其余 200 km/h）。
+- DrsEvaluator 规则：
+  - 车号 + 车名双核对（忽略年份/标点差异）
+  - 速度达到阈值（亮灯后 2 km/h 回差）
+  - 刹车开度 ≤ 0.01
+  - 刹车 >25% 持续 >0.5 秒 → 锁灭，松开刹车复位
+  - 不检测油门开度
+- 仅 F1 预设绘制 DRS 灯；DRS 是遥测推断，不是游戏内部标志。
+
+### 4.6 遥测
+
+- Forza Data Out：UDP 小端，324 字节。
+- ForzaTelemetryOffsets 集中定义偏移；ForzaTelemetryParser 校验并映射为 ForzaTelemetryPacket。
+- TelemetryListener 在后台任务中接收 UDP，绑定 IP/端口（默认 127.0.0.1:5300），异常写入 LastError。
+- TelemetryHub 保存最新包、包计数、无效计数和年龄；TryGetSnapshot 加锁读取。
+- 多个 HUD 窗口共享同一个 listener/hub，避免端口冲突。
+
+---
+
+## 5. 桌面端架构
+
+### 5.1 启动与外壳
+
+- App.xaml.cs 解析开发参数（--root、--page、--screenshot、--hud、--preview 等），加载主题与设置。
+- MainWindow 是侧栏 + 页面容器 + 状态栏外壳；页面按 CurrentPage 切换：涂装库、调校库、备份、遥测、设置。
+- 自定义深色标题栏（V1.0.1）：拖动、双击最大化、边缘缩放，最小化/最大化/关闭按钮与主题统一。
+
+### 5.2 MVVM 与页面
+
+| 页面 | 主要类型 | 职责 |
+|---|---|---|
+| 涂装库 | MainViewModel + LiveryCard | 存档配置、扫描、搜索/筛选/排序、缩略图异步加载 |
+| 调校库 | TuningViewModel + TuningCard | 调校列表与只读详情 |
+| 备份 | BackupView + BackupService | 创建/校验/恢复/导出 |
+| 遥测 | TelemetryView + HudService | 仪表盘/副 HUD 开关、预设、预览、HUD 设置 |
+| 设置 | SettingsView + SettingsStore/ThemeManager | 主题、车型表、缓存、HUD 全局参数、EMA、热键 |
+
+MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个并发任务加载，解码完成后回到 WPF Dispatcher 更新 UI。
+
+### 5.3 设置与主题
+
+- settings.json 位于程序目录，Schema 为 AppSettings { theme, hud }。
+- HUD 设置包含：监听地址/端口、FPS、速度/功率单位、热键、编辑触发方式、预设、每个预设的位置/缩放/透明度/底板透明度、副 HUD 设置、EMA。
+- NumberHandling 允许位置 NaN 持久化。
+- ThemeManager 在 Dark.xaml / Light.xaml 之间切换并立即应用。
+
+### 5.4 HUD 子系统
+
+![HUD 数据管线](arch/hud-pipeline.png)
+
+**生命周期**
+
+- HudService 是单例。
+- Start()：确保 UDP listener → 创建主 HudWindow → 订阅 CompositionTarget.Rendering → 按勾选创建 G/四轮/悬挂副窗口。
+- Stop()：关闭全部 HUD 窗口和 listener，释放位图。
+- 副 HUD 跟随主 HUD：勾选只决定“主 HUD 运行时是否显示”，不单独占用端口。
+- 预览模式：TogglePreview() 强制显示真实悬浮窗，即使没有遥测数据；退出时恢复实际运行状态。
+
+**帧管线**
+
+~~~
+UDP → TelemetryListener → TelemetryHub → HudService.Tick
+    → HudFrame / GForceFrame / TireFrame / SuspensionFrame
+    → Renderer → SKBitmap → WriteableBitmap → WPF Image
+~~~
+
+- 主 HUD 使用 HudFrame（速度、转速、挡位、踏板、功率、扭矩、增压、DRS、stale、blink）。
+- 副 HUD 使用各自的帧记录。
+- 帧相等则跳过绘制；CompositionTarget.Rendering 负责帧节拍，按 60/30 fps 节流。
+- EMA 对油门/刹车、转速、G 值分别平滑；值 0 表示关闭平滑。
+
+**预设与渲染器**
+
+| 预设 ID | 名称 | 设计尺寸 | Renderer |
+|---|---|---|---|
+| racing-classic | 竞速经典 | 450×140 | RacingStripRenderer |
+| detailed-info | 详实信息 | 580×210 | DetailedInfoRenderer |
+| f1-classic | F1经典 | 520×520 | F1ClassicRenderer |
+
+- HudPreset 是注册表，HudPresetSettings 保存每预设独立的位置/缩放/透明度/底板。
+- HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One。
+- 渲染器复用字体、画笔、渐变、模糊对象，避免每帧分配。
+
+**窗口层**
+
+- 主窗口 HudWindow：AllowsTransparency + WS_EX_LAYERED / TRANSPARENT / TOOLWINDOW / NOACTIVATE，点击穿透。
+- 副窗口：GForceWindow（220×290）、TireWindow（220×230）、SuspensionWindow（190×160）。
+- F8 显示/隐藏主 HUD；F9 编辑位置（主窗口与副窗口同步）；F10 复位 G 值最大值。
+- 热键由主窗口 RegisterHotKey 注册，可配置。
+
+**性能策略**
+
+- 缓存 SKFont/SKPaint/SKShader/MaskFilter。
+- WriteableBitmap 只在尺寸变化时重建，Image.Source 不重复赋值。
+- 低质量缩放 + 帧相等跳过。
+- 遥测页显示最近一次渲染耗时。
+
+---
+
+## 6. 数据与存储
+
+| 路径 | 内容 | 写入方 |
+|---|---|---|
+| 程序目录 settings.json | 主题 + HUD 配置 | SettingsStore |
+| 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
+| 程序目录 data/数据 | car_ids.json、cars-gitee.json、drs-cars.json | 安装包 / 在线更新 |
+| Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
+| C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
+
+发布包（V1.0.1）目录：
+
+~~~
+FH6工具箱-V1.0.1/
+  启动 FH6 工具箱.bat
+  程序/FH6Manager.exe        # 单文件自包含
+  数据/*.json
+  文档/使用说明、开发日志
+~~~
+
+CarCatalog 会向上查找 data/数据，因此单文件 exe 放在 程序/ 时仍能读取同级 数据/。
+
+---
+
+## 7. 关键运行时流程
+
+### 7.1 涂装浏览
+
+~~~
+启动
+  → SaveLocator.DiscoverAll()
+  → 选择 SaveProfile
+  → Task.Run: CarCatalog.LoadDefault + LiveryLibrary.Scan
+  → MainViewModel.Items（LiveryCard）
+  → 6 并发缩略图加载 → Dispatcher 更新卡片
+  → 搜索/筛选/排序（CarNameKey、CarFilterOption、SortOption）
+~~~
+
+### 7.2 备份
+
+~~~
+用户点击“备份”
+  → SaveScanner 扫描当前 ContainersRoot
+  → BackupService.Create：清单 + 临时 ZIP + 逐文件 SHA-256
+  → VerifyArchive
+  → 原子替换 <profileKey>.zip
+~~~
+
+恢复时先写 pre-restore 备份，再按清单复制/删除并校验。
+
+### 7.3 遥测 HUD
+
+~~~
+游戏 Data Out
+  → TelemetryListener（后台 UDP）
+  → TelemetryHub（最新包）
+  → HudService.Tick（UI 线程，CompositionTarget.Rendering）
+  → 帧构造 + EMA + DRS 状态机
+  → Renderer（SkiaSharp）
+  → SKBitmap → WriteableBitmap → WPF 透明窗口
+~~~
+
+---
+
+## 8. CLI
+
+命令行入口为 dotnet run --project src/FH6Manager.Cli -- <command>：
+
+| 命令 | 用途 |
+|---|---|
+| locate | 显示存档定位、版本、云同步状态 |
+| scan | 扫描全部容器（可输出 JSON） |
+| dump | 查看单容器 header/载荷/十六进制 |
+| roundtrip | 解压→重压缩→比对，验证无损 |
+| liveries | 列出玩家涂装 |
+| export / import | 涂装包导出/导入 |
+| thumb | 解码 burG/BCXT 纹理为 PNG |
+| cars [--update] | 查看车型覆盖 / 从 forzacardb.top 更新 |
+| telemetry | 监听 UDP，打印实时解析结果 |
+| profiles | 列出存档配置与备份状态 |
+| backup | 单槽位备份的创建/校验/恢复/导出 |
+
+---
+
+## 9. 构建、测试与发布
+
+~~~
+dotnet build
+dotnet test
+dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
+  --self-contained true -p:PublishSingleFile=true \
+  -p:IncludeNativeLibrariesForSelfExtract=true \
+  -p:EnableCompressionInSingleFile=true \
+  -o dist/FH6Manager-1.0.1
+~~~
+
+- 测试：66/66。
+- 发布：单文件自包含，含 .NET 运行库；首次启动需解压运行时，稍慢。
+- 版本：1.0.1，标签 v1.0.1。
+- 发布包结构见第 6 节；根目录只有一个启动 bat。
+
+---
+
+## 10. 扩展点
+
+1. **新增 HUD 预设**：实现 IHudRenderer，在 HudPreset 注册，补一个设计尺寸与设置卡片。
+2. **新增副 HUD**：新增 Settings/Frame/Renderer/Window 四件套，并在 HudService 生命周期中接入。
+3. **新增 DRS 车辆**：编辑 data/drs-cars.json，无需改代码。
+4. **新增车型数据字段**：扩展 CarCatalog/CarInfo，同步更新在线解析。
+5. **新增存档格式**：在 Codecs/ 添加编解码器，保持 Core 无 UI 依赖。
+
+---
+
+## 11. 约束、风险与技术债
+
+- **格式为实测 best-effort**：FH6 更新可能改变存档偏移或 ULID/头结构；需要重新校验。
+- **HUD 在 WPF UI 线程渲染**：主窗口大量加载时可能影响 HUD 帧率；V1.0.1 已用缓存/帧跳过/合成节拍缓解，但未拆分独立 HUD 线程。
+- **DRS 为推断**：不是游戏内部状态；名单/阈值变化需更新 JSON。
+- **单文件启动成本**：首次启动解压运行时；exe 未签名，可能触发 SmartScreen。
+- **写操作**：导入涂装、恢复备份会修改存档，操作前应关闭游戏并备份。
+- **无云端账号系统**：只处理本机 PGS 存档与本地备份。
+
+---
+
+## 12. 关键文件责任表
+
+| 文件 | 责任 |
+|---|---|
+| SaveLocator.cs / SaveScanner.cs | 存档发现、容器扫描、指纹依据 |
+| ContainerName.cs / SaveContainer.cs | 容器命名解析与模型 |
+| SaveHeader.cs | header best-effort 解析 |
+| LiveryLibrary.cs / LiveryItem.cs | 涂装扫描与视图模型字段 |
+| LiveryCodec.cs / LiveryLayers.cs | vlrc 编解码与层数 |
+| LiveryArchive.cs | 涂装包读取/导入/导出 |
+| TuningCodec.cs / TuningLibrary.cs | 调校只读解析 |
+| BurGTexture.cs | burG/BC7 纹理解码 |
+| BackupService.cs / BackupManifest.cs | 备份创建/校验/恢复 |
+| CarCatalog.cs / CarTableUpdater.cs | 车型表合并与在线更新 |
+| DrsCars.cs / DrsEvaluator.cs | DRS 名单与状态机 |
+| TelemetryParser.cs / TelemetryListener.cs / TelemetryHub.cs | UDP 遥测 |
+| HudService.cs | HUD 生命周期、帧构造、渲染调度 |
+| HudPreset.cs / Rendering/* | 预设注册与绘制 |
+| HudWindow / 副窗口 | 透明置顶交互窗口 |
+| MainWindow.xaml / Views/* | 外壳、页面与交互 |
+| SettingsStore.cs / ThemeManager.cs | 设置持久化与主题 |
+
+---
+
+_文档随 V1.0.1 发布，架构图位于 docs/arch/。_
