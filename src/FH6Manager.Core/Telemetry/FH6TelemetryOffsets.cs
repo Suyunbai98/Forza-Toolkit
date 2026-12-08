@@ -1,12 +1,11 @@
 namespace FH6Manager.Core.Telemetry;
 
 /// <summary>
-/// FH6 遥测包（UDP，324 字节，小端）字段偏移。
-/// 与 FH5 的差异：车辆信息段位于 212–235（FH5 为 148–171），
-/// 仪表段整体后移 12 字节（位置从 244 开始），末尾没有 FH5 的辅助线扩展。
-/// 偏移经实机抓包逐字段验证。
+/// FH6 遥测包（UDP，324 字节，小端）字段偏移，偏移经实机抓包逐字段验证。
+/// FH6 与 FH5 是两套布局：FH6 在 232 使用 CarGroup，位置从 244、速度从 256 开始；
+/// FH5 的位置在 232、速度在 244。不要把两者混用。
 /// </summary>
-public static class ForzaTelemetryOffsets
+public static class FH6TelemetryOffsets
 {
     public const int PacketSize = 324;
 

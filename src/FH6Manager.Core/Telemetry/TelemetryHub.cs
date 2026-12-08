@@ -6,7 +6,7 @@ namespace FH6Manager.Core.Telemetry;
 public sealed class TelemetryHub
 {
     private readonly object _gate = new();
-    private ForzaTelemetryPacket _latest;
+    private TelemetryPacket _latest;
     private long _lastTimestamp;
     private long _packets;
     private long _invalidPackets;
@@ -21,7 +21,7 @@ public sealed class TelemetryHub
         get { lock (_gate) return _invalidPackets; }
     }
 
-    internal void Publish(in ForzaTelemetryPacket packet)
+    internal void Publish(in TelemetryPacket packet)
     {
         lock (_gate)
         {
@@ -51,7 +51,7 @@ public sealed class TelemetryHub
     }
 
     /// <summary>取最新一包；没有数据时返回 false。</summary>
-    public bool TryGetSnapshot(out ForzaTelemetryPacket packet, out TimeSpan age)
+    public bool TryGetSnapshot(out TelemetryPacket packet, out TimeSpan age)
     {
         lock (_gate)
         {

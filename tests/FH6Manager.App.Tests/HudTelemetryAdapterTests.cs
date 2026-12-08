@@ -9,7 +9,7 @@ public sealed class HudTelemetryAdapterTests
     private static HudTelemetryAdapter Create(HudSettings settings) =>
         new(() => settings);
 
-    private static ForzaTelemetryPacket Racing(float speed = 0) => new()
+    private static TelemetryPacket Racing(float speed = 0) => new()
     {
         IsRaceOn = 1,
         Speed = speed,
@@ -52,27 +52,27 @@ public sealed class HudTelemetryAdapterTests
     {
         var adapter = Create(new HudSettings());
 
-        Assert.Equal("N", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 11 }, true, false).Gear);
-        Assert.Equal("3", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 3 }, true, false).Gear);
-        Assert.Equal("3", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 11 }, true, false).Gear);
-        Assert.Equal("N", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 0 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { Gear = 11 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { Gear = 3 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { Gear = 11 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { Gear = 0 }, true, false).Gear);
     }
 
     [Fact]
     public void PowerUnitConvertsFromWatts()
     {
         var settings = new HudSettings { PowerUnit = "kW" };
-        var kw = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        var kw = Create(settings).BuildFrame(new TelemetryPacket { Power = 100_000 }, true, false);
         Assert.Equal(100f, kw.PowerValue, 2);
         Assert.Equal("kW", kw.PowerUnit);
 
         settings.PowerUnit = "PS";
-        var ps = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        var ps = Create(settings).BuildFrame(new TelemetryPacket { Power = 100_000 }, true, false);
         Assert.Equal(135.96f, ps.PowerValue, 1);
         Assert.Equal("PS", ps.PowerUnit);
 
         settings.PowerUnit = "HP";
-        var hp = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        var hp = Create(settings).BuildFrame(new TelemetryPacket { Power = 100_000 }, true, false);
         Assert.Equal(134.10f, hp.PowerValue, 1);
         Assert.Equal("HP", hp.PowerUnit);
     }
@@ -83,10 +83,10 @@ public sealed class HudTelemetryAdapterTests
         var settings = new HudSettings { ThrottleEma = 0.5 };
         var adapter = Create(settings);
 
-        var first = adapter.BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        var first = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
         Assert.Equal(0.5f, first.Throttle, 3);
 
-        var second = adapter.BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        var second = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
         Assert.Equal(0.75f, second.Throttle, 3);
     }
 
@@ -94,14 +94,14 @@ public sealed class HudTelemetryAdapterTests
     public void ZeroEmaFollowsTargetImmediately()
     {
         var settings = new HudSettings { ThrottleEma = 0 };
-        var frame = Create(settings).BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        var frame = Create(settings).BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
         Assert.Equal(1f, frame.Throttle, 3);
     }
 
     [Fact]
     public void SuspensionClampsToUnitRange()
     {
-        var frame = Create(new HudSettings()).BuildSuspensionFrame(new ForzaTelemetryPacket
+        var frame = Create(new HudSettings()).BuildSuspensionFrame(new TelemetryPacket
         {
             SuspensionTravelFrontLeft = -1,
             SuspensionTravelFrontRight = 0.5f,
@@ -120,7 +120,7 @@ public sealed class HudTelemetryAdapterTests
     {
         var settings = new HudSettings();
         settings.Tire.Unit = "C";
-        var celsius = Create(settings).BuildTireFrame(new ForzaTelemetryPacket
+        var celsius = Create(settings).BuildTireFrame(new TelemetryPacket
         {
             TireTempFrontLeft = 212,
             TireTempFrontRight = 32,
@@ -130,7 +130,7 @@ public sealed class HudTelemetryAdapterTests
         Assert.Equal("C", celsius.Unit);
 
         settings.Tire.Unit = "F";
-        var fahrenheit = Create(settings).BuildTireFrame(new ForzaTelemetryPacket { TireTempFrontLeft = 212 }, true);
+        var fahrenheit = Create(settings).BuildTireFrame(new TelemetryPacket { TireTempFrontLeft = 212 }, true);
         Assert.Equal(212f, fahrenheit.FrontLeft, 2);
         Assert.Equal("F", fahrenheit.Unit);
     }
@@ -140,12 +140,12 @@ public sealed class HudTelemetryAdapterTests
     {
         var adapter = Create(new HudSettings { GForceEma = 0.35 });
 
-        var first = adapter.BuildGForceFrame(new ForzaTelemetryPacket { AccelerationX = 9.80665f }, true);
+        var first = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 9.80665f }, true);
         Assert.Equal(1f, first.MaxG, 3);
 
         adapter.ResetGForcePeak();
 
-        var second = adapter.BuildGForceFrame(new ForzaTelemetryPacket { AccelerationX = 4.903325f }, true);
+        var second = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 4.903325f }, true);
         Assert.Equal(0.5f, second.MaxG, 3);
     }
 

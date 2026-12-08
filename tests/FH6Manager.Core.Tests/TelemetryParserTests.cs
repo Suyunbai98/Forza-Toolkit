@@ -1,9 +1,11 @@
+using System.Buffers.Binary;
+using FH6Manager.Core.Save;
 using FH6Manager.Core.Telemetry;
 using Xunit;
 
 namespace FH6Manager.Core.Tests;
 
-public sealed class ForzaTelemetryParserTests
+public sealed class TelemetryParserTests
 {
     // 实机抓包样本：均为 324 字节 FH6 遥测包
     private const string HighSpeedHex =
@@ -38,17 +40,59 @@ public sealed class ForzaTelemetryParserTests
         "00000000b3b8ecc4d524c443b45052c33f4b0c42193053c8c2b55cc3706b1543d9d1164322c1254322c12543c4f9e7410000803f0000000000000000" +
         "000000000000000030a57843000000ff0000000b01000000";
 
-    private static ForzaTelemetryPacket Parse(string hex)
+    private static TelemetryPacket ParseFh6(string hex)
     {
-        Assert.True(ForzaTelemetryParser.TryParse(Convert.FromHexString(hex), out var packet));
+        Assert.True(TelemetryParsers.FH6.TryParse(Convert.FromHexString(hex), out var packet, out var error));
+        Assert.Null(error);
         return packet;
+    }
+
+    private static byte[] BuildFh5Packet()
+    {
+        var data = new byte[FH5TelemetryOffsets.PacketSize];
+
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.IsRaceOn), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.TimestampMs), 123);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.EngineMaxRpm), 8000);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.EngineIdleRpm), 1000);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.CurrentEngineRpm), 4000);
+
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.CarOrdinal), 1234);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.CarClass), 3);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.CarPerformanceIndex), 700);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.DrivetrainType), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH5TelemetryOffsets.NumCylinders), 8);
+
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.PositionX), 1);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.PositionY), 2);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.PositionZ), 3);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.Speed), 50);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.Power), 100_000);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.Torque), 300);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.TireTempFrontLeft), 212);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.Boost), 20);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.Fuel), 0.5f);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH5TelemetryOffsets.RaceTime), 12.5f);
+
+        BinaryPrimitives.WriteUInt16LittleEndian(data.AsSpan(FH5TelemetryOffsets.LapNumber), 5);
+        data[FH5TelemetryOffsets.RacePosition] = 2;
+        data[FH5TelemetryOffsets.Throttle] = 128;
+        data[FH5TelemetryOffsets.Brake] = 64;
+        data[FH5TelemetryOffsets.Clutch] = 10;
+        data[FH5TelemetryOffsets.Gear] = 4;
+        data[FH5TelemetryOffsets.Steer] = unchecked((byte)(sbyte)-10);
+
+        return data;
     }
 
     [Fact]
     public void ParsesHighSpeedSample()
     {
-        var packet = Parse(HighSpeedHex);
+        var packet = ParseFh6(HighSpeedHex);
 
+        Assert.Equal(GameTitle.FH6, packet.Game);
+        Assert.Equal(TelemetryPacketStatus.Complete, packet.Status);
+        Assert.True(packet.IsComplete);
         Assert.True(packet.IsRaceActive);
         Assert.Equal(7141484u, packet.TimestampMs);
         Assert.Equal(1, packet.IsRaceOn);
@@ -83,7 +127,7 @@ public sealed class ForzaTelemetryParserTests
     [Fact]
     public void ParsesBrakingSample()
     {
-        var packet = Parse(BrakingHex);
+        var packet = ParseFh6(BrakingHex);
 
         Assert.True(packet.IsRaceActive);
         Assert.Equal(1, packet.Gear);
@@ -97,7 +141,7 @@ public sealed class ForzaTelemetryParserTests
     [Fact]
     public void ParsesInactiveSample()
     {
-        var packet = Parse(InactiveHex);
+        var packet = ParseFh6(InactiveHex);
 
         Assert.False(packet.IsRaceActive);
         Assert.Equal(0, packet.Speed);
@@ -109,7 +153,7 @@ public sealed class ForzaTelemetryParserTests
     [Fact]
     public void ParsesShiftingGear()
     {
-        var packet = Parse(ShiftingHex);
+        var packet = ParseFh6(ShiftingHex);
 
         Assert.Equal(11, packet.Gear);
         Assert.True(packet.IsShifting);
@@ -120,29 +164,81 @@ public sealed class ForzaTelemetryParserTests
     }
 
     [Fact]
-    public void RejectsShortDatagram()
+    public void Fh5ParserUsesFh5Offsets()
     {
-        var bytes = Convert.FromHexString(HighSpeedHex)[..323];
-        Assert.False(ForzaTelemetryParser.TryParse(bytes, out var packet));
-        Assert.Equal(default, packet);
+        var data = BuildFh5Packet();
+
+        Assert.True(TelemetryParsers.FH5.TryParse(data, out var packet, out var error));
+        Assert.Null(error);
+        Assert.Equal(GameTitle.FH5, packet.Game);
+        Assert.Equal(TelemetryPacketStatus.Complete, packet.Status);
+
+        Assert.Equal(50, packet.Speed, 2);
+        Assert.Equal(1234, packet.CarOrdinal);
+        Assert.Equal(1, packet.PositionX, 2);
+        Assert.Equal(212, packet.TireTempFrontLeft, 2);
+        Assert.Equal(5, packet.LapNumber);
+        Assert.Equal(-10, packet.Steer);
+        Assert.Equal(0, packet.CarGroup); // FH5 无此字段
     }
 
     [Fact]
-    public void AcceptsLongerDatagram()
+    public void Fh6ParserDoesNotShareFh5Offsets()
     {
-        var bytes = new byte[ForzaTelemetryOffsets.PacketSize + 8];
+        var data = BuildFh5Packet();
+
+        Assert.True(TelemetryParsers.FH6.TryParse(data, out var packet, out _));
+        Assert.Equal(GameTitle.FH6, packet.Game);
+
+        // FH6 在 256 读速度，而 FH5 的 256 是胎温 212；若共用偏移会得到错误值
+        Assert.Equal(212, packet.Speed, 2);
+        Assert.NotEqual(50, packet.Speed, 2);
+    }
+
+    [Fact]
+    public void RejectsShortDatagram()
+    {
+        var bytes = Convert.FromHexString(HighSpeedHex)[..323];
+        Assert.False(TelemetryParsers.FH6.TryParse(bytes, out var packet, out var error));
+        Assert.Equal(default, packet);
+        Assert.Contains("小于", error);
+    }
+
+    [Fact]
+    public void LongerDatagramIsParsedButMarkedIncomplete()
+    {
+        var bytes = new byte[FH6TelemetryOffsets.PacketSize + 8];
         Convert.FromHexString(HighSpeedHex).CopyTo(bytes, 0);
-        Assert.True(ForzaTelemetryParser.TryParse(bytes, out var packet));
+
+        Assert.True(TelemetryParsers.FH6.TryParse(bytes, out var packet, out var error));
+        Assert.Null(error);
         Assert.Equal(4156, packet.CarOrdinal);
+        Assert.Equal(TelemetryPacketStatus.Incomplete, packet.Status);
+        Assert.False(packet.IsComplete);
+        Assert.Contains("预期", packet.ParseWarning);
+    }
+
+    [Fact]
+    public void FactoryRejectsUnsupportedGames()
+    {
+        Assert.True(TelemetryParsers.TryGet(GameTitle.FH5, out var fh5));
+        Assert.Equal(GameTitle.FH5, fh5.Game);
+
+        Assert.True(TelemetryParsers.TryGet(GameTitle.FH6, out var fh6));
+        Assert.Equal(GameTitle.FH6, fh6.Game);
+
+        Assert.False(TelemetryParsers.TryGet(GameTitle.FH4, out _));
+        Assert.False(TelemetryParsers.TryGet(GameTitle.Unknown, out _));
+        Assert.Null(TelemetryParsers.Get(GameTitle.Unknown));
     }
 
     [Fact]
     public void ConvertsUnits()
     {
-        Assert.Equal(100.0, ForzaTelemetryPacket.FahrenheitToCelsius(212f), 3);
-        Assert.Equal(0.0, ForzaTelemetryPacket.FahrenheitToCelsius(32f), 3);
+        Assert.Equal(100.0, TelemetryPacket.FahrenheitToCelsius(212f), 3);
+        Assert.Equal(0.0, TelemetryPacket.FahrenheitToCelsius(32f), 3);
 
-        var packet = Parse(HighSpeedHex);
+        var packet = ParseFh6(HighSpeedHex);
         Assert.Equal(packet.Throttle / 255f * 100f, packet.ThrottlePercent, 3);
         Assert.Equal(packet.Fuel * 100f, packet.FuelPercent, 3);
     }

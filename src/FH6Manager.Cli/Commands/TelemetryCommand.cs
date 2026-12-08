@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using FH6Manager.Core.Save;
 using FH6Manager.Core.Telemetry;
 
 namespace FH6Manager.Cli.Commands;
@@ -12,6 +13,8 @@ internal static class TelemetryCommand
     {
         var port = 5300;
         var seconds = 6.0;
+        var game = GameTitle.FH6;
+        var gameText = "fh6";
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -23,12 +26,24 @@ internal static class TelemetryCommand
                 case "--seconds" when i + 1 < args.Length:
                     double.TryParse(args[++i], NumberStyles.Float, CultureInfo.InvariantCulture, out seconds);
                     break;
+                case "--game" when i + 1 < args.Length:
+                    gameText = args[++i];
+                    game = gameText.Equals("fh5", StringComparison.OrdinalIgnoreCase) ? GameTitle.FH5
+                        : gameText.Equals("fh6", StringComparison.OrdinalIgnoreCase) ? GameTitle.FH6
+                        : GameTitle.Unknown;
+                    break;
             }
         }
 
         if (port <= 0 || port > 65535)
         {
             Console.Error.WriteLine("端口无效: " + port);
+            return 2;
+        }
+
+        if (!TelemetryParsers.TryGet(game, out var parser))
+        {
+            Console.Error.WriteLine($"不支持的游戏: {gameText}（可选 fh5 / fh6）");
             return 2;
         }
 
@@ -47,7 +62,7 @@ internal static class TelemetryCommand
         {
             udp.Client.ReceiveTimeout = 1000;
 
-            Console.WriteLine($"监听 0.0.0.0:{port}，{seconds:0.#} 秒（进入游戏驾驶以产生数据）");
+            Console.WriteLine($"监听 0.0.0.0:{port}，{parser.Game.DisplayName()} 遥测，{seconds:0.#} 秒（进入游戏驾驶以产生数据）");
 
             var clock = Stopwatch.StartNew();
             var lengths = new HashSet<int>();
@@ -55,9 +70,10 @@ internal static class TelemetryCommand
             var invalid = 0;
             var hasPacket = false;
             var hasActive = false;
-            var last = default(ForzaTelemetryPacket);
-            var lastActive = default(ForzaTelemetryPacket);
+            var last = default(TelemetryPacket);
+            var lastActive = default(TelemetryPacket);
             var activeCount = 0;
+            string? firstError = null;
             var nextReport = 1.0;
 
             while (clock.Elapsed.TotalSeconds < seconds)
@@ -69,7 +85,7 @@ internal static class TelemetryCommand
                     received++;
                     lengths.Add(data.Length);
 
-                    if (ForzaTelemetryParser.TryParse(data, out var packet))
+                    if (parser.TryParse(data, out var packet, out var parseError))
                     {
                         last = packet;
                         hasPacket = true;
@@ -84,6 +100,7 @@ internal static class TelemetryCommand
                     else
                     {
                         invalid++;
+                        firstError ??= parseError;
                     }
                 }
                 catch (SocketException)
@@ -100,9 +117,10 @@ internal static class TelemetryCommand
 
             var elapsed = Math.Max(0.001, clock.Elapsed.TotalSeconds);
             Console.WriteLine();
-            Console.WriteLine($"汇总：{received} 包，有效 {received - invalid}，无效 {invalid}，" +
+            Console.WriteLine($"汇总（{parser.Game.DisplayName()}）：{received} 包，有效 {received - invalid}，无效 {invalid}，" +
                               $"其中比赛中 {activeCount} 包，平均 {received / elapsed:0.0} Hz，" +
-                              $"包长 [{string.Join(", ", lengths.OrderBy(x => x))}]");
+                              $"包长 [{string.Join(", ", lengths.OrderBy(x => x))}]" +
+                              (firstError is null ? "" : $"；首个错误：{firstError}"));
 
             if (hasActive)
             {
@@ -121,7 +139,7 @@ internal static class TelemetryCommand
         }
     }
 
-    private static void PrintLine(double seconds, int received, in ForzaTelemetryPacket packet)
+    private static void PrintLine(double seconds, int received, in TelemetryPacket packet)
     {
         if (packet.TimestampMs == 0)
         {
@@ -135,9 +153,10 @@ internal static class TelemetryCommand
                           $"刹车 {packet.BrakePercent,3:0}%  {(packet.IsRaceActive ? "比赛中" : "未比赛")}");
     }
 
-    private static void PrintPacket(string title, in ForzaTelemetryPacket packet)
+    private static void PrintPacket(string title, in TelemetryPacket packet)
     {
         Console.WriteLine(title + "：");
+        Console.WriteLine($"  游戏 {packet.Game.DisplayName()}  数据包 {(packet.IsComplete ? "完整" : "不完整：" + packet.ParseWarning)}");
         Console.WriteLine($"  速度 {packet.Speed:0.000} m/s = {packet.SpeedKmh:0.0} km/h");
         Console.WriteLine($"  RPM {packet.CurrentEngineRpm:0} / 最大 {packet.EngineMaxRpm:0}");
         Console.WriteLine($"  挡位 {GearText(packet)}  油门 {packet.ThrottlePercent:0}%  刹车 {packet.BrakePercent:0}%  " +
@@ -151,7 +170,7 @@ internal static class TelemetryCommand
                           $"油量 {packet.FuelPercent:0}%  增压 {packet.Boost:0.0} psi");
     }
 
-    private static string GearText(in ForzaTelemetryPacket packet) => packet.Gear switch
+    private static string GearText(in TelemetryPacket packet) => packet.Gear switch
     {
         0 => "N",
         11 => "S",

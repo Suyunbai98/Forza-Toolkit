@@ -59,7 +59,7 @@ src/FH6Manager.Core/
   Tuning/       TuningLibrary, TuningItem
   Backup/       SaveProfile, BackupManifest, BackupService
   Cars/         CarCatalog, CarTableUpdater, DrsCars
-  Telemetry/    ForzaTelemetryOffsets/Packet/Parser, TelemetryListener, TelemetryHub, DrsEvaluator
+  Telemetry/    ITelemetryParser、FH5/FH6 Parser 与 Offsets、TelemetryPacket、Listener/Hub、DrsEvaluator
 
 src/FH6Manager.App/
   MainWindow.xaml(.cs)        外壳、侧栏、页面导航
@@ -179,7 +179,10 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 ### 4.6 遥测
 
 - Forza Data Out：UDP 小端，324 字节。
-- ForzaTelemetryOffsets 集中定义偏移；ForzaTelemetryParser 校验并映射为 ForzaTelemetryPacket。
+- 解析边界：`ITelemetryParser` 由 `FH5TelemetryParser` / `FH6TelemetryParser` 实现，各自只使用本游戏的偏移，
+  统一输出 `TelemetryPacket`（含 Game / Status）。
+- `TelemetryParsers` 按明确的游戏类型选择解析器；未知游戏（FH4/Unknown）不提供解析器，不会静默套用偏移。
+- 长度不足 324 的包直接拒绝；长度大于 324 时仍解析，但 `Status=Incomplete` 并带 `ParseWarning`。
 - TelemetryListener 在后台任务中接收 UDP，绑定 IP/端口（默认 127.0.0.1:5300），异常写入 LastError。
 - TelemetryHub 保存最新包、包计数、无效计数和年龄；TryGetSnapshot 加锁读取。
 - 多个 HUD 窗口共享同一个 listener/hub，避免端口冲突。

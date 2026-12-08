@@ -345,7 +345,7 @@ public sealed class HudRuntime
 
     private TelemetryListener CreateListener()
     {
-        var listener = new TelemetryListener(ParseAddress(), Settings.Port);
+        var listener = new TelemetryListener(TelemetryParsers.FH6, ParseAddress(), Settings.Port);
         listener.Start();
         return listener;
     }

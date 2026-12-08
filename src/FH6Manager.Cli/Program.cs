@@ -54,8 +54,8 @@ FH6 Manager CLI — M0（只读）
   import <压缩包…> [--dry-run] 读取并导入涂装（支持 zip / 7z / rar / tar）
   thumb <输入> <输出.png>      解码 burG/BCXT 纹理缩略图
   cars [--update]              查看车型表覆盖情况 / 从 forzacardb.top 更新车型表
-  telemetry [--port 5300] [--seconds 6]
-                               监听 Forza UDP 遥测，解析并打印实时数据（验证解析器）
+  telemetry [--game fh5|fh6] [--port 5300] [--seconds 6]
+                               监听 Forza UDP 遥测，按指定游戏解析并打印实时数据
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）

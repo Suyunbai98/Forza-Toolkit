@@ -9,10 +9,10 @@ public interface IHudTelemetryAdapter
 {
     void SetCatalog(CarCatalog? catalog);
     void ResetGForcePeak();
-    HudFrame BuildFrame(in ForzaTelemetryPacket packet, bool hasData, bool stale);
-    GForceFrame BuildGForceFrame(in ForzaTelemetryPacket packet, bool hasData);
-    TireFrame BuildTireFrame(in ForzaTelemetryPacket packet, bool hasData);
-    SuspensionFrame BuildSuspensionFrame(in ForzaTelemetryPacket packet, bool hasData);
+    HudFrame BuildFrame(in TelemetryPacket packet, bool hasData, bool stale);
+    GForceFrame BuildGForceFrame(in TelemetryPacket packet, bool hasData);
+    TireFrame BuildTireFrame(in TelemetryPacket packet, bool hasData);
+    SuspensionFrame BuildSuspensionFrame(in TelemetryPacket packet, bool hasData);
 }
 
 public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
@@ -46,7 +46,7 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
 
     public void ResetGForcePeak() => _gPeak = 0;
 
-    public HudFrame BuildFrame(in ForzaTelemetryPacket packet, bool hasData, bool stale)
+    public HudFrame BuildFrame(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var settings = _settings();
         var maxRpm = hasData && packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 10000f;
@@ -153,7 +153,7 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             _drsState.Active);
     }
 
-    public GForceFrame BuildGForceFrame(in ForzaTelemetryPacket packet, bool hasData)
+    public GForceFrame BuildGForceFrame(in TelemetryPacket packet, bool hasData)
     {
         var settings = _settings();
         var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
@@ -169,7 +169,7 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         return new GForceFrame(_gLat, _gLon, currentG, _gPeak);
     }
 
-    public TireFrame BuildTireFrame(in ForzaTelemetryPacket packet, bool hasData)
+    public TireFrame BuildTireFrame(in TelemetryPacket packet, bool hasData)
     {
         var settings = _settings();
         var useF = settings.Tire.Unit.Equals("F", StringComparison.OrdinalIgnoreCase);
@@ -187,7 +187,7 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             useF ? "F" : "C");
     }
 
-    public SuspensionFrame BuildSuspensionFrame(in ForzaTelemetryPacket packet, bool hasData) =>
+    public SuspensionFrame BuildSuspensionFrame(in TelemetryPacket packet, bool hasData) =>
         new(
             hasData ? Math.Clamp(packet.SuspensionTravelFrontLeft, 0f, 1f) : 0f,
             hasData ? Math.Clamp(packet.SuspensionTravelFrontRight, 0f, 1f) : 0f,

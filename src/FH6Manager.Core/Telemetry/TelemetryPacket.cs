@@ -1,8 +1,26 @@
+using FH6Manager.Core.Save;
+
 namespace FH6Manager.Core.Telemetry;
 
-/// <summary>一帧 Forza（FH6）遥测数据。所有单位与游戏发送值一致。</summary>
-public struct ForzaTelemetryPacket
+/// <summary>数据包完整性：长度与解析器预期不一致时为 Incomplete。</summary>
+public enum TelemetryPacketStatus
 {
+    Complete,
+    Incomplete,
+}
+
+/// <summary>一帧 Forza（FH6）遥测数据。所有单位与游戏发送值一致。</summary>
+public struct TelemetryPacket
+{
+    /// <summary>解析该包的游戏；不同游戏不共用偏移。</summary>
+    public GameTitle Game { get; init; }
+
+    public TelemetryPacketStatus Status { get; init; }
+
+    /// <summary>不完整时的可读原因。</summary>
+    public string? ParseWarning { get; init; }
+
+
     public int IsRaceOn { get; init; }
     public uint TimestampMs { get; init; }
 
@@ -91,6 +109,8 @@ public struct ForzaTelemetryPacket
     public byte Gear { get; init; }
     /// <summary>转向 -127（左）…127（右）。</summary>
     public sbyte Steer { get; init; }
+
+    public readonly bool IsComplete => Status == TelemetryPacketStatus.Complete;
 
     public readonly bool IsRaceActive => IsRaceOn != 0;
 

@@ -3,9 +3,10 @@ using System.Net.Sockets;
 
 namespace FH6Manager.Core.Telemetry;
 
-/// <summary>监听 Forza Data Out UDP 包，解析后写入 <see cref="TelemetryHub"/>。</summary>
+/// <summary>监听 Forza Data Out UDP 包，按指定游戏的解析器解析后写入 <see cref="TelemetryHub"/>。</summary>
 public sealed class TelemetryListener : IDisposable
 {
+    private readonly ITelemetryParser _parser;
     private readonly IPAddress _address;
     private readonly int _port;
     private UdpClient? _client;
@@ -13,17 +14,25 @@ public sealed class TelemetryListener : IDisposable
     private Task? _loop;
 
     public TelemetryListener(int port = 5300)
-        : this(IPAddress.Loopback, port)
+        : this(TelemetryParsers.FH6, IPAddress.Loopback, port)
     {
     }
 
     public TelemetryListener(IPAddress address, int port = 5300)
+        : this(TelemetryParsers.FH6, address, port)
     {
+    }
+
+    public TelemetryListener(ITelemetryParser parser, IPAddress address, int port = 5300)
+    {
+        _parser = parser;
         _address = address;
         _port = port;
     }
 
     public TelemetryHub Hub { get; } = new();
+
+    public ITelemetryParser Parser => _parser;
 
     public int Port => _port;
 
@@ -32,6 +41,9 @@ public sealed class TelemetryListener : IDisposable
     public bool IsRunning => _loop is { IsCompleted: false };
 
     public string? LastError { get; private set; }
+
+    /// <summary>最近一次解析失败的说明；收到有效包后清空。</summary>
+    public string? LastParseError { get; private set; }
 
     public void Start()
     {
@@ -46,6 +58,7 @@ public sealed class TelemetryListener : IDisposable
         _cts = new CancellationTokenSource();
         Hub.Reset();
         LastError = null;
+        LastParseError = null;
 
         var token = _cts.Token;
         _loop = Task.Run(() => ReceiveLoopAsync(client, token), token);
@@ -58,10 +71,16 @@ public sealed class TelemetryListener : IDisposable
             while (!token.IsCancellationRequested)
             {
                 var result = await client.ReceiveAsync(token).ConfigureAwait(false);
-                if (ForzaTelemetryParser.TryParse(result.Buffer, out var packet))
+                if (_parser.TryParse(result.Buffer, out var packet, out var parseError))
+                {
+                    LastParseError = null;
                     Hub.Publish(packet);
+                }
                 else
+                {
+                    LastParseError = parseError;
                     Hub.PublishInvalid();
+                }
             }
         }
         catch (OperationCanceledException)
