@@ -223,6 +223,32 @@ public sealed class MainViewModel : INotifyPropertyChanged
         private set => Set(ref _carCatalogCount, value);
     }
 
+    /// <summary>命令行启动参数里的缩放/排序/车型筛选覆盖。</summary>
+    public void ApplyStartupOverrides(double? zoom, int? sortIndex, int? filterCarId)
+    {
+        if (zoom is { } zoomValue)
+        {
+            ZoomPercent = zoomValue;
+            Tuning.ZoomPercent = zoomValue;
+        }
+
+        if (sortIndex is { } index)
+        {
+            if (IsLiveryMode && index < SortOptions.Count)
+                SelectedSort = SortOptions[index];
+            else if (index < Tuning.SortOptions.Count)
+                Tuning.SelectedSort = Tuning.SortOptions[index];
+        }
+
+        if (filterCarId is { } carId)
+        {
+            if (IsLiveryMode)
+                SelectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == carId);
+            else
+                Tuning.SelectedCarFilter = Tuning.CarFilters.FirstOrDefault(f => f.CarId == carId);
+        }
+    }
+
     public async Task InitializeAsync(string? rootOverride = null)
     {
         Status = "正在查找存档…";

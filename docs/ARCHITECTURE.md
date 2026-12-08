@@ -191,7 +191,13 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 ### 5.1 启动与外壳
 
 - App.xaml.cs 解析开发参数（--root、--page、--screenshot、--hud、--preview 等），加载主题与设置。
-- MainWindow 是侧栏 + 页面容器 + 状态栏外壳；页面按 CurrentPage 切换：涂装库、调校库、备份、遥测、设置。
+- MainWindow 只保留外壳、绑定与 UI 生命周期（标题栏、页面容器、状态栏）；页面按 CurrentPage 切换。
+- 业务职责已移出窗口代码：
+  - StartupCoordinator：启动覆盖项、页面导航、HUD 启动与截图验证流程；
+  - DialogService：文件/目录选择、导入预览窗口与提示框；
+  - LiveryWorkflow：涂装读取、导入、单个/批量导出编排；
+  - CarTableWorkflow：车型表更新与重新加载；
+  - ScreenshotService：WPF 可视元素 → PNG。
 - 自定义深色标题栏（V1.0.1）：拖动、双击最大化、边缘缩放，最小化/最大化/关闭按钮与主题统一。
 
 ### 5.2 MVVM 与页面
@@ -428,7 +434,9 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 | HudFrameRenderer.cs | 位图复用与 Skia 绘制入口 |
 | HudPreset.cs / Rendering/* | 预设注册与绘制 |
 | HudWindow / 副窗口 | 透明置顶交互窗口 |
-| MainWindow.xaml / Views/* | 外壳、页面与交互 |
+| MainWindow.xaml / Views/* | 外壳、页面与交互（窗口代码仅绑定与 UI 生命周期） |
+| StartupCoordinator / DialogService | 启动流程、对话框与提示集中管理 |
+| LiveryWorkflow / CarTableWorkflow | 涂装导入导出、车型表更新的应用服务 |
 | SettingsStore.cs / ThemeManager.cs | 设置持久化与主题 |
 
 ---
