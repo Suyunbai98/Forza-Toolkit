@@ -91,7 +91,7 @@ public sealed class BackupService
             var manifest = new BackupManifest(
                 Schema, profile.Key, profile.AccountId, profile.Location.SaveVersion,
                 profile.Location.VersionFolder, entries.Count, total, DateTimeOffset.Now,
-                Fingerprint(entries), entries);
+                BackupValidation.ComputeFingerprint(entries), entries);
 
             // 第二遍：写压缩包（目录结构 = <存档名>/<版本号>/ContainersRoot/...）
             var entryPrefix = $"{profile.Key}/{profile.Location.VersionFolder}/{SaveFolder}/";
@@ -215,6 +215,11 @@ public sealed class BackupService
         using (var check = ZipFile.OpenRead(archive))
         {
             manifest = ReadManifest(check) ?? throw new InvalidDataException("备份 manifest 损坏");
+
+            // 恢复前先做结构校验：清单字段、路径、哈希格式、ZIP 条目一一对应、账号/版本关联。
+            var errors = BackupValidation.ValidateForRestore(profile, manifest, check);
+            if (errors.Count > 0)
+                throw new InvalidDataException("备份校验未通过，已阻止恢复：" + string.Join("；", errors));
         }
 
         // 恢复前快照当前状态
@@ -222,16 +227,25 @@ public sealed class BackupService
         Create(profile with { Key = profile.Key + ".prerestore" }, progress);
 
         var target = profile.Location.ContainersRoot;
-        var wanted = manifest.Files.Select(f => f.Path.Replace('/', '\\')).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var copied = 0;
+        Directory.CreateDirectory(target);
 
+        var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in manifest.Files)
+        {
+            if (!BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _))
+                throw new InvalidDataException("备份路径非法：" + entry.Path);
+            wanted.Add(normalized.Replace('/', '\\'));
+        }
+
+        var copied = 0;
         using (var zip = ZipFile.OpenRead(archive))
         {
             foreach (var entry in manifest.Files)
             {
-                var zipEntry = zip.GetEntry(SavePrefix(manifest) + entry.Path)
+                BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _);
+                var zipEntry = zip.GetEntry(SavePrefix(manifest) + normalized)
                                ?? throw new InvalidDataException("备份缺少条目: " + entry.Path);
-                var to = Path.Combine(target, entry.Path.Replace('/', '\\'));
+                var to = BackupValidation.ResolveTarget(target, normalized);
                 Directory.CreateDirectory(Path.GetDirectoryName(to)!);
                 zipEntry.ExtractToFile(to, overwrite: true);
                 copied++;
@@ -252,7 +266,8 @@ public sealed class BackupService
         var mismatched = 0;
         foreach (var entry in manifest.Files)
         {
-            var path = Path.Combine(target, entry.Path.Replace('/', '\\'));
+            BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _);
+            var path = BackupValidation.ResolveTarget(target, normalized);
             if (!File.Exists(path) || !string.Equals(HashFile(path), entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 mismatched++;
         }
@@ -278,8 +293,16 @@ public sealed class BackupService
         return full;
     }
 
-    private static BackupVerification VerifyZip(ZipArchive zip, BackupManifest manifest)
+    private static BackupVerification VerifyZip(ZipArchive zip, BackupManifest? manifest)
     {
+        if (manifest is null)
+            return new BackupVerification(false, 0, 0, 0, ["备份 manifest 缺失或损坏"]);
+
+        var structural = BackupValidation.ValidateManifest(manifest).ToList();
+        structural.AddRange(BackupValidation.ValidateZipEntries(zip, manifest));
+        if (structural.Count > 0)
+            return new BackupVerification(false, manifest.Files.Count, 0, 0, structural.Take(10).ToList());
+
         var missing = 0;
         var mismatched = 0;
         var errors = new List<string>();
@@ -411,14 +434,6 @@ public sealed class BackupService
                 // 忽略
             }
         }
-    }
-
-    private static string Fingerprint(List<BackupFileEntry> entries)
-    {
-        var sb = new StringBuilder();
-        foreach (var e in entries.OrderBy(e => e.Path, StringComparer.Ordinal))
-            sb.Append(e.Path).Append('|').Append(e.Bytes).Append('|').Append(e.Sha256).Append('\n');
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(sb.ToString()))).ToLowerInvariant()[..32];
     }
 
     public static string HashFile(string path)

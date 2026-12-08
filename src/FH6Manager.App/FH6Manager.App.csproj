@@ -8,13 +8,13 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>FH6Manager</AssemblyName>
     <RootNamespace>FH6Manager.App</RootNamespace>
-    <Version>1.0.1</Version>
+    <Version>1.0.2</Version>
     <Product>FH6 工具箱</Product>
     <AssemblyTitle>FH6 工具箱</AssemblyTitle>
     <Description>Forza Horizon 6 工具箱</Description>
-    <AssemblyVersion>1.0.1.0</AssemblyVersion>
-    <FileVersion>1.0.1.0</FileVersion>
-    <InformationalVersion>V1.0.1</InformationalVersion>
+    <AssemblyVersion>1.0.2.0</AssemblyVersion>
+    <FileVersion>1.0.2.0</FileVersion>
+    <InformationalVersion>V1.0.2</InformationalVersion>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>

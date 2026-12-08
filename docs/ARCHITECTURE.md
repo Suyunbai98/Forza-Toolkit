@@ -1,7 +1,7 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.1
-- **日期**：2026-12-01
+- **版本**：V1.0.2
+- **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
 
@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 4.156.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（66 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（110 项） |
 
 ### 2.2 依赖方向
 
@@ -140,8 +140,14 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 
 - manifest.json 记录 Schema、账号、SaveVersion、版本目录、文件列表、每文件 SHA-256、总大小、创建时间、指纹。
 - 创建流程：扫描 → 生成清单 → 写临时 ZIP → 逐文件校验 → 原子替换旧备份。
-- Verify 校验 ZIP 内文件数量、大小、SHA-256。
-- Restore 先做 pre-restore 备份，再复制/删除文件，最后校验。
+- Verify 先做结构校验，再逐文件比对大小与 SHA-256。
+- 恢复前 BackupValidation 强制校验：
+  - 清单：schema、ProfileKey、VersionFolder、文件数、总大小、指纹、SHA-256 格式；
+  - 路径：拒绝绝对路径、空段、`.`/`..`、非法字符、保留设备名与重复规范化路径；
+  - 目标路径：统一分隔符后 `Path.GetFullPath`，用带分隔符的根做边界比较；
+  - ZIP：条目与清单一对应，拒绝重复、缺失、未声明、大小不一致与反斜杠条目；
+  - 关联：ProfileKey / 账号 / 存档格式版本必须与目标一致，否则拒绝恢复。
+- Restore 先做 pre-restore 备份，再按校验后的路径复制/删除文件，最后逐文件哈希比对。
 - Export 将已有槽位复制为独立的恢复包。
 - 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
 
@@ -266,10 +272,10 @@ UDP → TelemetryListener → TelemetryHub → HudService.Tick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.1）目录：
+发布包（V1.0.2）目录：
 
 ~~~
-FH6工具箱-V1.0.1/
+FH6工具箱-V1.0.2/
   启动 FH6 工具箱.bat
   程序/FH6Manager.exe        # 单文件自包含
   数据/*.json
@@ -349,12 +355,12 @@ dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true \
   -p:IncludeNativeLibrariesForSelfExtract=true \
   -p:EnableCompressionInSingleFile=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.1"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.2"
 ~~~
 
-- 测试：66/66。
+- 测试：110/110。
 - 发布：单文件自包含，含 .NET 运行库；首次启动需解压运行时，稍慢。
-- 版本：1.0.1，标签 v1.0.1。
+- 版本：1.0.2，标签 v1.0.2。
 - 发布包结构见第 6 节；根目录只有一个启动 bat。
 
 ---
@@ -404,4 +410,4 @@ dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.1 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.2 发布，架构图位于 docs/arch/。_

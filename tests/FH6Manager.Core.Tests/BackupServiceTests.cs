@@ -118,7 +118,7 @@ public sealed class BackupServiceTests : IDisposable
 
         var result = _service.Verify("u_test");
         Assert.False(result.Ok);
-        Assert.Equal(1, result.Mismatched);
+        Assert.NotEmpty(result.Errors);
     }
 
     [Fact]
