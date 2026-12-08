@@ -11,6 +11,6 @@
     <ProjectReference Include="../FH6Manager.Core/FH6Manager.Core.csproj" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="SkiaSharp" Version="4.156.0" />
+    <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 </Project>

@@ -19,7 +19,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../FH6Manager.Core/FH6Manager.Core.csproj" />
-    <PackageReference Include="SkiaSharp" Version="3.119.0" />
+    <PackageReference Include="SkiaSharp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../data/car_ids.json" Link="data/car_ids.json" CopyToOutputDirectory="PreserveNewest" />
