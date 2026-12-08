@@ -47,7 +47,7 @@ public sealed class LiveryImportTests : IDisposable
         return ms.ToArray();
     }
 
-    private string BuildZip(string folder, int car)
+    private string BuildZip(string folder, int car, params (string Name, byte[] Bytes, bool Symlink)[] extra)
     {
         Directory.CreateDirectory(_root);
         var zip = Path.Combine(_root, "package.zip");
@@ -55,12 +55,14 @@ public sealed class LiveryImportTests : IDisposable
         Add(archive, folder + "/C_livery", LiveryCodec.EncodeEnvelope(BuildPayload(car)));
         Add(archive, folder + "/header", BuildHeader("Test Livery", "Tester"));
         Add(archive, folder + "/bigThumb.webp", [1, 2, 3]);
+        foreach (var (name, bytes, symlink) in extra) Add(archive, name, bytes, symlink);
         return zip;
     }
 
-    private static void Add(ZipArchive archive, string name, byte[] bytes)
+    private static void Add(ZipArchive archive, string name, byte[] bytes, bool symlink = false)
     {
         var entry = archive.CreateEntry(name, CompressionLevel.NoCompression);
+        if (symlink) entry.ExternalAttributes = unchecked((int)(0xA1FFu << 16)); // Unix mode 0120777
         using var stream = entry.Open();
         stream.Write(bytes);
     }
@@ -169,6 +171,68 @@ public sealed class LiveryImportTests : IDisposable
         Assert.True(Directory.Exists(orphanBackup));
         Assert.True(Directory.Exists(freshTemp));
         Assert.True(Directory.Exists(real));
+    }
+
+    [Fact]
+    public void ResolveUnderRejectsSiblingWithSamePrefix()
+    {
+        var root = Path.Combine(_root, "root");
+        Directory.CreateDirectory(root);
+
+        // Temp 与 TempOther 同前缀，字符串 StartsWith 会误判；相对路径检查必须拒绝。
+        Assert.Throws<InvalidOperationException>(() => LiveryArchive.ResolveUnder(root, "../rootOther/file.bin"));
+        Assert.Throws<InvalidOperationException>(() => LiveryArchive.ResolveUnder(root, "sub/../../outside.bin"));
+
+        var inside = LiveryArchive.ResolveUnder(root, "sub/file.bin");
+        var prefix = Path.GetFullPath(root) + Path.DirectorySeparatorChar;
+        Assert.StartsWith(prefix, inside, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void ImportRejectsDotDotEntryAndNeverWritesOutside()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123, ($"{name}/../evil.txt", [1], false));
+        var package = LiveryArchive.Read(zip).Packages.Single();
+
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
+        Assert.Contains("..", error.Message);
+        Assert.False(File.Exists(Path.Combine(_root, "evil.txt")));
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
+    }
+
+    [Fact]
+    public void ImportRejectsAbsoluteEntryPath()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123, ("C:/evil.txt", [1], false));
+        var package = LiveryArchive.Read(zip).Packages.Single();
+
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
+        Assert.Contains("绝对路径", error.Message);
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+    }
+
+    [Fact]
+    public void ImportRejectsSymlinkEntry()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123, ($"{name}/link", "outside-target"u8.ToArray(), true));
+        var package = LiveryArchive.Read(zip).Packages.Single();
+
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
+        Assert.Contains("符号链接", error.Message);
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
     }
 
     public void Dispose()

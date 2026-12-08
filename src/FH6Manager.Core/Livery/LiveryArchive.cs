@@ -5,6 +5,7 @@ using FH6Manager.Core.Codecs;
 using FH6Manager.Core.Save;
 using SharpCompress.Archives;
 using SharpCompress.Common;
+using SharpCompress.Common.Tar;
 using SharpCompress.Readers;
 
 namespace FH6Manager.Core.Livery;
@@ -51,6 +52,16 @@ public static partial class LiveryArchive
     public const string HeaderName = "header";
 
     public static readonly string[] SupportedExtensions = [".zip", ".7z", ".rar", ".tar"];
+
+    // 归档条目名里不允许出现的字符（按 Windows 规则，避免解压后出现异常文件名）。
+    private static readonly char[] InvalidEntryNameChars = ['<', '>', ':', '"', '|', '?', '*'];
+
+    private static readonly HashSet<string> ReservedEntryNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
 
     [GeneratedRegex(@"^Livery_(\d{4})_(\d{14})$", RegexOptions.CultureInvariant)]
     private static partial Regex FolderPattern();
@@ -197,6 +208,10 @@ public static partial class LiveryArchive
         var existed = Directory.Exists(target);
         if (existed && !overwrite) throw new InvalidOperationException("目标涂装已存在");
 
+        // zip 的符号链接用 Unix mode 标记在 external attributes 里，先按 zip 中央目录扫一遍；
+        // tar/7z/rar 的链接由提取循环里的 LinkTarget / Mode 检查兜底。
+        RejectZipSymlinks(package.ArchivePath);
+
         // 清理上次异常退出留下的同目录临时目录；超过 1 小时才动，避免影响并发导入。
         CleanupStaleArtifacts(root);
 
@@ -215,15 +230,17 @@ public static partial class LiveryArchive
                     var entry = reader.Entry;
                     if (entry.IsDirectory) continue;
 
-                    var full = Normalize(entry.Key);
-                    if (!full.StartsWith(package.FolderName + "/", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsSpecialEntry(entry))
+                        throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
 
-                    var relative = full[(package.FolderName.Length + 1)..];
-                    if (relative.Length == 0) continue;
+                    if (!TryGetEntryPath(entry.Key, package.FolderName, out var relative, out var pathError))
+                    {
+                        if (pathError is not null)
+                            throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
+                        continue;
+                    }
 
-                    var destination = Path.Combine(temp, relative);
-                    if (!Path.GetFullPath(destination).StartsWith(temp, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidOperationException("压缩包包含越界路径");
+                    var destination = ResolveUnder(temp, relative);
 
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
                     using (var input = reader.OpenEntryStream())
@@ -349,6 +366,135 @@ public static partial class LiveryArchive
             if (actual != file.Bytes)
                 throw new InvalidDataException($"解压文件大小不一致：{relative}（{actual} ≠ {file.Bytes}）");
         }
+    }
+
+    /// <summary>
+    /// 把归档条目名解析为相对目标目录的路径。
+    /// 不属于该目录的条目返回 false 且 error 为空；路径非法时返回 false 并给出原因。
+    /// </summary>
+    private static bool TryGetEntryPath(string? key, string folderName, out string relative, out string? error)
+    {
+        relative = string.Empty;
+        error = null;
+        if (string.IsNullOrEmpty(key)) return false;
+
+        var normalized = key.Replace('\\', '/');
+        while (normalized.StartsWith("./", StringComparison.Ordinal)) normalized = normalized[2..];
+        if (normalized.Length == 0) return false;
+
+        if (Path.IsPathRooted(key) || normalized.StartsWith('/') ||
+            (normalized.Length >= 2 && char.IsLetter(normalized[0]) && normalized[1] == ':'))
+        {
+            error = "绝对路径";
+            return false;
+        }
+
+        var parts = normalized.Split('/');
+        if (parts.Length < 2 || !string.Equals(parts[0], folderName, StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        foreach (var part in parts)
+        {
+            if (part.Length == 0)
+            {
+                error = "空路径段";
+                return false;
+            }
+
+            if (part is "." or "..")
+            {
+                error = "包含 . 或 .. 路径段";
+                return false;
+            }
+
+            if (part.Any(char.IsControl))
+            {
+                error = "包含控制字符";
+                return false;
+            }
+
+            if (part.IndexOfAny(InvalidEntryNameChars) >= 0)
+            {
+                error = "包含非法字符";
+                return false;
+            }
+
+            if (part[^1] is ' ' or '.')
+            {
+                error = "路径段以空格或点结尾";
+                return false;
+            }
+
+            if (ReservedEntryNames.Contains(part.Split('.')[0]))
+            {
+                error = "使用了 Windows 保留名称";
+                return false;
+            }
+        }
+
+        relative = string.Join('/', parts[1..]);
+        return relative.Length > 0;
+    }
+
+    /// <summary>
+    /// 规范化根目录（补目录分隔符）并解析候选路径，再用 Path.GetRelativePath 判断包含关系，
+    /// 而不是比较字符串前缀（避免 Temp 与 TempOther 这类同前缀目录误判）。
+    /// </summary>
+    internal static string ResolveUnder(string root, string relativePath)
+    {
+        var rootFull = Path.GetFullPath(root);
+        if (!rootFull.EndsWith(Path.DirectorySeparatorChar))
+            rootFull += Path.DirectorySeparatorChar;
+
+        var candidate = Path.GetFullPath(
+            Path.Combine(rootFull, relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        var relative = Path.GetRelativePath(rootFull, candidate);
+        if (Path.IsPathRooted(relative) ||
+            relative == ".." ||
+            relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+        {
+            throw new InvalidOperationException("压缩包包含越界路径");
+        }
+
+        return candidate;
+    }
+
+    /// <summary>扫描 zip 中央目录，拒绝 Unix 符号链接条目（mode 高四位为 0xA）。</summary>
+    private static void RejectZipSymlinks(string archivePath)
+    {
+        string? symlink = null;
+
+        try
+        {
+            using var zip = ZipFile.OpenRead(archivePath);
+            foreach (var entry in zip.Entries)
+            {
+                var mode = (entry.ExternalAttributes >> 16) & 0xFFFF;
+                if ((mode & 0xF000) == 0xA000)
+                {
+                    symlink = entry.FullName;
+                    break;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 不是可读的 zip（7z/rar/tar 等），交给 SharpCompress 解析。
+            return;
+        }
+
+        if (symlink is not null)
+            throw new InvalidDataException("压缩包包含符号链接条目：" + symlink);
+    }
+
+    /// <summary>符号链接 / 硬链接等特殊条目一律拒绝，避免解压后写入越界。</summary>
+    private static bool IsSpecialEntry(IEntry entry)
+    {
+        if (!string.IsNullOrEmpty(entry.LinkTarget)) return true;
+
+        // tar 的符号链接：Unix mode 高四位为 0xA（S_IFLNK）。
+        return entry is TarEntry tar && (tar.Mode & 0xF000) == 0xA000;
     }
 
     private static bool TrySplitArtifactName(string name, out string baseName, out bool isBackup)
