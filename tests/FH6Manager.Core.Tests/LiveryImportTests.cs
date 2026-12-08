@@ -1,0 +1,178 @@
+using System.IO.Compression;
+using System.Text;
+using FH6Manager.Core.Codecs;
+using FH6Manager.Core.Livery;
+using FH6Manager.Core.Save;
+using Xunit;
+
+namespace FH6Manager.Core.Tests;
+
+public sealed class LiveryImportTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "fh6imp_" + Guid.NewGuid().ToString("N"));
+
+    private static byte[] BuildPayload(int car)
+    {
+        var ms = new MemoryStream();
+        ms.Write(Encoding.ASCII.GetBytes("vlrc"));
+        ms.Write(BitConverter.GetBytes(2u));
+        ms.Write(BitConverter.GetBytes(1u));
+        ms.Write(BitConverter.GetBytes(0u));
+        ms.Write(BitConverter.GetBytes((uint)car));
+        ms.Write(BitConverter.GetBytes(0u));
+        ms.Write(new byte[2]);
+
+        ms.Write(Encoding.ASCII.GetBytes("yrvl"));
+        ms.Write(BitConverter.GetBytes(4));
+        ms.Write(new byte[4]);
+        return ms.ToArray();
+    }
+
+    private static byte[] BuildHeader(string title, string author)
+    {
+        var ms = new MemoryStream();
+        void U32(uint v) => ms.Write(BitConverter.GetBytes(v));
+        void U16(ushort v) => ms.Write(BitConverter.GetBytes(v));
+        void Str(string s) { U32((uint)s.Length); ms.Write(Encoding.Unicode.GetBytes(s)); }
+
+        U32(7);
+        Str(title);
+        U32(0);
+        U16(2026); U16(1); U16(0); U16(2); U16(3); U16(4); U16(0); U16(0);
+        U32(1);
+        ms.Write(new byte[6]);
+        U16(9);
+        Str(author);
+        ms.Write(new byte[8]);
+        return ms.ToArray();
+    }
+
+    private string BuildZip(string folder, int car)
+    {
+        Directory.CreateDirectory(_root);
+        var zip = Path.Combine(_root, "package.zip");
+        using var archive = ZipFile.Open(zip, ZipArchiveMode.Create);
+        Add(archive, folder + "/C_livery", LiveryCodec.EncodeEnvelope(BuildPayload(car)));
+        Add(archive, folder + "/header", BuildHeader("Test Livery", "Tester"));
+        Add(archive, folder + "/bigThumb.webp", [1, 2, 3]);
+        return zip;
+    }
+
+    private static void Add(ZipArchive archive, string name, byte[] bytes)
+    {
+        var entry = archive.CreateEntry(name, CompressionLevel.NoCompression);
+        using var stream = entry.Open();
+        stream.Write(bytes);
+    }
+
+    private static SaveLocation Location(string root) => new()
+    {
+        ContainersRoot = root,
+        PgsUserRoot = root,
+        CurrentLink = root,
+        VersionFolder = "1",
+    };
+
+    [Fact]
+    public void ImportReplacesExistingContainerAndCleansArtifacts()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+
+        var root = Path.Combine(_root, "save");
+        var target = Path.Combine(root, name);
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "old-only.txt"), "old");
+
+        var staleTemp = target + LiveryArchive.ImportSuffix + "oldtmp";
+        Directory.CreateDirectory(staleTemp);
+        Directory.SetLastWriteTimeUtc(staleTemp, DateTime.UtcNow.AddHours(-2));
+
+        var result = LiveryArchive.Import(package, Location(root));
+
+        Assert.True(Directory.Exists(target));
+        Assert.False(File.Exists(Path.Combine(target, "old-only.txt")));
+        Assert.True(File.Exists(Path.Combine(target, "C_livery")));
+        Assert.False(Directory.Exists(staleTemp));
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.BackupSuffix + "*"));
+        Assert.Equal(3, result.FilesWritten);
+    }
+
+    [Fact]
+    public void ImportRefusesExistingWhenOverwriteDisabled()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(Path.Combine(root, name));
+
+        Assert.Throws<InvalidOperationException>(() => LiveryArchive.Import(package, Location(root), overwrite: false));
+        Assert.True(Directory.Exists(Path.Combine(root, name)));
+    }
+
+    [Fact]
+    public void ReplaceDirectoryRollsBackWhenNewDirectoryMissing()
+    {
+        var root = Path.Combine(_root, "save");
+        var target = Path.Combine(root, "Livery_0123_20260102030405");
+        Directory.CreateDirectory(target);
+        File.WriteAllText(Path.Combine(target, "keep.txt"), "keep");
+
+        var missingTemp = Path.Combine(root, "missing-temp");
+        var error = Assert.Throws<IOException>(() => LiveryArchive.ReplaceDirectory(missingTemp, target, true));
+
+        Assert.Contains("已恢复原目录", error.Message);
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(target, "keep.txt")));
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.BackupSuffix + "*"));
+    }
+
+    [Fact]
+    public void ReplaceDirectoryWithoutOldTargetReportsFailureOnly()
+    {
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+        var target = Path.Combine(root, "Livery_0123_20260102030405");
+        var missingTemp = Path.Combine(root, "missing-temp");
+
+        var error = Assert.Throws<IOException>(() => LiveryArchive.ReplaceDirectory(missingTemp, target, false));
+
+        Assert.Contains("写入涂装目录失败", error.Message);
+        Assert.False(Directory.Exists(target));
+    }
+
+    [Fact]
+    public void CleanupRemovesStaleTempAndSupersededBackupOnly()
+    {
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+        var real = Path.Combine(root, "Livery_0001_20260101000000");
+        Directory.CreateDirectory(real);
+
+        var staleTemp = Path.Combine(root, "Livery_0001_20260101000000" + LiveryArchive.ImportSuffix + "aaaaaa");
+        var staleBackup = Path.Combine(root, "Livery_0001_20260101000000" + LiveryArchive.BackupSuffix + "bbbbbb");
+        var orphanBackup = Path.Combine(root, "Livery_0002_20260101000000" + LiveryArchive.BackupSuffix + "cccccc");
+        var freshTemp = Path.Combine(root, "Livery_0003_20260101000000" + LiveryArchive.ImportSuffix + "dddddd");
+
+        foreach (var dir in new[] { staleTemp, staleBackup, orphanBackup, freshTemp })
+            Directory.CreateDirectory(dir);
+
+        var old = DateTime.UtcNow.AddHours(-2);
+        foreach (var dir in new[] { staleTemp, staleBackup, orphanBackup })
+            Directory.SetLastWriteTimeUtc(dir, old);
+
+        var removed = LiveryArchive.CleanupStaleArtifacts(root, TimeSpan.FromHours(1));
+
+        Assert.Equal(2, removed);
+        Assert.False(Directory.Exists(staleTemp));
+        Assert.False(Directory.Exists(staleBackup));
+        Assert.True(Directory.Exists(orphanBackup));
+        Assert.True(Directory.Exists(freshTemp));
+        Assert.True(Directory.Exists(real));
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+}

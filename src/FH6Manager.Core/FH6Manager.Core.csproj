@@ -10,4 +10,7 @@
     <PackageReference Include="BCnEncoder.Net" Version="2.3.0" />
     <PackageReference Include="SharpCompress" Version="0.50.9" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FH6Manager.Core.Tests" />
+  </ItemGroup>
 </Project>

@@ -170,7 +170,17 @@ public static partial class LiveryArchive
             files);
     }
 
-    /// <summary>导入到存档目录（先解压到临时目录，校验通过后原子替换）。</summary>
+    internal const string ImportSuffix = ".import-";
+    internal const string BackupSuffix = ".bak-";
+
+    /// <summary>异常退出残留的临时目录/已过期备份，超过这个时间才由清理策略回收。</summary>
+    private static readonly TimeSpan StaleArtifactAge = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// 导入到存档目录：先解压到临时目录并逐文件校验，再用可回滚的方式替换正式目录。
+    /// 旧目录先改名为同级备份，新目录就位成功后才删除备份；新目录移动失败时把旧目录移回。
+    /// 异常退出留下的临时目录 / 已过期备份由 <see cref="CleanupStaleArtifacts"/> 清理。
+    /// </summary>
     public static LiveryImportResult Import(LiveryPackage package, SaveLocation location, bool overwrite = true)
     {
         if (!FolderPattern().IsMatch(package.FolderName))
@@ -181,10 +191,16 @@ public static partial class LiveryArchive
         if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("目标路径越界");
 
+        if (File.Exists(target))
+            throw new InvalidOperationException("目标位置已存在同名文件");
+
         var existed = Directory.Exists(target);
         if (existed && !overwrite) throw new InvalidOperationException("目标涂装已存在");
 
-        var temp = target + ".import-" + Guid.NewGuid().ToString("N")[..6];
+        // 清理上次异常退出留下的同目录临时目录；超过 1 小时才动，避免影响并发导入。
+        CleanupStaleArtifacts(root);
+
+        var temp = target + ImportSuffix + Guid.NewGuid().ToString("N")[..6];
 
         try
         {
@@ -219,6 +235,9 @@ public static partial class LiveryArchive
                 }
             });
 
+            // 完整解压校验：清单里的每个文件都必须存在且大小一致，然后才允许碰正式目录。
+            VerifyExtracted(temp, package.Files);
+
             var payloadPath = Path.Combine(temp, PayloadName);
             if (!File.Exists(payloadPath)) throw new InvalidDataException("压缩包缺少 C_livery");
             if (!LiveryCodec.TryDecodeEnvelope(File.ReadAllBytes(payloadPath), out var envelope, out var decodeError))
@@ -227,15 +246,143 @@ public static partial class LiveryArchive
             if (doc.Header.CarOrdinal != package.CarId)
                 throw new InvalidDataException("导入后车号与预览不一致");
 
-            if (Directory.Exists(target)) Directory.Delete(target, recursive: true);
-            Directory.Move(temp, target);
+            ReplaceDirectory(temp, target, existed);
 
             return new LiveryImportResult(package.FolderName, target, count, bytes);
         }
         catch
         {
-            try { if (Directory.Exists(temp)) Directory.Delete(temp, recursive: true); } catch { }
+            TryDeleteDirectory(temp);
             throw;
+        }
+    }
+
+    /// <summary>用临时目录替换正式目录；原目录先改名备份，失败则回滚，成功后才删备份。</summary>
+    internal static void ReplaceDirectory(string tempDirectory, string targetDirectory, bool targetExists)
+    {
+        string? backup = null;
+
+        if (targetExists)
+        {
+            backup = targetDirectory + BackupSuffix + Guid.NewGuid().ToString("N")[..6];
+            Directory.Move(targetDirectory, backup);
+        }
+
+        try
+        {
+            Directory.Move(tempDirectory, targetDirectory);
+        }
+        catch (Exception moveError)
+        {
+            if (backup is null)
+                throw new IOException("写入涂装目录失败：" + moveError.Message, moveError);
+
+            try
+            {
+                if (!Directory.Exists(targetDirectory))
+                    Directory.Move(backup, targetDirectory);
+            }
+            catch (Exception rollbackError)
+            {
+                throw new IOException(
+                    $"写入涂装目录失败，旧目录未能自动移回；原目录保留在 {backup}。" +
+                    $"原始错误：{moveError.Message}；回滚错误：{rollbackError.Message}", moveError);
+            }
+
+            throw new IOException("写入涂装目录失败，已恢复原目录：" + moveError.Message, moveError);
+        }
+
+        if (backup is not null)
+            TryDeleteDirectory(backup);
+    }
+
+    /// <summary>
+    /// 清理异常退出留下的导入残留：临时目录直接回收；备份目录仅在正式目录已存在时回收
+    /// （正式目录缺失时备份可能是唯一副本，保留供人工恢复）。
+    /// </summary>
+    public static int CleanupStaleArtifacts(string containersRoot, TimeSpan? olderThan = null)
+    {
+        if (!Directory.Exists(containersRoot)) return 0;
+
+        var age = olderThan ?? StaleArtifactAge;
+        var cutoff = DateTime.UtcNow - age;
+        var removed = 0;
+
+        foreach (var dir in Directory.EnumerateDirectories(containersRoot))
+        {
+            var name = Path.GetFileName(dir);
+            if (!TrySplitArtifactName(name, out var baseName, out var isBackup)) continue;
+            if (!FolderPattern().IsMatch(baseName)) continue;
+
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) > cutoff) continue;
+
+                var target = Path.Combine(containersRoot, baseName);
+                if (isBackup && !Directory.Exists(target)) continue;
+
+                Directory.Delete(dir, recursive: true);
+                removed++;
+            }
+            catch
+            {
+                // 单个目录删不掉不影响导入
+            }
+        }
+
+        return removed;
+    }
+
+    private static void VerifyExtracted(string directory, IReadOnlyList<LiveryPackageFile> files)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in files)
+        {
+            var relative = file.RelativePath.Replace('\\', '/');
+            if (relative.Length == 0 || !seen.Add(relative)) continue;
+
+            var path = Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar));
+            if (!File.Exists(path))
+                throw new InvalidDataException("解压不完整，缺少文件：" + relative);
+
+            var actual = new FileInfo(path).Length;
+            if (actual != file.Bytes)
+                throw new InvalidDataException($"解压文件大小不一致：{relative}（{actual} ≠ {file.Bytes}）");
+        }
+    }
+
+    private static bool TrySplitArtifactName(string name, out string baseName, out bool isBackup)
+    {
+        var import = name.IndexOf(ImportSuffix, StringComparison.OrdinalIgnoreCase);
+        if (import > 0)
+        {
+            baseName = name[..import];
+            isBackup = false;
+            return true;
+        }
+
+        var backup = name.IndexOf(BackupSuffix, StringComparison.OrdinalIgnoreCase);
+        if (backup > 0)
+        {
+            baseName = name[..backup];
+            isBackup = true;
+            return true;
+        }
+
+        baseName = name;
+        isBackup = false;
+        return false;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // 残留由 CleanupStaleArtifacts 处理
         }
     }
 
