@@ -43,19 +43,27 @@
 
 1. 改版本：`src/FH6Manager.App/FH6Manager.App.csproj` 的 `Version`/`AssemblyVersion`/`InformationalVersion`，以及 `MainWindow.xaml` 三处版本文本、README 版本行。
 2. 构建与测试：`dotnet build FH6Manager.slnx -c Release`、`dotnet test`。
-3. 发布单文件程序：
+3. 发布多文件程序（不再单文件）：
 
    ```powershell
    dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 `
-     --self-contained true -p:PublishSingleFile=true `
-     -p:IncludeNativeLibrariesForSelfExtract=true `
-     -p:EnableCompressionInSingleFile=true `
+     --self-contained true `
      -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-<版本>"
    ```
 
-4. 组装发行目录（`程序/` + `数据/` + `文档/` + 根目录启动 bat），压缩为
-   `E:\软件\打包区\软件发行包\V<版本>\FH6工具箱-V<版本>-win-x64.zip`。
-5. 源码包：
+4. 发布根目录启动器（单个 exe，自包含 + 裁剪，只负责启动 `程序/FH6Manager.exe` 并转发参数）：
+
+   ```powershell
+   dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 `
+     --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true `
+     -o "E:\软件\打包区\软件发行包\_构建输出\launcher-<版本>"
+   ```
+
+   把输出中的 `FH6Launcher.exe` 复制并重命名为发行目录根部的 `启动 FH6 工具箱.exe`。
+
+5. 组装发行目录：根目录 `启动 FH6 工具箱.exe` + `程序/`（第 3 步全部输出）+ `数据/` + `文档/`，
+   压缩为 `E:\软件\打包区\软件发行包\V<版本>\FH6工具箱-V<版本>-win-x64.zip`。
+6. 源码包：
 
    ```powershell
    git archive --format=zip --prefix="FH6工具箱-V<版本>-源码/" `
@@ -63,8 +71,8 @@
    ```
 
    `git archive` 只包含已跟踪文件；仓库已不含测试数据与发行物，因此源码包天然干净。
-6. 文档成品：由 `docs/*.md` 生成 `.docx`，与 `.md` 一起放入发行包的 `文档/`。
-7. 生成 `SHA256SUMS.txt`，提交代码并打标签，推送。
+7. 文档成品：由 `docs/*.md` 生成 `.docx`，与 `.md` 一起放入发行包的 `文档/`。
+8. 生成 `SHA256SUMS.txt`，提交代码并打标签，推送。
 
 ## 5. 清理检查
 

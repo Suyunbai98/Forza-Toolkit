@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.2
+- **版本**：V1.0.3
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 4.156.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（110 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（121 项） |
 
 ### 2.2 依赖方向
 
@@ -274,17 +274,17 @@ UDP → TelemetryListener → TelemetryHub → HudService.Tick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.2）目录：
+发布包（V1.0.3）目录：
 
 ~~~
-FH6工具箱-V1.0.2/
-  启动 FH6 工具箱.bat
-  程序/FH6Manager.exe        # 单文件自包含
+FH6工具箱-V1.0.3/
+  启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
+  程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
   文档/使用说明、开发日志
 ~~~
 
-CarCatalog 会向上查找 data/数据，因此单文件 exe 放在 程序/ 时仍能读取同级 数据/。
+CarCatalog 会向上查找 data/数据，因此程序放在 程序/ 时仍能读取同级 数据/。
 
 ---
 
@@ -354,16 +354,17 @@ CarCatalog 会向上查找 data/数据，因此单文件 exe 放在 程序/ 时�
 dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
-  --self-contained true -p:PublishSingleFile=true \
-  -p:IncludeNativeLibrariesForSelfExtract=true \
-  -p:EnableCompressionInSingleFile=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.2"
+  --self-contained true \
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.3"
+dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
+  --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.3"
 ~~~
 
-- 测试：110/110。
-- 发布：单文件自包含，含 .NET 运行库；首次启动需解压运行时，稍慢。
-- 版本：1.0.2，标签 v1.0.2。
-- 发布包结构见第 6 节；根目录只有一个启动 bat。
+- 测试：121/121。
+- 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
+- 版本：1.0.3，标签 v1.0.3。
+- 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
 
@@ -412,4 +413,4 @@ dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.2 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.3 发布，架构图位于 docs/arch/。_
