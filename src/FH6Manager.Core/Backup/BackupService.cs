@@ -200,8 +200,10 @@ public sealed class BackupService
     }
 
     /// <summary>
-    /// 把压缩包解到存档目录（镜像：多余文件会被删除），恢复后逐文件哈希比对，
-    /// 只有与备份逐字节一致才算成功。
+    /// 把压缩包恢复到存档目录（镜像：备份里没有的文件会被移除）。
+    /// 先解压到独立暂存目录并逐文件哈希校验，再用“旧文件移入回滚目录 → 暂存文件移入正式位置”
+    /// 的事务方式替换；任一步失败会回滚已做的修改。
+    /// 返回值区分 完全成功 / 已回滚 / 回滚失败 三种结果。
     /// </summary>
     public RestoreResult Restore(SaveProfile profile, Action<string>? progress = null)
     {
@@ -222,60 +224,266 @@ public sealed class BackupService
                 throw new InvalidDataException("备份校验未通过，已阻止恢复：" + string.Join("；", errors));
         }
 
-        // 恢复前快照当前状态
+        // 恢复前快照当前状态（即使后续回滚失败，也有整包可人工恢复）
         progress?.Invoke("保存当前状态快照…");
-        Create(profile with { Key = profile.Key + ".prerestore" }, progress);
+        var preRestore = Create(profile with { Key = profile.Key + ".prerestore" }, progress).ArchivePath;
 
-        var target = profile.Location.ContainersRoot;
+        var target = Path.GetFullPath(profile.Location.ContainersRoot);
+        var parent = Path.GetDirectoryName(target)
+            ?? throw new InvalidOperationException("无法确定存档目录的上级路径");
+
+        var token = Guid.NewGuid().ToString("N")[..8];
+        var staging = Path.Combine(parent, ".fh6restore-" + token + ".staging");
+        var rollback = Path.Combine(parent, ".fh6restore-" + token + ".rollback");
+
+        CleanupStaleRestoreArtifacts(parent);
+
+        try
+        {
+            progress?.Invoke("解压到暂存目录并校验…");
+            Directory.CreateDirectory(staging);
+
+            try
+            {
+                ExtractToStaging(archive, manifest, staging, progress);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // 还没动正式目录：明确告知存档未被修改，并给出快照位置。
+                throw new InvalidDataException(
+                    $"备份内容解压/校验失败，存档未被修改。恢复前快照：{preRestore}。原因：{ex.Message}", ex);
+            }
+
+            var applied = new List<AppliedChange>();
+
+            try
+            {
+                var deleted = ApplyStaged(manifest, staging, target, rollback, applied, progress);
+
+                progress?.Invoke("比对恢复结果…");
+                VerifyTarget(manifest, target);
+                RemoveEmptyDirectories(target);
+
+                TryDeleteDirectory(rollback);
+                return new RestoreResult(manifest.Files.Count, deleted, manifest.Files.Count,
+                    preRestore, RestoreOutcome.Success);
+            }
+            catch (Exception ex)
+            {
+                progress?.Invoke("恢复失败，正在回滚…");
+                var rollbackErrors = RollbackChanges(applied);
+
+                if (rollbackErrors.Count == 0)
+                {
+                    TryDeleteDirectory(rollback);
+                    return new RestoreResult(0, 0, 0, preRestore, RestoreOutcome.RolledBack, ex.Message);
+                }
+
+                return new RestoreResult(0, 0, 0, preRestore, RestoreOutcome.RollbackFailed,
+                    $"{ex.Message}；回滚错误：{string.Join("；", rollbackErrors)}", rollback);
+            }
+        }
+        finally
+        {
+            TryDeleteDirectory(staging);
+        }
+    }
+
+    private enum AppliedChangeKind
+    {
+        Created,
+        Overwritten,
+        Deleted,
+    }
+
+    private sealed record AppliedChange(AppliedChangeKind Kind, string TargetPath, string? RollbackPath);
+
+    /// <summary>把备份内容完整解压到暂存目录，并逐文件校验大小与 SHA-256。</summary>
+    private static void ExtractToStaging(
+        string archivePath, BackupManifest manifest, string staging, Action<string>? progress)
+    {
+        var root = Path.GetFullPath(staging);
+        var count = 0;
+
+        using var zip = ZipFile.OpenRead(archivePath);
+        foreach (var file in manifest.Files)
+        {
+            if (!BackupValidation.TryNormalizeRelativePath(file.Path, out var relative, out var reason))
+                throw new InvalidDataException($"清单路径非法（{reason}）：{file.Path}");
+
+            var entry = zip.GetEntry(SavePrefix(manifest) + relative)
+                ?? throw new InvalidDataException("备份缺少条目: " + file.Path);
+
+            var destination = BackupValidation.ResolveTarget(root, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+            entry.ExtractToFile(destination, overwrite: true);
+
+            if (new FileInfo(destination).Length != file.Bytes)
+                throw new InvalidDataException("备份条目大小不一致：" + relative);
+            if (!string.Equals(HashFile(destination), file.Sha256, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("备份条目哈希不一致：" + relative);
+
+            if (++count % 200 == 0) progress?.Invoke($"校验 {count}/{manifest.Files.Count} 个文件…");
+        }
+    }
+
+    /// <summary>
+    /// 事务式应用：多余文件与将被覆盖的旧文件先移到回滚目录，再把暂存文件移入正式位置。
+    /// 返回从当前存档中移除的文件数。
+    /// </summary>
+    private static int ApplyStaged(
+        BackupManifest manifest, string staging, string target, string rollback,
+        List<AppliedChange> applied, Action<string>? progress)
+    {
         Directory.CreateDirectory(target);
+        Directory.CreateDirectory(rollback);
 
         var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var entry in manifest.Files)
+        foreach (var file in manifest.Files)
         {
-            if (!BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _))
-                throw new InvalidDataException("备份路径非法：" + entry.Path);
-            wanted.Add(normalized.Replace('/', '\\'));
-        }
-
-        var copied = 0;
-        using (var zip = ZipFile.OpenRead(archive))
-        {
-            foreach (var entry in manifest.Files)
-            {
-                BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _);
-                var zipEntry = zip.GetEntry(SavePrefix(manifest) + normalized)
-                               ?? throw new InvalidDataException("备份缺少条目: " + entry.Path);
-                var to = BackupValidation.ResolveTarget(target, normalized);
-                Directory.CreateDirectory(Path.GetDirectoryName(to)!);
-                zipEntry.ExtractToFile(to, overwrite: true);
-                copied++;
-            }
+            if (!BackupValidation.TryNormalizeRelativePath(file.Path, out var relative, out _))
+                throw new InvalidDataException("清单路径非法：" + file.Path);
+            wanted.Add(relative);
         }
 
         var deleted = 0;
-        foreach (var file in EnumerateRelativeFiles(target).ToList())
+        foreach (var existing in EnumerateRelativeFiles(target).ToList())
         {
-            if (wanted.Contains(file)) continue;
-            File.Delete(Path.Combine(target, file));
+            var relative = existing.Replace('\\', '/');
+            if (wanted.Contains(relative)) continue;
+
+            var from = Path.Combine(target, existing);
+            var to = Path.Combine(rollback, "deleted", relative.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Move(from, to);
+            applied.Add(new AppliedChange(AppliedChangeKind.Deleted, from, to));
             deleted++;
         }
 
-        RemoveEmptyDirectories(target);
-
-        progress?.Invoke("比对恢复结果…");
-        var mismatched = 0;
-        foreach (var entry in manifest.Files)
+        foreach (var file in manifest.Files)
         {
-            BackupValidation.TryNormalizeRelativePath(entry.Path, out var normalized, out _);
-            var path = BackupValidation.ResolveTarget(target, normalized);
-            if (!File.Exists(path) || !string.Equals(HashFile(path), entry.Sha256, StringComparison.OrdinalIgnoreCase))
+            if (!BackupValidation.TryNormalizeRelativePath(file.Path, out var relative, out _))
+                throw new InvalidDataException("清单路径非法：" + file.Path);
+
+            var staged = BackupValidation.ResolveTarget(staging, relative);
+            if (!File.Exists(staged)) throw new InvalidDataException("暂存目录缺少文件：" + relative);
+
+            var destination = BackupValidation.ResolveTarget(target, relative);
+            Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+            if (File.Exists(destination))
+            {
+                var backupPath = Path.Combine(rollback, "overwritten",
+                    relative.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(backupPath)!);
+                File.Move(destination, backupPath);
+                applied.Add(new AppliedChange(AppliedChangeKind.Overwritten, destination, backupPath));
+            }
+            else
+            {
+                applied.Add(new AppliedChange(AppliedChangeKind.Created, destination, null));
+            }
+
+            File.Move(staged, destination);
+            if (applied.Count % 200 == 0) progress?.Invoke($"写入 {applied.Count} 个文件…");
+        }
+
+        return deleted;
+    }
+
+    /// <summary>按相反顺序撤销已应用的修改；返回无法撤销的条目。</summary>
+    private static List<string> RollbackChanges(List<AppliedChange> applied)
+    {
+        var errors = new List<string>();
+
+        for (var i = applied.Count - 1; i >= 0; i--)
+        {
+            var change = applied[i];
+            try
+            {
+                switch (change.Kind)
+                {
+                    case AppliedChangeKind.Created:
+                        if (File.Exists(change.TargetPath)) File.Delete(change.TargetPath);
+                        break;
+
+                    case AppliedChangeKind.Overwritten:
+                        if (File.Exists(change.TargetPath)) File.Delete(change.TargetPath);
+                        Directory.CreateDirectory(Path.GetDirectoryName(change.TargetPath)!);
+                        File.Move(change.RollbackPath!, change.TargetPath);
+                        break;
+
+                    case AppliedChangeKind.Deleted:
+                        Directory.CreateDirectory(Path.GetDirectoryName(change.TargetPath)!);
+                        File.Move(change.RollbackPath!, change.TargetPath);
+                        break;
+                }
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"{change.TargetPath}: {ex.Message}");
+            }
+        }
+
+        return errors;
+    }
+
+    private static void VerifyTarget(BackupManifest manifest, string target)
+    {
+        var mismatched = 0;
+        foreach (var file in manifest.Files)
+        {
+            if (!BackupValidation.TryNormalizeRelativePath(file.Path, out var relative, out _))
+            {
+                mismatched++;
+                continue;
+            }
+
+            var path = BackupValidation.ResolveTarget(target, relative);
+            if (!File.Exists(path) ||
+                !string.Equals(HashFile(path), file.Sha256, StringComparison.OrdinalIgnoreCase))
                 mismatched++;
         }
 
         if (mismatched > 0)
             throw new InvalidDataException($"恢复后有 {mismatched} 个文件与备份不一致");
+    }
 
-        return new RestoreResult(copied, deleted, manifest.Files.Count, ArchivePath(profile.Key + ".prerestore"));
+    /// <summary>清理异常退出留下的 .fh6restore-* 暂存/回滚目录（超过 1 小时）。</summary>
+    public static int CleanupStaleRestoreArtifacts(string parentDirectory, TimeSpan? olderThan = null)
+    {
+        if (!Directory.Exists(parentDirectory)) return 0;
+
+        var cutoff = DateTime.UtcNow - (olderThan ?? TimeSpan.FromHours(1));
+        var removed = 0;
+
+        foreach (var dir in Directory.EnumerateDirectories(parentDirectory, ".fh6restore-*"))
+        {
+            try
+            {
+                if (Directory.GetLastWriteTimeUtc(dir) > cutoff) continue;
+                Directory.Delete(dir, recursive: true);
+                removed++;
+            }
+            catch
+            {
+                // 单个目录删不掉不影响恢复
+            }
+        }
+
+        return removed;
+    }
+
+    private static void TryDeleteDirectory(string path)
+    {
+        try
+        {
+            if (Directory.Exists(path)) Directory.Delete(path, recursive: true);
+        }
+        catch
+        {
+            // 残留由 CleanupStaleRestoreArtifacts 处理
+        }
     }
 
     /// <summary>把备份压缩包复制到指定目录（网盘/移动硬盘）。</summary>

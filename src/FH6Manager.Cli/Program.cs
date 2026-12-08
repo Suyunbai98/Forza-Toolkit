@@ -424,9 +424,20 @@ FH6 Manager CLI — M0（只读）
                     }
 
                     var result = service.Restore(profile, m => Console.WriteLine("  " + m));
-                    Console.WriteLine($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，校验 {result.Verified}");
-                    Console.WriteLine($"恢复前快照: {result.PreRestoreArchive}");
-                    return 0;
+                    if (result.Outcome == RestoreOutcome.Success)
+                    {
+                        Console.WriteLine($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，校验 {result.Verified}");
+                        Console.WriteLine($"恢复前快照: {result.PreRestoreArchive}");
+                        return 0;
+                    }
+
+                    Console.Error.WriteLine(result.Outcome == RestoreOutcome.RolledBack
+                        ? $"恢复失败，已自动回滚：{result.Error}"
+                        : $"恢复失败，自动回滚未完成：{result.Error}");
+                    Console.Error.WriteLine($"恢复前快照: {result.PreRestoreArchive}");
+                    if (!string.IsNullOrWhiteSpace(result.RecoveryPath))
+                        Console.Error.WriteLine($"未还原的旧文件: {result.RecoveryPath}");
+                    return 1;
             }
         }
         catch (Exception ex)

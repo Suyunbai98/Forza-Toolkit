@@ -126,11 +126,38 @@ public partial class BackupView : UserControl
         try
         {
             var result = await Task.Run(() => _service.Restore(Profile, AppendLog));
-            AppendLog($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，比对 {result.Verified} 个文件全部一致");
-            AppendLog("恢复前快照：" + result.PreRestoreArchive);
+
+            if (result.Outcome == RestoreOutcome.Success)
+            {
+                AppendLog($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，比对 {result.Verified} 个文件全部一致");
+                AppendLog("恢复前快照：" + result.PreRestoreArchive);
+                RefreshState();
+                MessageBox.Show(Window.GetWindow(this)!, "恢复完成，存档文件已与备份逐字节一致。", "恢复",
+                    MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            if (result.Outcome == RestoreOutcome.RolledBack)
+            {
+                AppendLog("恢复失败，已自动回滚：" + result.Error);
+                AppendLog("恢复前快照：" + result.PreRestoreArchive);
+                RefreshState();
+                MessageBox.Show(Window.GetWindow(this)!,
+                    "恢复失败，已自动回滚到恢复前状态，存档未被改动。\n\n" +
+                    $"原因：{result.Error}\n\n恢复前快照：{result.PreRestoreArchive}",
+                    "恢复已回滚", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            AppendLog("恢复失败，自动回滚未完成：" + result.Error);
+            AppendLog("请用以下快照手动恢复：" + result.PreRestoreArchive);
             RefreshState();
-            MessageBox.Show(Window.GetWindow(this)!, "恢复完成，存档文件已与备份逐字节一致。", "恢复",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(Window.GetWindow(this)!,
+                "恢复失败，且自动回滚未完成，存档可能处于部分恢复状态。\n\n" +
+                $"原因：{result.Error}\n\n恢复前快照：{result.PreRestoreArchive}\n" +
+                (string.IsNullOrWhiteSpace(result.RecoveryPath) ? "" : $"未还原的旧文件保留在：{result.RecoveryPath}\n") +
+                "\n请关闭游戏后，用该快照手动恢复。",
+                "恢复失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         catch (Exception ex)
         {

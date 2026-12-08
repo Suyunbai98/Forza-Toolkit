@@ -88,8 +88,10 @@ public sealed class BackupServiceTests : IDisposable
 
         var result = _service.Restore(_profile);
 
+        Assert.Equal(RestoreOutcome.Success, result.Outcome);
         Assert.Equal(2, result.Verified);
         Assert.Equal(1, result.Deleted);
+        Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
         Assert.Equal(new byte[] { 1, 2, 3, 4 },
             File.ReadAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data")));
         Assert.False(Directory.Exists(Path.Combine(_save, "Bogus")));
@@ -131,6 +133,54 @@ public sealed class BackupServiceTests : IDisposable
 
         Assert.True(File.Exists(path));
         Assert.Equal(new FileInfo(summary.ArchivePath).Length, new FileInfo(path).Length);
+    }
+
+    [Fact]
+    public void RestoreRollsBackWhenTargetFileIsLocked()
+    {
+        _service.Create(_profile);
+
+        var tuning = Path.Combine(_save, "Tuning_0001_20260101000000", "Data");
+        var livery = Path.Combine(_save, "Livery_0001_20260101000000", "C_livery");
+        File.WriteAllBytes(tuning, [7, 7, 7, 7]);
+        File.WriteAllBytes(livery, [6, 6, 6]);
+
+        var log = new List<string>();
+        RestoreResult result;
+        using (new FileStream(livery, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            result = _service.Restore(_profile, log.Add);
+        }
+
+        Assert.Equal(RestoreOutcome.RolledBack, result.Outcome);
+        Assert.False(string.IsNullOrWhiteSpace(result.Error));
+        Assert.Contains(log, m => m.Contains("正在回滚", StringComparison.Ordinal));
+
+        // 恢复前的现场必须原样保留
+        Assert.Equal(new byte[] { 7, 7, 7, 7 }, File.ReadAllBytes(tuning));
+        Assert.Equal(new byte[] { 6, 6, 6 }, File.ReadAllBytes(livery));
+        Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
+    }
+
+    [Fact]
+    public void RestoreLeavesTargetUntouchedWhenArchiveContentIsCorrupted()
+    {
+        var summary = _service.Create(_profile);
+
+        using (var zip = ZipFile.Open(summary.ArchivePath, ZipArchiveMode.Update))
+        {
+            var name = "u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data";
+            zip.GetEntry(name)!.Delete();
+            using var stream = zip.CreateEntry(name).Open();
+            stream.Write(new byte[] { 9, 9, 9, 9 }); // 同样 4 字节：结构校验通过，暂存哈希校验失败
+        }
+
+        var tuning = Path.Combine(_save, "Tuning_0001_20260101000000", "Data");
+        var before = File.ReadAllBytes(tuning);
+
+        Assert.Throws<InvalidDataException>(() => _service.Restore(_profile));
+        Assert.Equal(before, File.ReadAllBytes(tuning));
+        Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
     }
 
     public void Dispose()

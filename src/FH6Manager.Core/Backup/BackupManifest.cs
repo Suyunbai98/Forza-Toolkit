@@ -26,4 +26,19 @@ public sealed record BackupVerification(bool Ok, int Checked, int Missing, int M
         : $"校验失败：缺失 {Missing}，不一致 {Mismatched}";
 }
 
-public sealed record RestoreResult(int Copied, int Deleted, int Verified, string? PreRestoreArchive);
+/// <summary>恢复结果：完全成功 / 已回滚 / 回滚失败（需要用快照人工恢复）。</summary>
+public enum RestoreOutcome
+{
+    Success,
+    RolledBack,
+    RollbackFailed,
+}
+
+public sealed record RestoreResult(
+    int Copied,
+    int Deleted,
+    int Verified,
+    string? PreRestoreArchive,
+    RestoreOutcome Outcome = RestoreOutcome.Success,
+    string? Error = null,
+    string? RecoveryPath = null);
