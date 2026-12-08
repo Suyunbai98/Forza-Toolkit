@@ -70,7 +70,7 @@ src/FH6Manager.App/
   Themes/                    Dark.xaml、Light.xaml
   Assets/                    图标、嵌入字体
 
-src/FH6Manager.Cli/          locate/scan/dump/roundtrip/... 命令行
+src/FH6Manager.Cli/          Program（入口与分派）+ Commands/（locate/scan/dump/livery/cars/backup 等）
 tests/FH6Manager.Core.Tests/ Core 测试
 data/                        车型表、DRS 名单
 docs/                        设计文档、HUD 文档、使用说明、开发日志、架构图
@@ -350,7 +350,9 @@ CarCatalog 会向上查找 data/数据，因此程序放在 程序/ 时仍能读
 
 ## 8. CLI
 
-命令行入口为 dotnet run --project src/FH6Manager.Cli -- <command>：
+命令行入口为 dotnet run --project src/FH6Manager.Cli -- <command>。
+Program.cs 只负责参数入口、命令分派与帮助；各命令处理器在 src/FH6Manager.Cli/Commands/，
+共享的存档定位与参数/格式化逻辑在 Commands/CliSupport.cs：
 
 | 命令 | 用途 |
 |---|---|

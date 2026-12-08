@@ -4,6 +4,8 @@ using System.Net;
 using System.Net.Sockets;
 using FH6Manager.Core.Telemetry;
 
+namespace FH6Manager.Cli.Commands;
+
 internal static class TelemetryCommand
 {
     public static int Run(string[] args)
