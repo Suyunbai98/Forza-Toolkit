@@ -241,6 +241,7 @@
             <RowDefinition Height="28"/>
             <RowDefinition Height="28"/>
             <RowDefinition Height="28"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="28"/>
           </Grid.RowDefinitions>
 
@@ -261,8 +262,16 @@
             <Run Text="（车型表）"/>
           </TextBlock>
 
-          <TextBlock Grid.Row="4" Text="说明" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock Grid.Row="4" Grid.Column="1" Foreground="{DynamicResource TextFaint}" FontSize="11"
+          <TextBlock Grid.Row="4" Text="设置文件" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <StackPanel Grid.Row="4" Grid.Column="1">
+            <TextBlock x:Name="SettingsPathText" Foreground="{DynamicResource TextValue}" FontSize="11"
+                       TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+            <TextBlock x:Name="SettingsErrorText" Foreground="{DynamicResource Danger}" FontSize="10"
+                       TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
+          </StackPanel>
+
+          <TextBlock Grid.Row="5" Text="说明" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <TextBlock Grid.Row="5" Grid.Column="1" Foreground="{DynamicResource TextFaint}" FontSize="11"
                      TextWrapping="Wrap">本地存档解析工具，只读为主；备份/恢复请关闭游戏后操作。</TextBlock>
         </Grid>
       </Border>

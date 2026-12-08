@@ -23,6 +23,12 @@ public partial class MainWindow : Window
         _livery = new LiveryWorkflow(_dialogs);
         _carTable = new CarTableWorkflow(_dialogs);
 
+        SettingsStore.SaveFailed += message =>
+        {
+            _viewModel.Status = "设置保存失败：" + message;
+            if (_viewModel.IsSettingsPage) SettingsPage.Refresh();
+        };
+
         _viewModel.PropertyChanged += (_, e) =>
         {
             if (e.PropertyName == nameof(MainViewModel.CurrentPage)) SyncPage();

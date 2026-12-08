@@ -1,0 +1,89 @@
+using System.IO;
+using FH6Manager.App.Services;
+using Xunit;
+
+namespace FH6Manager.App.Tests;
+
+public sealed class SettingsFileTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "fh6set_" + Guid.NewGuid().ToString("N"));
+
+    private string Path_ => Path.Combine(_root, "settings.json");
+
+    public SettingsFileTests() => Directory.CreateDirectory(_root);
+
+    [Fact]
+    public void SaveThenLoadRoundTrips()
+    {
+        var file = new SettingsFile(Path_);
+
+        Assert.True(file.Save(new AppSettings { Theme = "Light" }));
+        Assert.Null(file.LastError);
+        Assert.True(File.Exists(Path_));
+
+        var loaded = file.Load();
+        Assert.Equal("Light", loaded.Theme);
+        Assert.Null(file.LastError);
+    }
+
+    [Fact]
+    public void SaveKeepsPreviousVersionAsBackup()
+    {
+        var file = new SettingsFile(Path_);
+
+        Assert.True(file.Save(new AppSettings { Theme = "Dark" }));
+        Assert.True(file.Save(new AppSettings { Theme = "Light" }));
+
+        Assert.True(File.Exists(Path_ + ".bak"));
+        Assert.Contains("\"theme\": \"Dark\"", File.ReadAllText(Path_ + ".bak"));
+        Assert.Contains("\"theme\": \"Light\"", File.ReadAllText(Path_));
+    }
+
+    [Fact]
+    public void CorruptFileIsPreservedAndDefaultsAreUsed()
+    {
+        File.WriteAllText(Path_, "{ not valid json");
+        var file = new SettingsFile(Path_);
+
+        var loaded = file.Load();
+
+        Assert.Equal("Dark", loaded.Theme);
+        Assert.False(string.IsNullOrWhiteSpace(file.LastError));
+        Assert.Contains("备份", file.LastError);
+        Assert.False(File.Exists(Path_));
+
+        var corrupt = Directory.GetFiles(_root, "settings.json.corrupt-*");
+        Assert.Single(corrupt);
+        Assert.Equal("{ not valid json", File.ReadAllText(corrupt[0]));
+    }
+
+    [Fact]
+    public void SaveFailureReportsReasonAndLeavesNoTempFile()
+    {
+        // 在目标路径上放一个目录，让替换必然失败
+        Directory.CreateDirectory(Path_);
+        var file = new SettingsFile(Path_);
+
+        Assert.False(file.Save(new AppSettings()));
+
+        Assert.False(string.IsNullOrWhiteSpace(file.LastError));
+        Assert.Contains("保存设置失败", file.LastError);
+        Assert.Contains(Path_, file.LastError);
+        Assert.Empty(Directory.GetFiles(_root, "*.tmp-*"));
+    }
+
+    [Fact]
+    public void LoadMissingFileUsesDefaultsWithoutError()
+    {
+        var file = new SettingsFile(Path_);
+        var loaded = file.Load();
+
+        Assert.Equal("Dark", loaded.Theme);
+        Assert.Null(file.LastError);
+    }
+
+    public void Dispose()
+    {
+        try { Directory.Delete(_root, recursive: true); } catch { }
+    }
+}

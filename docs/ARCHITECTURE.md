@@ -214,7 +214,10 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 
 ### 5.3 设置与主题
 
-- settings.json 位于程序目录，Schema 为 AppSettings { theme, hud }。
+- settings.json 位于用户配置目录（%APPDATA%\FH6Manager\settings.json），Schema 为 AppSettings { theme, hud }。
+- 写入方式：同目录临时文件 → Flush(true) → File.Replace（保留 .bak）；解析失败的文件改名保存为
+  .corrupt-<时间戳> 后使用默认设置；保存失败通过 SettingsStore.SaveFailed 通知状态栏与设置页。
+- 旧版程序目录 settings.json 在首次启动时自动迁移。
 - HUD 设置包含：监听地址/端口、FPS、速度/功率单位、热键、编辑触发方式、预设、每个预设的位置/缩放/透明度/底板透明度、副 HUD 设置、EMA。
 - NumberHandling 允许位置 NaN 持久化。
 - ThemeManager 在 Dark.xaml / Light.xaml 之间切换并立即应用。
@@ -288,7 +291,7 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 
 | 路径 | 内容 | 写入方 |
 |---|---|---|
-| 程序目录 settings.json | 主题 + HUD 配置 | SettingsStore |
+| %APPDATA%\FH6Manager\settings.json | 主题 + HUD 配置（原子写入，保留 .bak / .corrupt 备份） | SettingsStore |
 | 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
 | 程序目录 data/数据 | car_ids.json、cars-gitee.json、drs-cars.json | 安装包 / 在线更新 |
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |

@@ -46,6 +46,11 @@ public partial class SettingsView : UserControl
 
         BackupPathText.Text = BackupService.DefaultRoot;
         AppPathText.Text = AppContext.BaseDirectory;
+        SettingsPathText.Text = SettingsStore.Path;
+        SettingsErrorText.Text = SettingsStore.LastError ?? string.Empty;
+        SettingsErrorText.Visibility = string.IsNullOrEmpty(SettingsStore.LastError)
+            ? Visibility.Collapsed
+            : Visibility.Visible;
         SavePathText.Text = (DataContext as MainViewModel)?.SelectedProfile?.Location.ContainersRoot ?? "-";
     }
 
