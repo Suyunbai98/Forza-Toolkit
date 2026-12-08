@@ -13,4 +13,7 @@
   <ItemGroup>
     <ProjectReference Include="../../src/FH6Manager.Core/FH6Manager.Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Update="Fixtures/**" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

@@ -1,24 +1,30 @@
+# ── 构建与缓存 ─────────────────────────────
 bin/
 obj/
-*.user
 .vs/
+*.user
 artifacts/
+cache/
+dist/
+releases/
+_package/
+
+# ── 开发测试数据（体积大，不入库；归档在 E:\软件\打包区\开发测试数据）──
 _scan/
 _backup/
 _export/
-_testroot/
-_restore-zip/
-_restore-test/
 _export-backup/
+_restore-test*/
+_restore-zip/
+_testroot/
+_testdata/
+_import-test/
+_import-test2/
+_import-arc/
+_arc/
 _exp/
 _exp2/
 _mixed/
-_import-test/
-_import-test2/
-_arc/
-_import-arc/
-dist/
-cache/
 
-_package/
-releases/
+# ── 文档成品（.md 为唯一源，.docx 只放打包区）──
+/docs/*.docx
