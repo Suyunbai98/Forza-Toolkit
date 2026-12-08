@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.3
+- **版本**：V1.0.4
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（121 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（124 项） |
 | FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
 
 ### 2.2 依赖方向
@@ -217,10 +217,11 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 
 ### 5.3 设置与主题
 
-- settings.json 位于用户配置目录（%APPDATA%\FH6Manager\settings.json），Schema 为 AppSettings { theme, hud }。
+- settings.json 位于软件自身目录（与 FH6Manager.exe 同目录），Schema 为 AppSettings { theme, hud }。
+  按项目规则不往 C 盘用户目录写数据；若软件解压到 C 盘，设置会跟随软件目录。
 - 写入方式：同目录临时文件 → Flush(true) → File.Replace（保留 .bak）；解析失败的文件改名保存为
   .corrupt-<时间戳> 后使用默认设置；保存失败通过 SettingsStore.SaveFailed 通知状态栏与设置页。
-- 旧版程序目录 settings.json 在首次启动时自动迁移。
+- V1.0.3 的 %APPDATA%\FH6Manager\settings.json 会在首次启动时自动迁回软件目录。
 - HUD 设置包含：监听地址/端口、FPS、速度/功率单位、热键、编辑触发方式、预设、每个预设的位置/缩放/透明度/底板透明度、副 HUD 设置、EMA。
 - NumberHandling 允许位置 NaN 持久化。
 - ThemeManager 在 Dark.xaml / Light.xaml 之间切换并立即应用。
@@ -294,16 +295,16 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 
 | 路径 | 内容 | 写入方 |
 |---|---|---|
-| %APPDATA%\FH6Manager\settings.json | 主题 + HUD 配置（原子写入，保留 .bak / .corrupt 备份） | SettingsStore |
+| 程序目录 settings.json | 主题 + HUD 配置（原子写入，保留 .bak / .corrupt 备份；不写 C 盘用户目录） | SettingsStore |
 | 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
 | 程序目录 data/数据 | car_ids.json、cars-gitee.json、drs-cars.json | 安装包 / 在线更新 |
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.3）目录：
+发布包（V1.0.4）目录：
 
 ~~~
-FH6工具箱-V1.0.3/
+FH6工具箱-V1.0.4/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -383,15 +384,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.3"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.4"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.3"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.4"
 ~~~
 
-- 测试：121/121。
+- 测试：124/124（Core）+ 19/19（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.3，标签 v1.0.3。
+- 版本：1.0.4，标签 v1.0.4。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -449,4 +450,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.3 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.4 发布，架构图位于 docs/arch/。_

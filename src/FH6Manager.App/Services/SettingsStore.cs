@@ -10,8 +10,9 @@ public sealed class AppSettings
 }
 
 /// <summary>
-/// 用户设置的全局入口：文件位于用户配置目录（%APPDATA%\FH6Manager\settings.json），
-/// 旧版程序目录 settings.json 会自动迁移。保存失败会触发 <see cref="SaveFailed"/>。
+/// 用户设置的全局入口：文件放在软件自身目录（与 FH6Manager.exe 同目录的 settings.json），
+/// 不写入 C 盘用户目录。V1.0.3 的 %APPDATA% 设置会自动迁移回来。
+/// 保存失败会触发 <see cref="SaveFailed"/>，由状态栏/设置页显示原因。
 /// </summary>
 public static class SettingsStore
 {
@@ -47,33 +48,29 @@ public static class SettingsStore
         SaveFailed?.Invoke(_file.LastError ?? "未知原因");
     }
 
-    private static string ResolvePath()
-    {
-        var root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
-        if (string.IsNullOrWhiteSpace(root))
-            root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-        if (string.IsNullOrWhiteSpace(root))
-            return System.IO.Path.Combine(AppContext.BaseDirectory, "settings.json");
-
-        return System.IO.Path.Combine(root, "FH6Manager", "settings.json");
-    }
+    private static string ResolvePath() =>
+        System.IO.Path.Combine(AppContext.BaseDirectory, "settings.json");
 
     private static void MigrateLegacySettings()
     {
         if (File.Exists(Path)) return;
 
-        var legacy = System.IO.Path.Combine(AppContext.BaseDirectory, "settings.json");
-        if (!File.Exists(legacy)) return;
+        // V1.0.3 曾把设置放到 %APPDATA%；按“不往 C 盘存数据”的规则迁回软件目录。
+        var appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+        if (string.IsNullOrWhiteSpace(appData)) return;
+
+        var previous = System.IO.Path.Combine(appData, "FH6Manager", "settings.json");
+        if (!File.Exists(previous)) return;
 
         try
         {
             var directory = System.IO.Path.GetDirectoryName(Path);
             if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-            File.Copy(legacy, Path, overwrite: false);
+            File.Copy(previous, Path, overwrite: false);
         }
         catch (Exception ex)
         {
-            _migrationError = $"旧版设置迁移失败（{legacy}）：{ex.Message}";
+            _migrationError = $"旧版设置迁移失败（{previous}）：{ex.Message}";
         }
     }
 }
