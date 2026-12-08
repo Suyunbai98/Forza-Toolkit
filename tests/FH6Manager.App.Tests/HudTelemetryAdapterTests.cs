@@ -1,0 +1,163 @@
+using FH6Manager.App.Hud;
+using FH6Manager.Core.Telemetry;
+using Xunit;
+
+namespace FH6Manager.App.Tests;
+
+public sealed class HudTelemetryAdapterTests
+{
+    private static HudTelemetryAdapter Create(HudSettings settings) =>
+        new(() => settings);
+
+    private static ForzaTelemetryPacket Racing(float speed = 0) => new()
+    {
+        IsRaceOn = 1,
+        Speed = speed,
+        EngineMaxRpm = 8000,
+        CurrentEngineRpm = 4000,
+    };
+
+    [Fact]
+    public void NoDataProducesNeutralFrame()
+    {
+        var settings = new HudSettings();
+        var adapter = Create(settings);
+
+        var frame = adapter.BuildFrame(default, hasData: false, stale: true);
+
+        Assert.Equal(0, frame.Rpm);
+        Assert.Equal("N", frame.Gear);
+        Assert.Equal(0f, frame.SpeedKmh);
+        Assert.False(frame.IsRacing);
+        Assert.True(frame.Stale);
+        Assert.Equal("KM/H", frame.SpeedUnit);
+    }
+
+    [Fact]
+    public void SpeedConvertsByConfiguredUnit()
+    {
+        var settings = new HudSettings { Units = "kmh" };
+        var kmh = Create(settings).BuildFrame(Racing(10), true, false);
+        Assert.Equal(36f, kmh.SpeedKmh);
+        Assert.Equal("KM/H", kmh.SpeedUnit);
+
+        settings.Units = "mph";
+        var mph = Create(settings).BuildFrame(Racing(10), true, false);
+        Assert.Equal(22f, mph.SpeedKmh);
+        Assert.Equal("MPH", mph.SpeedUnit);
+    }
+
+    [Fact]
+    public void GearKeepsPreviousWhileShifting()
+    {
+        var adapter = Create(new HudSettings());
+
+        Assert.Equal("N", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 11 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 3 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 11 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(new ForzaTelemetryPacket { Gear = 0 }, true, false).Gear);
+    }
+
+    [Fact]
+    public void PowerUnitConvertsFromWatts()
+    {
+        var settings = new HudSettings { PowerUnit = "kW" };
+        var kw = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        Assert.Equal(100f, kw.PowerValue, 2);
+        Assert.Equal("kW", kw.PowerUnit);
+
+        settings.PowerUnit = "PS";
+        var ps = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        Assert.Equal(135.96f, ps.PowerValue, 1);
+        Assert.Equal("PS", ps.PowerUnit);
+
+        settings.PowerUnit = "HP";
+        var hp = Create(settings).BuildFrame(new ForzaTelemetryPacket { Power = 100_000 }, true, false);
+        Assert.Equal(134.10f, hp.PowerValue, 1);
+        Assert.Equal("HP", hp.PowerUnit);
+    }
+
+    [Fact]
+    public void ThrottleUsesExponentialSmoothing()
+    {
+        var settings = new HudSettings { ThrottleEma = 0.5 };
+        var adapter = Create(settings);
+
+        var first = adapter.BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        Assert.Equal(0.5f, first.Throttle, 3);
+
+        var second = adapter.BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        Assert.Equal(0.75f, second.Throttle, 3);
+    }
+
+    [Fact]
+    public void ZeroEmaFollowsTargetImmediately()
+    {
+        var settings = new HudSettings { ThrottleEma = 0 };
+        var frame = Create(settings).BuildFrame(new ForzaTelemetryPacket { Throttle = 255 }, true, false);
+        Assert.Equal(1f, frame.Throttle, 3);
+    }
+
+    [Fact]
+    public void SuspensionClampsToUnitRange()
+    {
+        var frame = Create(new HudSettings()).BuildSuspensionFrame(new ForzaTelemetryPacket
+        {
+            SuspensionTravelFrontLeft = -1,
+            SuspensionTravelFrontRight = 0.5f,
+            SuspensionTravelRearLeft = 2,
+            SuspensionTravelRearRight = 0.25f,
+        }, true);
+
+        Assert.Equal(0f, frame.FrontLeft);
+        Assert.Equal(0.5f, frame.FrontRight);
+        Assert.Equal(1f, frame.RearLeft);
+        Assert.Equal(0.25f, frame.RearRight);
+    }
+
+    [Fact]
+    public void TireTemperatureConvertsBetweenCAndF()
+    {
+        var settings = new HudSettings();
+        settings.Tire.Unit = "C";
+        var celsius = Create(settings).BuildTireFrame(new ForzaTelemetryPacket
+        {
+            TireTempFrontLeft = 212,
+            TireTempFrontRight = 32,
+        }, true);
+        Assert.Equal(100f, celsius.FrontLeft, 2);
+        Assert.Equal(0f, celsius.FrontRight, 2);
+        Assert.Equal("C", celsius.Unit);
+
+        settings.Tire.Unit = "F";
+        var fahrenheit = Create(settings).BuildTireFrame(new ForzaTelemetryPacket { TireTempFrontLeft = 212 }, true);
+        Assert.Equal(212f, fahrenheit.FrontLeft, 2);
+        Assert.Equal("F", fahrenheit.Unit);
+    }
+
+    [Fact]
+    public void GForcePeakTracksInstantAndResets()
+    {
+        var adapter = Create(new HudSettings { GForceEma = 0.35 });
+
+        var first = adapter.BuildGForceFrame(new ForzaTelemetryPacket { AccelerationX = 9.80665f }, true);
+        Assert.Equal(1f, first.MaxG, 3);
+
+        adapter.ResetGForcePeak();
+
+        var second = adapter.BuildGForceFrame(new ForzaTelemetryPacket { AccelerationX = 4.903325f }, true);
+        Assert.Equal(0.5f, second.MaxG, 3);
+    }
+
+    [Fact]
+    public void NullCatalogStillBuildsFrame()
+    {
+        var adapter = Create(new HudSettings());
+        adapter.SetCatalog(null);
+
+        var frame = adapter.BuildFrame(Racing(20), true, false);
+
+        Assert.False(frame.DrsSupported);
+        Assert.False(frame.DrsActive);
+    }
+}

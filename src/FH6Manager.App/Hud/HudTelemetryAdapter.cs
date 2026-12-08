@@ -1,0 +1,202 @@
+using System.Diagnostics;
+using FH6Manager.Core.Cars;
+using FH6Manager.Core.Telemetry;
+
+namespace FH6Manager.App.Hud;
+
+/// <summary>把 UDP 遥测包转换为 HUD 内部帧模型（整形、平滑、DRS、G 值）。</summary>
+public interface IHudTelemetryAdapter
+{
+    void SetCatalog(CarCatalog? catalog);
+    void ResetGForcePeak();
+    HudFrame BuildFrame(in ForzaTelemetryPacket packet, bool hasData, bool stale);
+    GForceFrame BuildGForceFrame(in ForzaTelemetryPacket packet, bool hasData);
+    TireFrame BuildTireFrame(in ForzaTelemetryPacket packet, bool hasData);
+    SuspensionFrame BuildSuspensionFrame(in ForzaTelemetryPacket packet, bool hasData);
+}
+
+public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
+{
+    private readonly Func<HudSettings> _settings;
+    private readonly DrsEvaluator _drs = new();
+
+    private float _smoothedRpm;
+    private float _smoothedThrottle;
+    private float _smoothedBrake;
+    private string _gear = "N";
+    private bool _blink;
+    private DateTime _lastBlinkAt;
+    private CarCatalog? _catalog;
+    private int _lastCarId;
+    private long _lastTickTimestamp;
+    private DrsState _drsState;
+
+    private float _gLat;
+    private float _gLon;
+    private float _gPeak;
+
+    public HudTelemetryAdapter(Func<HudSettings> settings) => _settings = settings;
+
+    public void SetCatalog(CarCatalog? catalog)
+    {
+        _catalog = catalog;
+        _drs.Reset();
+        _lastCarId = 0;
+    }
+
+    public void ResetGForcePeak() => _gPeak = 0;
+
+    public HudFrame BuildFrame(in ForzaTelemetryPacket packet, bool hasData, bool stale)
+    {
+        var settings = _settings();
+        var maxRpm = hasData && packet.EngineMaxRpm > 1 ? packet.EngineMaxRpm : 10000f;
+        var targetRpm = hasData ? Math.Clamp(packet.CurrentEngineRpm / maxRpm, 0f, 1f) : 0f;
+        var targetThrottle = hasData ? packet.Throttle / 255f : 0f;
+        var targetBrake = hasData ? packet.Brake / 255f : 0f;
+
+        // 油门/刹车保留轻量平滑（视觉更稳），转速快速跟随
+        _smoothedThrottle = Smooth(_smoothedThrottle, targetThrottle, settings.ClampedThrottleEma);
+        _smoothedBrake = Smooth(_smoothedBrake, targetBrake, settings.ClampedThrottleEma);
+        _smoothedRpm = Smooth(_smoothedRpm, targetRpm, settings.ClampedRpmEma);
+
+        if (hasData)
+        {
+            if (packet.Gear == 11)
+            {
+                // 换挡中：保持上一挡
+            }
+            else if (packet.Gear == 0)
+            {
+                _gear = "N";
+            }
+            else
+            {
+                _gear = packet.Gear.ToString();
+            }
+        }
+
+        var nowTs = Stopwatch.GetTimestamp();
+        var delta = _lastTickTimestamp == 0
+            ? TimeSpan.Zero
+            : Stopwatch.GetElapsedTime(_lastTickTimestamp, nowTs);
+        _lastTickTimestamp = nowTs;
+        if (delta > TimeSpan.FromMilliseconds(250)) delta = TimeSpan.FromMilliseconds(250);
+
+        var racing = hasData && packet.IsRaceOn != 0;
+        if (racing)
+        {
+            var carOrdinal = packet.CarOrdinal;
+            if (carOrdinal != _lastCarId)
+            {
+                _lastCarId = carOrdinal;
+                _drs.Reset();
+            }
+
+            var entry = DrsCars.All.FirstOrDefault(c => c.CarId == carOrdinal);
+            var catalogName = _catalog is not null && _catalog.TryGet(carOrdinal, out var info)
+                ? info.Name
+                : null;
+
+            _drsState = _drs.Update(entry, catalogName, packet.Speed * 3.6f,
+                packet.Brake / 255f, delta);
+        }
+        else
+        {
+            _drs.Reset();
+            _drsState = default;
+        }
+
+        var mph = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase);
+        var speed = hasData ? packet.Speed * (mph ? 2.2369363f : 3.6f) : 0f;
+
+        var powerKw = hasData ? Math.Max(0f, packet.Power / 1000f) : 0f;
+        var (powerValue, powerUnit) = settings.PowerUnit.ToUpperInvariant() switch
+        {
+            "PS" => (powerKw * 1.35962f, "PS"),
+            "HP" => (powerKw * 1.34102f, "HP"),
+            _ => (powerKw, "kW"),
+        };
+
+        var torque = hasData ? Math.Max(0f, packet.Torque) : 0f;
+        var boostBar = hasData ? Math.Max(0f, packet.Boost * 0.0689476f) : 0f;
+        var clutch = hasData ? packet.Clutch / 255f : 0f;
+        var handbrake = hasData ? packet.Handbrake / 255f : 0f;
+
+        var redline = _smoothedRpm >= 0.95f;
+        var now = DateTime.UtcNow;
+        if (now - _lastBlinkAt > TimeSpan.FromMilliseconds(250))
+        {
+            _blink = !_blink;
+            _lastBlinkAt = now;
+        }
+
+        return new HudFrame(
+            MathF.Round(speed),
+            hasData ? (int)MathF.Round(packet.CurrentEngineRpm) : 0,
+            _smoothedRpm,
+            _gear,
+            _smoothedThrottle,
+            _smoothedBrake,
+            clutch,
+            handbrake,
+            powerValue,
+            powerUnit,
+            torque,
+            boostBar,
+            racing,
+            mph ? "MPH" : "KM/H",
+            redline,
+            hasData && packet.Gear == 11,
+            stale,
+            redline && _blink,
+            _drsState.Supported,
+            _drsState.Active);
+    }
+
+    public GForceFrame BuildGForceFrame(in ForzaTelemetryPacket packet, bool hasData)
+    {
+        var settings = _settings();
+        var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
+        var longitudinal = hasData ? packet.AccelerationZ / 9.80665f : 0f;
+
+        _gLat = Smooth(_gLat, lateral, settings.ClampedGForceEma);
+        _gLon = Smooth(_gLon, longitudinal, settings.ClampedGForceEma);
+
+        var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
+        var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);
+        _gPeak = MathF.Max(_gPeak, instantG);
+
+        return new GForceFrame(_gLat, _gLon, currentG, _gPeak);
+    }
+
+    public TireFrame BuildTireFrame(in ForzaTelemetryPacket packet, bool hasData)
+    {
+        var settings = _settings();
+        var useF = settings.Tire.Unit.Equals("F", StringComparison.OrdinalIgnoreCase);
+        float Convert(float f) => useF ? f : (f - 32f) * 5f / 9f;
+
+        return new TireFrame(
+            hasData ? Convert(packet.TireTempFrontLeft) : 0,
+            hasData ? Convert(packet.TireTempFrontRight) : 0,
+            hasData ? Convert(packet.TireTempRearLeft) : 0,
+            hasData ? Convert(packet.TireTempRearRight) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioFrontLeft) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioFrontRight) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioRearLeft) : 0,
+            hasData ? MathF.Abs(packet.TireSlipRatioRearRight) : 0,
+            useF ? "F" : "C");
+    }
+
+    public SuspensionFrame BuildSuspensionFrame(in ForzaTelemetryPacket packet, bool hasData) =>
+        new(
+            hasData ? Math.Clamp(packet.SuspensionTravelFrontLeft, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelFrontRight, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelRearLeft, 0f, 1f) : 0f,
+            hasData ? Math.Clamp(packet.SuspensionTravelRearRight, 0f, 1f) : 0f);
+
+    private static float Smooth(float current, float target, double alpha)
+    {
+        if (alpha <= 0) return target;
+        return current + (target - current) * (float)Math.Clamp(alpha, 0.0, 1.0);
+    }
+}

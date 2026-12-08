@@ -1,0 +1,510 @@
+using System.Net;
+using FH6Manager.App.Services;
+using FH6Manager.Core.Cars;
+using FH6Manager.Core.Save;
+using FH6Manager.Core.Telemetry;
+
+namespace FH6Manager.App.Hud;
+
+/// <summary>
+/// HUD 运行时：协调遥测监听、窗口、渲染循环与预设。
+/// 具体职责拆分在 HudTelemetryAdapter / HudWindowManager / HudRenderLoop / HudPresetManager。
+/// </summary>
+public sealed class HudRuntime
+{
+    private readonly HudTelemetryAdapter _adapter;
+    private readonly HudPresetManager _presets;
+    private readonly HudWindowManager _windows;
+    private readonly HudRenderLoop _loop = new();
+    private readonly HudFrameRenderer _renderer = new();
+
+    private TelemetryListener? _listener;
+
+    private HudFrame _lastFrame;
+    private bool _hasFrame;
+    private GForceFrame _gLastFrame;
+    private bool _gHasFrame;
+    private TireFrame _tireLastFrame;
+    private bool _tireHasFrame;
+    private SuspensionFrame _suspensionLastFrame;
+    private bool _suspensionHasFrame;
+
+    private bool _previewWasRunning;
+
+    public HudRuntime()
+    {
+        _adapter = new HudTelemetryAdapter(() => Settings);
+        _presets = new HudPresetManager(() => Settings, SettingsStore.Save);
+        _windows = new HudWindowManager(() => Settings, SettingsStore.Save, ResetGForcePeak);
+    }
+
+    public event Action? StateChanged;
+
+    public HudSettings Settings => SettingsStore.Current.Hud;
+
+    public HudPreset Preset => _presets.Current;
+
+    public TelemetryHub? Hub => _listener?.Hub;
+
+    public HudWindow? Window => _windows.Main;
+
+    public bool IsRunning => _windows.Main is not null;
+
+    public bool IsPreviewMode { get; private set; }
+
+    public bool IsGForceRunning => _windows.GForce is not null;
+
+    public bool IsTireRunning => _windows.Tire is not null;
+
+    public bool IsSuspensionRunning => _windows.Suspension is not null;
+
+    public SuspensionWindow? SuspensionWindow => _windows.Suspension;
+
+    public TireWindow? TireWindow => _windows.Tire;
+
+    public bool IsAnyRunning => IsRunning || IsGForceRunning || IsTireRunning || IsSuspensionRunning;
+
+    public GForceWindow? GForceWindow => _windows.GForce;
+
+    public string? LastError { get; private set; }
+
+    public double LastRenderMs { get; private set; }
+
+    public void AutoStart()
+    {
+        if (Settings.Enabled) Start();
+    }
+
+    public bool Start()
+    {
+        if (IsRunning) return false;
+
+        SettingsStore.Load();
+        LastError = null;
+
+        if (!EnsureListener()) return false;
+
+        _windows.ShowMain();
+        StartLoop();
+
+        if (Settings.GForce.Enabled) ShowGForceWindow();
+        if (Settings.Tire.Enabled) ShowTireWindow();
+        if (Settings.Suspension.Enabled) ShowSuspensionWindow();
+
+        SyncSurfaces();
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void Stop()
+    {
+        IsPreviewMode = false;
+
+        _windows.CloseAll();
+        DisposeSurfaces();
+
+        StopInfrastructureIfIdle();
+        StateChanged?.Invoke();
+    }
+
+    public void SetGForceEnabled(bool enabled)
+    {
+        Settings.GForce.Enabled = enabled;
+        SettingsStore.Save();
+
+        if (IsRunning)
+        {
+            if (enabled) ShowGForceWindow();
+            else _windows.CloseGForce();
+        }
+
+        SyncSurfaces();
+        StateChanged?.Invoke();
+    }
+
+    public void SetSuspensionEnabled(bool enabled)
+    {
+        Settings.Suspension.Enabled = enabled;
+        SettingsStore.Save();
+
+        if (IsRunning)
+        {
+            if (enabled) ShowSuspensionWindow();
+            else _windows.CloseSuspension();
+        }
+
+        SyncSurfaces();
+        StateChanged?.Invoke();
+    }
+
+    public void SetTireEnabled(bool enabled)
+    {
+        Settings.Tire.Enabled = enabled;
+        SettingsStore.Save();
+
+        if (IsRunning)
+        {
+            if (enabled) ShowTireWindow();
+            else _windows.CloseTire();
+        }
+
+        SyncSurfaces();
+        StateChanged?.Invoke();
+    }
+
+    public void ResetSuspensionPosition() => _windows.ResetSuspensionPosition();
+
+    public void SaveSuspensionPosition() => _windows.SaveSuspensionPosition();
+
+    public void ResetTirePosition() => _windows.ResetTirePosition();
+
+    public void SaveTirePosition() => _windows.SaveTirePosition();
+
+    public void ResetGForcePosition() => _windows.ResetGForcePosition();
+
+    public void SaveGForcePosition() => _windows.SaveGForcePosition();
+
+    public void ResetGForcePeak()
+    {
+        _adapter.ResetGForcePeak();
+        _gHasFrame = false;
+    }
+
+    public void ToggleGForceEditing() => _windows.ToggleGForceEditing();
+
+    public bool TogglePreview()
+    {
+        if (IsPreviewMode)
+        {
+            ExitPreview();
+            return true;
+        }
+
+        _previewWasRunning = IsRunning;
+
+        if (!IsRunning && !Start()) return false;
+
+        IsPreviewMode = true;
+        StateChanged?.Invoke();
+        return true;
+    }
+
+    public void ExitPreview()
+    {
+        if (!IsPreviewMode) return;
+
+        IsPreviewMode = false;
+
+        if (!_previewWasRunning) Stop();
+
+        StateChanged?.Invoke();
+    }
+
+    public void ApplySettings()
+    {
+        if (!IsAnyRunning) return;
+
+        var addressChanged = _listener is not null &&
+                             (!_listener.Address.Equals(ParseAddress()) || _listener.Port != Settings.Port);
+
+        if (addressChanged)
+        {
+            _listener!.Dispose();
+            try
+            {
+                _listener = CreateListener();
+                LastError = null;
+            }
+            catch (Exception ex)
+            {
+                _listener = null;
+                LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
+            }
+        }
+
+        _loop.UpdateInterval(FrameIntervalMs());
+
+        var hadGForce = _windows.GForce is not null;
+        var hadTire = _windows.Tire is not null;
+        var hadSuspension = _windows.Suspension is not null;
+
+        _windows.ApplySettings();
+
+        if (!hadGForce && _windows.GForce is not null)
+        {
+            _adapter.ResetGForcePeak();
+            _gHasFrame = false;
+        }
+
+        if (!hadTire && _windows.Tire is not null) _tireHasFrame = false;
+        if (!hadSuspension && _windows.Suspension is not null) _suspensionHasFrame = false;
+
+        SyncSurfaces();
+
+        _renderer.ResetGForceTrail();
+        InvalidateFrames();
+        StateChanged?.Invoke();
+    }
+
+    public void InvalidateFrames()
+    {
+        _hasFrame = false;
+        _gHasFrame = false;
+        _tireHasFrame = false;
+        _suspensionHasFrame = false;
+    }
+
+    public void SetPreset(string presetId)
+    {
+        if (!_presets.SetPreset(presetId)) return;
+
+        ApplySettings();
+        _windows.ApplyPresetPosition();
+        InvalidateFrames();
+        StateChanged?.Invoke();
+    }
+
+    public void ResetPosition() => _windows.ResetMainPosition();
+
+    public void SavePosition() => _windows.SaveMainPosition();
+
+    private bool EnsureListener()
+    {
+        if (_listener is not null) return true;
+
+        try
+        {
+            _listener = CreateListener();
+            _adapter.SetCatalog(TryLoadCatalog());
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _listener = null;
+            LastError = "无法监听 " + Settings.ListenAddress + ":" + Settings.Port + "：" + ex.Message;
+            return false;
+        }
+    }
+
+    private void ShowGForceWindow()
+    {
+        if (_windows.GForce is null)
+        {
+            _adapter.ResetGForcePeak();
+            _renderer.ResetGForceTrail();
+            _gHasFrame = false;
+        }
+
+        _windows.ShowGForce();
+    }
+
+    private void ShowTireWindow()
+    {
+        if (_windows.Tire is null) _tireHasFrame = false;
+        _windows.ShowTire();
+    }
+
+    private void ShowSuspensionWindow()
+    {
+        if (_windows.Suspension is null) _suspensionHasFrame = false;
+        _windows.ShowSuspension();
+    }
+
+    private void StartLoop()
+    {
+        if (_loop.IsAttached) return;
+
+        _loop.Start(FrameIntervalMs(), OnTick);
+        _windows.StartTopmostWatch();
+    }
+
+    private void StopInfrastructureIfIdle()
+    {
+        if (IsAnyRunning) return;
+
+        _loop.Stop();
+        _windows.StopTopmostWatch();
+
+        _listener?.Dispose();
+        _listener = null;
+    }
+
+    private int FrameIntervalMs() => (int)Math.Round(1000.0 / Settings.ClampedFps);
+
+    private static CarCatalog? TryLoadCatalog()
+    {
+        try
+        {
+            return CarCatalog.LoadDefault(GameTitle.FH6);
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    private TelemetryListener CreateListener()
+    {
+        var listener = new TelemetryListener(ParseAddress(), Settings.Port);
+        listener.Start();
+        return listener;
+    }
+
+    private IPAddress ParseAddress()
+    {
+        var text = Settings.ListenAddress?.Trim();
+        return string.IsNullOrEmpty(text) || !IPAddress.TryParse(text, out var address)
+            ? IPAddress.Loopback
+            : address;
+    }
+
+    private void OnTick()
+    {
+        Tick();
+        TickGForce();
+        TickTire();
+        TickSuspension();
+    }
+
+    private void Tick()
+    {
+        var window = _windows.Main;
+        if (window is null || _listener is null || !window.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
+
+        if (!show)
+        {
+            if (window.Opacity > 0) window.Opacity = 0;
+            return;
+        }
+
+        if (window.Opacity <= 0) window.Opacity = Settings.Current.ClampedOpacity;
+
+        var frame = _adapter.BuildFrame(packet, hasData, stale);
+
+        if (_hasFrame && frame.Equals(_lastFrame)) return;
+
+        _lastFrame = frame;
+        _hasFrame = true;
+        LastRenderMs = _renderer.RenderMain(window, frame, Preset, Settings.Current);
+    }
+
+    private void TickGForce()
+    {
+        var window = _windows.GForce;
+        if (window is null || _listener is null || !window.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
+
+        if (!show)
+        {
+            if (window.Opacity > 0) window.Opacity = 0;
+            return;
+        }
+
+        if (window.Opacity <= 0) window.Opacity = Settings.GForce.ClampedOpacity;
+
+        var frame = _adapter.BuildGForceFrame(packet, hasData);
+        if (_gHasFrame && frame.Equals(_gLastFrame)) return;
+
+        _gLastFrame = frame;
+        _gHasFrame = true;
+        LastRenderMs = _renderer.RenderGForce(window, frame, Settings.GForce);
+    }
+
+    private void TickSuspension()
+    {
+        var window = _windows.Suspension;
+        if (window is null || _listener is null || !window.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
+
+        if (!show)
+        {
+            if (window.Opacity > 0) window.Opacity = 0;
+            return;
+        }
+
+        if (window.Opacity <= 0) window.Opacity = Settings.Suspension.ClampedOpacity;
+
+        var frame = _adapter.BuildSuspensionFrame(packet, hasData);
+        if (_suspensionHasFrame && frame.Equals(_suspensionLastFrame)) return;
+
+        _suspensionLastFrame = frame;
+        _suspensionHasFrame = true;
+        LastRenderMs = _renderer.RenderSuspension(window, frame, Settings.Suspension);
+    }
+
+    private void TickTire()
+    {
+        var window = _windows.Tire;
+        if (window is null || _listener is null || !window.IsVisible) return;
+
+        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+        var racing = hasData && packet.IsRaceOn != 0;
+        var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
+
+        if (!show)
+        {
+            if (window.Opacity > 0) window.Opacity = 0;
+            return;
+        }
+
+        if (window.Opacity <= 0) window.Opacity = Settings.Tire.ClampedOpacity;
+
+        var frame = _adapter.BuildTireFrame(packet, hasData);
+        if (_tireHasFrame && frame.Equals(_tireLastFrame)) return;
+
+        _tireLastFrame = frame;
+        _tireHasFrame = true;
+        LastRenderMs = _renderer.RenderTire(window, frame, Settings.Tire);
+    }
+
+    private void SyncSurfaces()
+    {
+        if (_windows.Main is null)
+        {
+            _renderer.DisposeMain();
+            _hasFrame = false;
+        }
+
+        if (_windows.GForce is null)
+        {
+            _renderer.DisposeGForce();
+            _gHasFrame = false;
+        }
+
+        if (_windows.Tire is null)
+        {
+            _renderer.DisposeTire();
+            _tireHasFrame = false;
+        }
+
+        if (_windows.Suspension is null)
+        {
+            _renderer.DisposeSuspension();
+            _suspensionHasFrame = false;
+        }
+    }
+
+    private void DisposeSurfaces()
+    {
+        _renderer.DisposeAll();
+        _hasFrame = false;
+        _gHasFrame = false;
+        _tireHasFrame = false;
+        _suspensionHasFrame = false;
+    }
+}

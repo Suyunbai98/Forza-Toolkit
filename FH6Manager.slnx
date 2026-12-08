@@ -6,6 +6,7 @@
     <Project Path="src/FH6Launcher/FH6Launcher.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/FH6Manager.App.Tests/FH6Manager.App.Tests.csproj" />
     <Project Path="tests/FH6Manager.Core.Tests/FH6Manager.Core.Tests.csproj" />
   </Folder>
 </Solution>

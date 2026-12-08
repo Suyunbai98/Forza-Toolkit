@@ -30,6 +30,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 4.156.0、Core | 定位/扫描/导入导出/回放/备份运维 |
 | FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（121 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
 
 ### 2.2 依赖方向
 
@@ -37,6 +38,7 @@ FH6 工具箱围绕两类数据工作：
 FH6Manager.App ─┐
 FH6Manager.Cli ─┼──> FH6Manager.Core
 Core.Tests ─────┘
+App.Tests ──────> FH6Manager.App
 
 Core 不引用 WPF、System.Windows 或 App 类型。
 ~~~
@@ -64,7 +66,7 @@ src/FH6Manager.App/
   ViewModels/                MainViewModel、TuningViewModel、卡片模型
   Views/                     Livery/Tuning/Backup/Telemetry/Settings 页面
   Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailCache、CarNameKey
-  Hud/                       HudService、窗口、设置、帧、预设注册表、Rendering/
+  Hud/                       HudService（门面）、HudRuntime/TelemetryAdapter/WindowManager/RenderLoop/PresetManager/FrameRenderer、窗口、设置、帧、Rendering/
   Themes/                    Dark.xaml、Light.xaml
   Assets/                    图标、嵌入字体
 
@@ -215,10 +217,22 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 
 ![HUD 数据管线](arch/hud-pipeline.png)
 
+**组件拆分**
+
+| 组件 | 职责 |
+|---|---|
+| HudService | 单例门面，保持既有公开 API（供页面/窗口调用） |
+| HudRuntime | 生命周期与启动/停止协调、帧可见性判定、渲染触发 |
+| HudTelemetryAdapter | UDP 包 → HudFrame/GForceFrame/TireFrame/SuspensionFrame（含平滑、DRS、G 峰值） |
+| HudWindowManager | 主/副悬浮窗创建、显示状态、位置保存与置顶 |
+| HudRenderLoop | CompositionTarget.Rendering 节拍、帧率节流 |
+| HudPresetManager | 预设解析、切换与持久化 |
+| HudFrameRenderer | SKBitmap/WriteableBitmap 复用与绘制（Renderer 保持独立） |
+
 **生命周期**
 
-- HudService 是单例。
-- Start()：确保 UDP listener → 创建主 HudWindow → 订阅 CompositionTarget.Rendering → 按勾选创建 G/四轮/悬挂副窗口。
+- HudService 是单例门面；实际编排由 HudRuntime 完成。
+- Start()：确保 UDP listener → 创建主 HudWindow → 启动渲染循环 → 按勾选创建 G/四轮/悬挂副窗口。
 - Stop()：关闭全部 HUD 窗口和 listener，释放位图。
 - 副 HUD 跟随主 HUD：勾选只决定“主 HUD 运行时是否显示”，不单独占用端口。
 - 预览模式：TogglePreview() 强制显示真实悬浮窗，即使没有遥测数据；退出时恢复实际运行状态。
@@ -226,8 +240,8 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 **帧管线**
 
 ~~~
-UDP → TelemetryListener → TelemetryHub → HudService.Tick
-    → HudFrame / GForceFrame / TireFrame / SuspensionFrame
+UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
+    → HudTelemetryAdapter → HudFrame / GForceFrame / TireFrame / SuspensionFrame
     → Renderer → SKBitmap → WriteableBitmap → WPF Image
 ~~~
 
@@ -320,7 +334,7 @@ CarCatalog 会向上查找 data/数据，因此程序放在 程序/ 时仍能读
 游戏 Data Out
   → TelemetryListener（后台 UDP）
   → TelemetryHub（最新包）
-  → HudService.Tick（UI 线程，CompositionTarget.Rendering）
+  → HudRuntime.OnTick（UI 线程，HudRenderLoop 由 CompositionTarget.Rendering 驱动）
   → 帧构造 + EMA + DRS 状态机
   → Renderer（SkiaSharp）
   → SKBitmap → WriteableBitmap → WPF 透明窗口
@@ -405,7 +419,13 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 | CarCatalog.cs / CarTableUpdater.cs | 车型表合并与在线更新 |
 | DrsCars.cs / DrsEvaluator.cs | DRS 名单与状态机 |
 | TelemetryParser.cs / TelemetryListener.cs / TelemetryHub.cs | UDP 遥测 |
-| HudService.cs | HUD 生命周期、帧构造、渲染调度 |
+| HudService.cs | HUD 单例门面（转发到 HudRuntime） |
+| HudRuntime.cs | 生命周期、启动/停止、帧判定与渲染触发 |
+| HudTelemetryAdapter.cs | 遥测包 → HUD 帧（平滑 / DRS / G 值） |
+| HudWindowManager.cs | 主/副窗口创建、显示、位置与置顶 |
+| HudRenderLoop.cs | 渲染节拍与帧率节流 |
+| HudPresetManager.cs | 预设切换与持久化 |
+| HudFrameRenderer.cs | 位图复用与 Skia 绘制入口 |
 | HudPreset.cs / Rendering/* | 预设注册与绘制 |
 | HudWindow / 副窗口 | 透明置顶交互窗口 |
 | MainWindow.xaml / Views/* | 外壳、页面与交互 |
