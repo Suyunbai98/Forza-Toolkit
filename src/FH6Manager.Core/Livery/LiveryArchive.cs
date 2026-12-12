@@ -96,17 +96,25 @@ public static partial class LiveryArchive
                     var relative = full[(slash + 1)..];
                     if (relative.Length == 0) continue;
 
-                    if (!filesByFolder.TryGetValue(folder, out var list))
-                        filesByFolder[folder] = list = [];
-                    list.Add(new LiveryPackageFile(relative, entry.Size));
-
-                    if (relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
+                    var shouldRead =
+                        relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
                         relative.Equals(HeaderName, StringComparison.OrdinalIgnoreCase) ||
                         relative.EndsWith(".webp", StringComparison.OrdinalIgnoreCase) ||
-                        relative.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                        relative.EndsWith(".png", StringComparison.OrdinalIgnoreCase);
+
+                    // 用 data descriptor 的 ZIP，流的本地头里 Size 为 0；对会读入内存的条目
+                    // 用实际读到的字节数修正，避免导入后“大小不一致”的误判。
+                    var size = entry.Size;
+                    if (shouldRead)
                     {
-                        blobs[folder + "/" + relative] = ReadAll(reader.OpenEntryStream());
+                        var data = ReadAll(reader.OpenEntryStream());
+                        blobs[folder + "/" + relative] = data;
+                        if (size == 0) size = data.Length;
                     }
+
+                    if (!filesByFolder.TryGetValue(folder, out var list))
+                        filesByFolder[folder] = list = [];
+                    list.Add(new LiveryPackageFile(relative, size));
                 }
             });
         }
@@ -362,8 +370,9 @@ public static partial class LiveryArchive
             if (!File.Exists(path))
                 throw new InvalidDataException("解压不完整，缺少文件：" + relative);
 
+            // Bytes 为 0 表示该条目大小未知（例如流式 ZIP 的 data descriptor），只能校验存在性。
             var actual = new FileInfo(path).Length;
-            if (actual != file.Bytes)
+            if (file.Bytes > 0 && actual != file.Bytes)
                 throw new InvalidDataException($"解压文件大小不一致：{relative}（{actual} ≠ {file.Bytes}）");
         }
     }

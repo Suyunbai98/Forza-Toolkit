@@ -59,6 +59,41 @@ public sealed class LiveryImportTests : IDisposable
         return zip;
     }
 
+    private sealed class NonSeekableStream(Stream inner) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override void Flush() => inner.Flush();
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => inner.SetLength(value);
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+    }
+
+    private string BuildStreamingZip(string folder, int car)
+    {
+        Directory.CreateDirectory(_root);
+        var zip = Path.Combine(_root, "streaming.zip");
+
+        using (var file = File.Create(zip))
+        using (var archive = new ZipArchive(new NonSeekableStream(file), ZipArchiveMode.Create, leaveOpen: true))
+        {
+            Add(archive, folder + "/C_livery", LiveryCodec.EncodeEnvelope(BuildPayload(car)));
+            Add(archive, folder + "/header", BuildHeader("Test Livery", "Tester"));
+            Add(archive, folder + "/bigThumb.webp", [1, 2, 3]);
+        }
+
+        return zip;
+    }
+
     private static void Add(ZipArchive archive, string name, byte[] bytes, bool symlink = false)
     {
         var entry = archive.CreateEntry(name, CompressionLevel.NoCompression);
@@ -74,6 +109,24 @@ public sealed class LiveryImportTests : IDisposable
         CurrentLink = root,
         VersionFolder = "1",
     };
+
+    [Fact]
+    public void ImportAcceptsZipWithDataDescriptorEntries()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildStreamingZip(name, 123)).Packages.Single();
+
+        // 流式 ZIP 的本地头 Size 为 0，读取后应按实际字节数记录。
+        var thumb = Assert.Single(package.Files, f => f.RelativePath == "bigThumb.webp");
+        Assert.Equal(3, thumb.Bytes);
+
+        var root = Path.Combine(_root, "save");
+        var result = LiveryArchive.Import(package, Location(root));
+
+        Assert.Equal(3, result.FilesWritten);
+        Assert.True(File.Exists(Path.Combine(root, name, "C_livery")));
+        Assert.True(File.Exists(Path.Combine(root, name, "bigThumb.webp")));
+    }
 
     [Fact]
     public void ImportReplacesExistingContainerAndCleansArtifacts()
