@@ -52,10 +52,34 @@ public sealed class HudTelemetryAdapterTests
     {
         var adapter = Create(new HudSettings());
 
-        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { Gear = 11 }, true, false).Gear);
-        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { Gear = 3 }, true, false).Gear);
-        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { Gear = 11 }, true, false).Gear);
-        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { Gear = 0 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 11 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 3 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 11 }, true, false).Gear);
+    }
+
+    [Fact]
+    public void GearZeroInRaceIsReverse()
+    {
+        var adapter = Create(new HudSettings());
+
+        var reverse = adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 0 }, true, false);
+        Assert.Equal("R", reverse.Gear);
+
+        // 回到前进挡后，再进倒挡仍显示 R
+        Assert.Equal("2", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 2 }, true, false).Gear);
+        Assert.Equal("R", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 0 }, true, false).Gear);
+    }
+
+    [Fact]
+    public void GearZeroOutsideRaceIsNeutral()
+    {
+        var adapter = Create(new HudSettings());
+
+        // 先进入前进挡，随后切到非比赛/无数据：应显示 N。
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 3 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 0, Gear = 0 }, true, false).Gear);
+        Assert.Equal("3", adapter.BuildFrame(new TelemetryPacket { IsRaceOn = 1, Gear = 3 }, true, false).Gear);
+        Assert.Equal("N", adapter.BuildFrame(default, hasData: false, stale: true).Gear);
     }
 
     [Fact]

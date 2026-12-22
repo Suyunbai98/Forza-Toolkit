@@ -59,20 +59,23 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         _smoothedBrake = Smooth(_smoothedBrake, targetBrake, settings.ClampedThrottleEma);
         _smoothedRpm = Smooth(_smoothedRpm, targetRpm, settings.ClampedRpmEma);
 
-        if (hasData)
+        if (!hasData || packet.IsRaceOn == 0)
         {
-            if (packet.Gear == 11)
-            {
-                // 换挡中：保持上一挡
-            }
-            else if (packet.Gear == 0)
-            {
-                _gear = "N";
-            }
-            else
-            {
-                _gear = packet.Gear.ToString();
-            }
+            // 非比赛或无数据：空挡
+            _gear = "N";
+        }
+        else if (packet.Gear == 11)
+        {
+            // 换挡中：保持上一挡
+        }
+        else if (packet.Gear == 0)
+        {
+            // 比赛中 Gear == 0 是倒挡 R（Forza Data Out 协议）
+            _gear = "R";
+        }
+        else
+        {
+            _gear = packet.Gear.ToString();
         }
 
         var nowTs = Stopwatch.GetTimestamp();

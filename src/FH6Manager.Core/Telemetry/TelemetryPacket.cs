@@ -105,7 +105,7 @@ public struct TelemetryPacket
     public byte Brake { get; init; }
     public byte Clutch { get; init; }
     public byte Handbrake { get; init; }
-    /// <summary>0=非比赛，1–7=挡位，11=换挡瞬间。</summary>
+    /// <summary>比赛中 0=倒挡 R、1–7=前进挡位、11=换挡瞬间；非比赛时为 0（空挡 N）。</summary>
     public byte Gear { get; init; }
     /// <summary>转向 -127（左）…127（右）。</summary>
     public sbyte Steer { get; init; }
