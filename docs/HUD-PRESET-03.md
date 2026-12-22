@@ -1,11 +1,11 @@
-# HUD 预设 · F1经典（F1 Classic）
+# HUD 预设 · 现代F1（Modern F1）
 
 > 状态：**已实现**（V1.0）
 > 设计尺寸：**520 × 520**
 > 背景：圆形深色底板（半径 = 速度弧外沿，透明度可调）
 > 字体：数字 Saira Stencil One（OFL），标签 Rajdhani
 
-![F1经典](hud/preset-03.png)
+![现代F1](hud/preset-03.png)
 
 ## 布局
 

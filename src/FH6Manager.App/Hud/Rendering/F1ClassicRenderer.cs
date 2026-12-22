@@ -2,7 +2,7 @@ using SkiaSharp;
 
 namespace FH6Manager.App.Hud.Rendering;
 
-/// <summary>预设 03 · F1经典（520×520，圆形仪表）。</summary>
+/// <summary>预设 03 · 现代F1（520×520，圆形仪表）。</summary>
 public sealed class F1ClassicRenderer : IHudRenderer
 {
     private const float DesignWidth = 520f;
@@ -53,7 +53,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private readonly SKFont _gearLabelFont = new(HudFonts.Medium, 14f);
     private readonly SKFont _drsFont = new(HudFonts.Bold, 16f);
 
-    public string Name => "F1经典";
+    public string Name => "现代F1";
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 

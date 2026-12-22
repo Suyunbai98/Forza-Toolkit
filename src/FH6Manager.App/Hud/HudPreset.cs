@@ -13,7 +13,7 @@ public sealed record HudPreset(string Id, string Name, string Description, IHudR
             new RacingStripRenderer()),
         new HudPreset("detailed-info", "详实信息", "功率 · 扭矩 · 增压 · 踏板",
             new DetailedInfoRenderer()),
-        new HudPreset("f1-classic", "F1经典", "圆形仪表 · 速度 · 转速 · 挡位 · 踏板",
+        new HudPreset("f1-classic", "现代F1", "圆形仪表 · 速度 · 转速 · 挡位 · 踏板",
             new F1ClassicRenderer()),
     ];
 

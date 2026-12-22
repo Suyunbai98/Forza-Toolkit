@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.4
+- **版本**：V1.0.5
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -284,7 +284,7 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 |---|---|---|---|
 | racing-classic | 竞速经典 | 450×140 | RacingStripRenderer |
 | detailed-info | 详实信息 | 580×210 | DetailedInfoRenderer |
-| f1-classic | F1经典 | 520×520 | F1ClassicRenderer |
+| f1-classic | 现代F1 | 520×520 | F1ClassicRenderer |
 
 - HudPreset 是注册表，HudPresetSettings 保存每预设独立的位置/缩放/透明度/底板。
 - HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One。
@@ -318,10 +318,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.4）目录：
+发布包（V1.0.5）目录：
 
 ~~~
-FH6工具箱-V1.0.4/
+FH6工具箱-V1.0.5/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -401,15 +401,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.4"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.5"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.4"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.5"
 ~~~
 
 - 测试：149/149（Core）+ 29/29（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.4，标签 v1.0.4。
+- 版本：1.0.5，标签 v1.0.5。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -467,4 +467,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.4 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.5 发布，架构图位于 docs/arch/。_

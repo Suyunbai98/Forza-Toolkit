@@ -130,7 +130,7 @@
             </Border>
             <Grid Margin="0,10,0,0">
               <StackPanel>
-                <TextBlock Text="F1经典" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="现代F1" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
                 <TextBlock Text="圆形仪表 · 速度 · 转速 · 挡位 · 踏板" Foreground="{DynamicResource TextMuted}"
                            FontSize="11" Margin="0,3,0,0"/>
               </StackPanel>
