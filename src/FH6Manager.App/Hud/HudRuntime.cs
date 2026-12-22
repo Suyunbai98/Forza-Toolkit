@@ -360,54 +360,56 @@ public sealed class HudRuntime
 
     private void OnTick()
     {
-        Tick();
-        TickGForce();
-        TickTire();
-        TickSuspension();
+        TelemetryPacket packet = default;
+        var age = TimeSpan.Zero;
+        var hasData = _listener is not null && _listener.Hub.TryGetSnapshot(out packet, out age);
+        var stale = !hasData || age > TimeSpan.FromSeconds(1);
+
+        // 同一帧四个窗口共用一次快照，避免主/副 HUD 读到不同包；渲染耗时累加进 LastRenderMs。
+        var totalMs = 0.0;
+        totalMs += Tick(packet, hasData, stale);
+        totalMs += TickGForce(packet, hasData, stale);
+        totalMs += TickTire(packet, hasData, stale);
+        totalMs += TickSuspension(packet, hasData, stale);
+        LastRenderMs = totalMs;
     }
 
-    private void Tick()
+    private double Tick(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Main;
-        if (window is null || _listener is null || !window.IsVisible) return;
+        if (window is null || !window.IsVisible) return 0;
 
-        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
-
-        var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
             if (window.Opacity > 0) window.Opacity = 0;
-            return;
+            return 0;
         }
 
         if (window.Opacity <= 0) window.Opacity = Settings.Current.ClampedOpacity;
 
         var frame = _adapter.BuildFrame(packet, hasData, stale);
-
-        if (_hasFrame && frame.Equals(_lastFrame)) return;
+        if (_hasFrame && frame.Equals(_lastFrame)) return 0;
 
         _lastFrame = frame;
         _hasFrame = true;
-        LastRenderMs = _renderer.RenderMain(window, frame, Preset, Settings.Current);
+        return _renderer.RenderMain(window, frame, Preset, Settings.Current);
     }
 
-    private void TickGForce()
+    private double TickGForce(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.GForce;
-        if (window is null || _listener is null || !window.IsVisible) return;
+        if (window is null || !window.IsVisible) return 0;
 
-        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
-        var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
             if (window.Opacity > 0) window.Opacity = 0;
-            return;
+            return 0;
         }
 
         if (window.Opacity <= 0) window.Opacity = Settings.GForce.ClampedOpacity;
@@ -417,63 +419,59 @@ public sealed class HudRuntime
         // 车辆静止/匀速时 G 帧可能完全不变，但轨迹点仍在按时间淡出：
         // 只要轨迹还有活动点，就不能因 frame 相同而跳过重绘。
         var trailActive = Settings.GForce.TrailEnabled && _renderer.HasActiveGForceTrail;
-        if (_gHasFrame && frame.Equals(_gLastFrame) && !trailActive) return;
+        if (_gHasFrame && frame.Equals(_gLastFrame) && !trailActive) return 0;
 
         _gLastFrame = frame;
         _gHasFrame = true;
-        LastRenderMs = _renderer.RenderGForce(window, frame, Settings.GForce);
+        return _renderer.RenderGForce(window, frame, Settings.GForce);
     }
 
-    private void TickSuspension()
+    private double TickSuspension(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Suspension;
-        if (window is null || _listener is null || !window.IsVisible) return;
+        if (window is null || !window.IsVisible) return 0;
 
-        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
-        var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
             if (window.Opacity > 0) window.Opacity = 0;
-            return;
+            return 0;
         }
 
         if (window.Opacity <= 0) window.Opacity = Settings.Suspension.ClampedOpacity;
 
         var frame = _adapter.BuildSuspensionFrame(packet, hasData);
-        if (_suspensionHasFrame && frame.Equals(_suspensionLastFrame)) return;
+        if (_suspensionHasFrame && frame.Equals(_suspensionLastFrame)) return 0;
 
         _suspensionLastFrame = frame;
         _suspensionHasFrame = true;
-        LastRenderMs = _renderer.RenderSuspension(window, frame, Settings.Suspension);
+        return _renderer.RenderSuspension(window, frame, Settings.Suspension);
     }
 
-    private void TickTire()
+    private double TickTire(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Tire;
-        if (window is null || _listener is null || !window.IsVisible) return;
+        if (window is null || !window.IsVisible) return 0;
 
-        var hasData = _listener.Hub.TryGetSnapshot(out var packet, out var age);
-        var stale = !hasData || age > TimeSpan.FromSeconds(1);
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
             if (window.Opacity > 0) window.Opacity = 0;
-            return;
+            return 0;
         }
 
         if (window.Opacity <= 0) window.Opacity = Settings.Tire.ClampedOpacity;
 
         var frame = _adapter.BuildTireFrame(packet, hasData);
-        if (_tireHasFrame && frame.Equals(_tireLastFrame)) return;
+        if (_tireHasFrame && frame.Equals(_tireLastFrame)) return 0;
 
         _tireLastFrame = frame;
         _tireHasFrame = true;
-        LastRenderMs = _renderer.RenderTire(window, frame, Settings.Tire);
+        return _renderer.RenderTire(window, frame, Settings.Tire);
     }
 
     private void SyncSurfaces()
