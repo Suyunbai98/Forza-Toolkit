@@ -15,7 +15,7 @@ public static class ThumbnailCache
     private const long PruneToBytes = 200L * 1024 * 1024;
 
     private static readonly object Gate = new();
-    private static bool _initialized;
+    private static volatile bool _initialized;
     private static bool _enabled;
 
     public static string Root { get; } = Path.Combine(AppContext.BaseDirectory, "cache", "thumbs");
@@ -112,7 +112,6 @@ public static class ThumbnailCache
         lock (Gate)
         {
             if (_initialized) return;
-            _initialized = true;
 
             try
             {
@@ -127,6 +126,10 @@ public static class ThumbnailCache
             {
                 _enabled = false;
             }
+
+            // 必须在 _enabled 确定之后再发布初始化完成标记（volatile 写），
+            // 否则并发线程可能看到 _initialized == true 但 _enabled 仍为 false。
+            _initialized = true;
         }
     }
 
