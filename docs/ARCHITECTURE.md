@@ -268,8 +268,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 ~~~
 
 - 主 HUD 使用 HudFrame（速度、转速、挡位、踏板、功率、扭矩、增压、DRS、stale、blink）。
+- 挡位显示：比赛中 Gear == 0 为倒挡 `R`（1–7 前进挡，11 换挡中保持上一挡）；非比赛或无数据时显示 `N`。
 - 副 HUD 使用各自的帧记录。
 - 帧相等则跳过绘制；CompositionTarget.Rendering 负责帧节拍，按 60/30 fps 节流。
+  G 值窗口例外：轨迹开启且 HasActiveGForceTrail 为真时，即使 G 帧不变也继续重绘，直到轨迹点按时间淡出清空。
 - EMA 对油门/刹车、转速、G 值分别平滑；值 0 表示关闭平滑。
 
 **预设与渲染器**
@@ -399,7 +401,7 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.4"
 ~~~
 
-- 测试：139/139（Core）+ 20/20（App）。
+- 测试：139/139（Core）+ 24/24（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
 - 版本：1.0.4，标签 v1.0.4。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。

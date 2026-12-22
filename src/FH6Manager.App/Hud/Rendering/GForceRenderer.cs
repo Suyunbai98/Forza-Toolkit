@@ -100,6 +100,9 @@ public sealed class GForceRenderer
         DrawCentered(canvas, $"MAX  {maxG:0.00}", _valueFont, CenterY + Radius + 56f, Muted);
     }
 
+    /// <summary>轨迹队列里是否还有点（含已过期但尚未被 Render 清理的点）。</summary>
+    public bool HasActiveGForceTrail => _trail.Count > 0;
+
     public void ResetTrail() => _trail.Clear();
 
     private void AddTrail(float lateral, float longitudinal, double trailSeconds)

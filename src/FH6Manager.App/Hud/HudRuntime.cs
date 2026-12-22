@@ -413,7 +413,11 @@ public sealed class HudRuntime
         if (window.Opacity <= 0) window.Opacity = Settings.GForce.ClampedOpacity;
 
         var frame = _adapter.BuildGForceFrame(packet, hasData);
-        if (_gHasFrame && frame.Equals(_gLastFrame)) return;
+
+        // 车辆静止/匀速时 G 帧可能完全不变，但轨迹点仍在按时间淡出：
+        // 只要轨迹还有活动点，就不能因 frame 相同而跳过重绘。
+        var trailActive = Settings.GForce.TrailEnabled && _renderer.HasActiveGForceTrail;
+        if (_gHasFrame && frame.Equals(_gLastFrame) && !trailActive) return;
 
         _gLastFrame = frame;
         _gHasFrame = true;

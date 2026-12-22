@@ -169,6 +169,9 @@ public sealed class HudFrameRenderer : IDisposable
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
+    /// <summary>G 值轨迹是否仍有待淡出的点；供 TickGForce 决定静止帧是否仍需重绘。</summary>
+    public bool HasActiveGForceTrail => _gForceRenderer.HasActiveGForceTrail;
+
     public void ResetGForceTrail() => _gForceRenderer.ResetTrail();
 
     public void DisposeMain()
