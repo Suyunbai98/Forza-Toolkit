@@ -186,13 +186,39 @@ public sealed class HudTelemetryAdapterTests
     {
         var adapter = Create(new HudSettings { GForceEma = 0.35 });
 
-        var first = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 9.80665f }, true);
+        var first = adapter.BuildGForceFrame(new TelemetryPacket { IsRaceOn = 1, AccelerationX = 9.80665f }, true);
         Assert.Equal(1f, first.MaxG, 3);
 
         adapter.ResetGForcePeak();
 
-        var second = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 4.903325f }, true);
+        var second = adapter.BuildGForceFrame(new TelemetryPacket { IsRaceOn = 1, AccelerationX = 4.903325f }, true);
         Assert.Equal(0.5f, second.MaxG, 3);
+    }
+
+    [Fact]
+    public void GForcePeakIgnoresNonRaceAndExtremeSpikes()
+    {
+        var adapter = Create(new HudSettings { GForceEma = 0.35 });
+
+        // 非比赛状态不更新 MAX G
+        var nonRace = adapter.BuildGForceFrame(
+            new TelemetryPacket { IsRaceOn = 0, AccelerationX = 9.80665f }, true);
+        Assert.Equal(0f, nonRace.MaxG, 3);
+
+        // 比赛中但 20G 的异常尖峰被忽略
+        var spike = adapter.BuildGForceFrame(
+            new TelemetryPacket { IsRaceOn = 1, AccelerationX = 20f * 9.80665f }, true);
+        Assert.Equal(0f, spike.MaxG, 3);
+
+        // 正常 1G 计入
+        var normal = adapter.BuildGForceFrame(
+            new TelemetryPacket { IsRaceOn = 1, AccelerationX = 9.80665f }, true);
+        Assert.Equal(1f, normal.MaxG, 3);
+
+        // 阈值以内的高 G 仍计入（14G < 15G）
+        var high = adapter.BuildGForceFrame(
+            new TelemetryPacket { IsRaceOn = 1, AccelerationX = 14f * 9.80665f }, true);
+        Assert.Equal(14f, high.MaxG, 2);
     }
 
     [Fact]

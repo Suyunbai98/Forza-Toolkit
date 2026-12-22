@@ -185,7 +185,9 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
 
         var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
         var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);
-        if (float.IsFinite(instantG))
+
+        // 仅比赛中、有限、且低于合理物理阈值（碰撞/复位/切车尖峰）的瞬时 G 才计入 MAX。
+        if (hasData && packet.IsRaceOn != 0 && float.IsFinite(instantG) && instantG < 15f)
             _gPeak = MathF.Max(_gPeak, instantG);
 
         return new GForceFrame(_gLat, _gLon, currentG, _gPeak);
