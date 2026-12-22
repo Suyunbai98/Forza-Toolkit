@@ -29,6 +29,8 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
     private DateTime _lastBlinkAt;
     private CarCatalog? _catalog;
     private int _lastCarId;
+    private DrsCarEntry? _drsCar;
+    private string? _drsCatalogName;
     private long _lastTickTimestamp;
     private long _lastGForceTimestamp;
     private DrsState _drsState;
@@ -48,6 +50,8 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         _catalog = catalog;
         _drs.Reset();
         _lastCarId = 0;
+        _drsCar = null;
+        _drsCatalogName = null;
     }
 
     public void ResetGForcePeak() => _gPeak = 0;
@@ -102,14 +106,15 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             {
                 _lastCarId = carOrdinal;
                 _drs.Reset();
+
+                // 仅在切车时查一次 DRS 车辆表与车型表，逐帧复用缓存。
+                _drsCar = DrsCars.All.FirstOrDefault(c => c.CarId == carOrdinal);
+                _drsCatalogName = _catalog is not null && _catalog.TryGet(carOrdinal, out var info)
+                    ? info.Name
+                    : null;
             }
 
-            var entry = DrsCars.All.FirstOrDefault(c => c.CarId == carOrdinal);
-            var catalogName = _catalog is not null && _catalog.TryGet(carOrdinal, out var info)
-                ? info.Name
-                : null;
-
-            _drsState = _drs.Update(entry, catalogName, packet.Speed * 3.6f,
+            _drsState = _drs.Update(_drsCar, _drsCatalogName, packet.Speed * 3.6f,
                 packet.Brake / 255f, delta);
         }
         else

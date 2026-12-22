@@ -5,7 +5,7 @@ namespace FH6Manager.Core.Telemetry;
 public readonly record struct DrsState(bool Supported, bool Active);
 
 /// <summary>
-/// 规则推断 DRS：支持车辆 + 速度阈值 + 刹车为 0 + 油门 &gt;75% 持续 0.8s；
+/// 规则推断 DRS：支持车辆 + 速度阈值 + 刹车为 0；
 /// 刹车 &gt;25% 持续 0.5s 后锁灭，松开刹车复位。
 /// </summary>
 public sealed class DrsEvaluator
