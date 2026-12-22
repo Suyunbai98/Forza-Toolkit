@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（146 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（149 项） |
 | FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
 
 ### 2.2 依赖方向
@@ -407,7 +407,7 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.4"
 ~~~
 
-- 测试：146/146（Core）+ 29/29（App）。
+- 测试：149/149（Core）+ 29/29（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
 - 版本：1.0.4，标签 v1.0.4。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
