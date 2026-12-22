@@ -114,6 +114,8 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - LiveryArchive 支持 .zip、.7z、.rar、.tar（SharpCompress）。
 - 一个涂装包对应一个目录；载荷文件 C_livery，可带 header 和缩略图。
 - 导入 = 把包内目录写回 ContainersRoot；导出 = 将单件涂装打包为 ZIP。
+- 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 128 MB，超限立即抛 InvalidDataException；
+  LiveryCodec 的 zlib 解压最多 Math.Min(解压长度, 32 MB)，防止伪造长度导致无限扩容。
 
 **缩略图**
 
@@ -155,6 +157,7 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 - Restore 不信任 SaveProfile.GameRunning 快照：入口、创建 pre-restore 快照前、ApplyStaged 写盘前各实时检测一次
   （BackupService 可注入 Func<bool>，默认 SaveLocator.IsGameRunning）；UI 提示只是提前告知，Core 才是最终保护。
 - SaveLocator.IsGameRunning 遍历 Process 后逐一 Dispose，避免句柄泄漏。
+- ExtractToStaging 按清单 file.Bytes 限流写入（不信任 ZIP 中央目录的 entry.Length），超限立即中断。
 - Export 将已有槽位复制为独立的恢复包。
 - 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
 

@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
+using FH6Manager.Core.IO;
 using FH6Manager.Core.Save;
 using SharpCompress.Archives;
 using SharpCompress.Common;
@@ -41,6 +42,12 @@ public sealed record LiveryReadResult(IReadOnlyList<LiveryPackage> Packages, IRe
 
 public sealed record LiveryImportResult(string FolderName, string DirectoryPath, int FilesWritten, long Bytes);
 
+/// <summary>涂装归档解压/预览的字节上限：单文件 32 MB、累计 128 MB。</summary>
+public sealed record LiveryArchiveLimits(long MaxEntryBytes = 32L * 1024 * 1024, long MaxTotalBytes = 128L * 1024 * 1024)
+{
+    public static LiveryArchiveLimits Default { get; } = new();
+}
+
 /// <summary>
 /// 涂装压缩包的读取、导入、导出。
 /// 读取支持 zip / 7z / rar / tar（SharpCompress），导出统一为 zip。
@@ -69,9 +76,12 @@ public static partial class LiveryArchive
     public static bool IsSupported(string path) =>
         SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>只读取、不写入。</summary>
-    public static LiveryReadResult Read(string archivePath, CarCatalog? catalog = null)
+    /// <summary>只读取、不写入；每个读入内存的条目与累计大小受上限约束。</summary>
+    public static LiveryReadResult Read(
+        string archivePath, CarCatalog? catalog = null, LiveryArchiveLimits? limits = null)
     {
+        limits ??= LiveryArchiveLimits.Default;
+        long totalBytes = 0;
         var packages = new List<LiveryPackage>();
         var errors = new List<string>();
         var fileName = Path.GetFileName(archivePath);
@@ -107,7 +117,12 @@ public static partial class LiveryArchive
                     var size = entry.Size;
                     if (shouldRead)
                     {
-                        var data = ReadAll(reader.OpenEntryStream());
+                        var data = BoundedStreamCopier.ReadAll(
+                            reader.OpenEntryStream(), limits.MaxEntryBytes, relative);
+                        totalBytes += data.Length;
+                        if (totalBytes > limits.MaxTotalBytes)
+                            throw new InvalidDataException($"累计读取大小超过上限 {limits.MaxTotalBytes} 字节");
+
                         blobs[folder + "/" + relative] = data;
                         if (size == 0) size = data.Length;
                     }
@@ -200,8 +215,14 @@ public static partial class LiveryArchive
     /// 旧目录先改名为同级备份，新目录就位成功后才删除备份；新目录移动失败时把旧目录移回。
     /// 异常退出留下的临时目录 / 已过期备份由 <see cref="CleanupStaleArtifacts"/> 清理。
     /// </summary>
-    public static LiveryImportResult Import(LiveryPackage package, SaveLocation location, bool overwrite = true)
+    public static LiveryImportResult Import(
+        LiveryPackage package,
+        SaveLocation location,
+        bool overwrite = true,
+        LiveryArchiveLimits? limits = null)
     {
+        limits ??= LiveryArchiveLimits.Default;
+
         if (!FolderPattern().IsMatch(package.FolderName))
             throw new FormatException("涂装目录名不符合 Livery_四位数编号_时间戳");
 
@@ -229,6 +250,7 @@ public static partial class LiveryArchive
         {
             Directory.CreateDirectory(temp);
             long bytes = 0;
+            long totalBytes = 0;
             var count = 0;
 
             WithEntries(package.ArchivePath, reader =>
@@ -251,11 +273,20 @@ public static partial class LiveryArchive
                     var destination = ResolveUnder(temp, relative);
 
                     Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+                    var remainingTotal = limits.MaxTotalBytes - totalBytes;
+                    if (remainingTotal <= 0)
+                        throw new InvalidDataException($"累计解压大小超过上限 {limits.MaxTotalBytes} 字节");
+
                     using (var input = reader.OpenEntryStream())
                     using (var output = File.Create(destination))
-                        input.CopyTo(output);
+                    {
+                        var written = BoundedStreamCopier.Copy(
+                            input, output, Math.Min(limits.MaxEntryBytes, remainingTotal), relative);
+                        totalBytes += written;
+                        bytes += written;
+                    }
 
-                    bytes += new FileInfo(destination).Length;
                     count++;
                 }
             });
@@ -608,16 +639,6 @@ public static partial class LiveryArchive
         var s = key.Replace('\\', '/');
         while (s.StartsWith("./", StringComparison.Ordinal)) s = s[2..];
         return s.TrimStart('/');
-    }
-
-    private static byte[] ReadAll(Stream stream)
-    {
-        using (stream)
-        {
-            using var buffer = new MemoryStream();
-            stream.CopyTo(buffer);
-            return buffer.ToArray();
-        }
     }
 
     /// <summary>

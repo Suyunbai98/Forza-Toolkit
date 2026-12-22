@@ -54,6 +54,27 @@ public class LiveryCodecTests
     }
 
     [Fact]
+    public void RejectsDecompressedPayloadBeyondDeclaredLength()
+    {
+        var payload = BuildPayload(295);
+        var file = LiveryCodec.EncodeEnvelope(payload);
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(4), 10); // 谎报解压长度
+
+        Assert.False(LiveryCodec.TryDecodeEnvelope(file, out _, out var error));
+        Assert.Contains("超过大小上限", error);
+    }
+
+    [Fact]
+    public void RejectsImplausibleUncompressedLength()
+    {
+        var file = LiveryCodec.EncodeEnvelope(BuildPayload(1));
+        BinaryPrimitives.WriteUInt32LittleEndian(file.AsSpan(4), LiveryCodec.MaxPayloadBytes + 1);
+
+        Assert.False(LiveryCodec.TryDecodeEnvelope(file, out _, out var error));
+        Assert.Contains("implausible uncompressed", error);
+    }
+
+    [Fact]
     public void RejectsBadMagic()
     {
         var payload = BuildPayload(1);

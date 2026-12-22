@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FH6Manager.Core.IO;
 using FH6Manager.Core.Save;
 
 namespace FH6Manager.Core.Backup;
@@ -318,8 +319,11 @@ public sealed class BackupService
 
     private sealed record AppliedChange(AppliedChangeKind Kind, string TargetPath, string? RollbackPath);
 
-    /// <summary>把备份内容完整解压到暂存目录，并逐文件校验大小与 SHA-256。</summary>
-    private static void ExtractToStaging(
+    /// <summary>
+    /// 把备份内容完整解压到暂存目录，并逐文件校验大小与 SHA-256。
+    /// 写入按清单 file.Bytes 限流（不信任 ZIP 中央目录的 entry.Length），超限立即中断。
+    /// </summary>
+    internal static void ExtractToStaging(
         string archivePath, BackupManifest manifest, string staging, Action<string>? progress)
     {
         var root = Path.GetFullPath(staging);
@@ -336,7 +340,10 @@ public sealed class BackupService
 
             var destination = BackupValidation.ResolveTarget(root, relative);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-            entry.ExtractToFile(destination, overwrite: true);
+
+            using (var input = entry.Open())
+            using (var output = File.Create(destination))
+                BoundedStreamCopier.Copy(input, output, file.Bytes, $"备份条目 {relative}");
 
             if (new FileInfo(destination).Length != file.Bytes)
                 throw new InvalidDataException("备份条目大小不一致：" + relative);

@@ -154,6 +154,31 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
+    public void ExtractToStagingRejectsDataBeyondManifestSize()
+    {
+        var archive = Path.Combine(_root, "forged.zip");
+        using (var zip = ZipFile.Open(archive, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data");
+            using var stream = entry.Open();
+            stream.Write(new byte[200]);
+        }
+
+        // 清单声明 4 字节，但实际解压流有 200 字节（模拟被伪造的 ZIP 元数据）。
+        var manifest = new BackupManifest(
+            BackupService.Schema, "u_test", "test", "guid", "1", 1, 4, DateTimeOffset.Now, "fp",
+            [new BackupFileEntry("Tuning_0001_20260101000000/Data", 4, new string('0', 64))]);
+
+        var staging = Path.Combine(_root, "forged-staging");
+        Directory.CreateDirectory(staging);
+
+        var ex = Assert.Throws<InvalidDataException>(
+            () => BackupService.ExtractToStaging(archive, manifest, staging, null));
+
+        Assert.Contains("超过大小上限", ex.Message);
+    }
+
+    [Fact]
     public void VerifyDetectsTampering()
     {
         var summary = _service.Create(_profile);

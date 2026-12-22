@@ -111,6 +111,52 @@ public sealed class LiveryImportTests : IDisposable
     };
 
     [Fact]
+    public void ReadRejectsPreviewEntryOverByteLimit()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123, ($"{name}/big.png", new byte[2048], false));
+
+        var read = LiveryArchive.Read(zip, limits: new LiveryArchiveLimits(MaxEntryBytes: 1024));
+
+        Assert.Empty(read.Packages);
+        Assert.Contains("超过大小上限", Assert.Single(read.Errors));
+    }
+
+    [Fact]
+    public void ImportRejectsEntryOverByteLimitAndCleansStaging()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123, ($"{name}/big.bin", new byte[2048], false));
+        var package = LiveryArchive.Read(zip).Packages.Single();
+
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            LiveryArchive.Import(package, Location(root), limits: new LiveryArchiveLimits(MaxEntryBytes: 1024)));
+
+        Assert.Contains("超过大小上限", ex.Message);
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+    }
+
+    [Fact]
+    public void ImportRejectsCumulativeBytesOverLimit()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            LiveryArchive.Import(package, Location(root), limits: new LiveryArchiveLimits(MaxTotalBytes: 10)));
+
+        Assert.Contains("超过大小上限", ex.Message);
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+    }
+
+    [Fact]
     public void ImportAcceptsZipWithDataDescriptorEntries()
     {
         var name = "Livery_0123_20260102030405";

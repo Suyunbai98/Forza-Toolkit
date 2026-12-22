@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using System.Text;
+using FH6Manager.Core.IO;
 
 namespace FH6Manager.Core.Codecs;
 
@@ -39,6 +40,9 @@ public static class LiveryCodec
     public const string Magic = "vlrc";
     public const string PayloadFileName = "C_livery";
 
+    /// <summary>zlib 解压载荷的硬上限（32 MB）。</summary>
+    public const uint MaxPayloadBytes = 32u * 1024 * 1024;
+
     public static bool TryDecodeEnvelope(ReadOnlySpan<byte> file, out LiveryEnvelope? envelope, out string? error)
     {
         envelope = null;
@@ -59,12 +63,20 @@ public static class LiveryCodec
             return false;
         }
 
+        if (uncompressed > MaxPayloadBytes)
+        {
+            error = $"implausible uncompressed length {uncompressed} (limit {MaxPayloadBytes})";
+            return false;
+        }
+
         try
         {
             using var input = new MemoryStream(file[8..(8 + (int)compressed)].ToArray(), writable: false);
             using var zlib = new ZLibStream(input, CompressionMode.Decompress);
             using var output = new MemoryStream((int)Math.Min(uncompressed, 8u * 1024 * 1024));
-            zlib.CopyTo(output);
+
+            // zlib 解压按声明长度限流（绝不超过 MaxPayloadBytes），超限立即中断。
+            BoundedStreamCopier.Copy(zlib, output, Math.Min(uncompressed, MaxPayloadBytes), "C_livery 解压");
             var payload = output.ToArray();
 
             if (payload.Length != uncompressed)
