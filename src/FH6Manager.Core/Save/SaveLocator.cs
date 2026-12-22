@@ -64,15 +64,35 @@ public static class SaveLocator
 
     private static IEnumerable<string> FromKnownPgsLocations()
     {
-        foreach (var drive in new[] { "C:", "D:", "E:", "F:" })
+        foreach (var root in FixedDriveRoots())
         {
-            var pgs = Path.Combine(drive + Path.DirectorySeparatorChar, "XboxGames", "GameSave", "pgs");
+            var pgs = Path.Combine(root, "XboxGames", "GameSave", "pgs");
             if (!Directory.Exists(pgs)) continue;
             foreach (var user in Directory.EnumerateDirectories(pgs))
             {
                 var current = Path.Combine(user, "current");
                 if (Directory.Exists(current)) yield return Path.Combine(current, "ContainersRoot");
             }
+        }
+    }
+
+    /// <summary>所有已就绪的固定磁盘根目录（不再硬编码 C/D/E/F，支持 G:、H: 等盘符）。</summary>
+    internal static IEnumerable<string> FixedDriveRoots()
+    {
+        foreach (var drive in DriveInfo.GetDrives())
+        {
+            string? root = null;
+            try
+            {
+                if (drive.DriveType == DriveType.Fixed && drive.IsReady)
+                    root = drive.RootDirectory.FullName;
+            }
+            catch (Exception)
+            {
+                // 某些虚拟/异常驱动器访问属性会抛异常，跳过即可
+            }
+
+            if (root is not null) yield return root;
         }
     }
 
