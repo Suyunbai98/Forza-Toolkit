@@ -586,17 +586,6 @@ public sealed class BackupService
         return JsonSerializer.Deserialize<BackupManifest>(buffer.ToArray(), Json);
     }
 
-    private static byte[]? ReadManifestBytes(string archivePath)
-    {
-        using var zip = ZipFile.OpenRead(archivePath);
-        var entry = zip.GetEntry(ManifestEntry);
-        if (entry is null) return null;
-        using var stream = entry.Open();
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
-    }
-
     private static void WriteEntry(ZipArchive zip, string name, byte[] content)
     {
         var entry = zip.CreateEntry(name, CompressionLevel.Optimal);

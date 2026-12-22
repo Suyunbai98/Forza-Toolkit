@@ -32,6 +32,23 @@ public sealed class BoundedStreamCopierTests
     }
 
     [Fact]
+    public async Task CopyAsyncRespectsLimit()
+    {
+        await using var input = new MemoryStream(new byte[100]);
+        await using var output = new MemoryStream();
+
+        var written = await BoundedStreamCopier.CopyAsync(input, output, 100, "async");
+        Assert.Equal(100, written);
+        Assert.Equal(100, output.Length);
+
+        await using var tooLarge = new MemoryStream(new byte[101]);
+        await using var sink = new MemoryStream();
+        var ex = await Assert.ThrowsAsync<InvalidDataException>(
+            () => BoundedStreamCopier.CopyAsync(tooLarge, sink, 100, "async"));
+        Assert.Contains("超过大小上限 100", ex.Message);
+    }
+
+    [Fact]
     public void ReadAllRespectsLimit()
     {
         using var input = new MemoryStream(new byte[10]);

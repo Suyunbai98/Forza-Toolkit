@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using FH6Manager.Core.IO;
 
 namespace FH6Manager.Core.Cars;
 
@@ -15,21 +16,42 @@ public static class CarTableUpdater
 
     public const int MinimumFh6Entries = 600;
 
+    /// <summary>单次在线车型表下载的响应体上限（20 MB）。</summary>
+    public const long MaxResponseBytes = 20L * 1024 * 1024;
+
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
         WriteIndented = false,
     };
 
+    // 复用 HttpClient，避免每次更新都新建连接池/Handler。
+    private static readonly HttpClient Http = CreateHttpClient();
+
+    private static HttpClient CreateHttpClient()
+    {
+        var http = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/1.0");
+        return http;
+    }
+
     public static async Task<CarTableUpdateResult> UpdateAsync(CancellationToken cancellationToken = default)
     {
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(45) };
-        http.DefaultRequestHeaders.UserAgent.ParseAdd("FH6Manager/1.0");
-
         string? lastError = null;
 
         try
         {
-            var html = await http.GetStringAsync(SourceUrl, cancellationToken).ConfigureAwait(false);
+            using var response = await Http.GetAsync(SourceUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+            response.EnsureSuccessStatusCode();
+
+            var declaredLength = response.Content.Headers.ContentLength;
+            if (declaredLength is > MaxResponseBytes)
+            {
+                return new CarTableUpdateResult(false, 0, SourceUrl,
+                    $"车型表响应体过大（{declaredLength} > {MaxResponseBytes} 字节）", null);
+            }
+
+            var html = await ReadTextBoundedAsync(response, cancellationToken).ConfigureAwait(false);
             if (!TryExtractDataJson(html, out var dataJson, out var extractError))
             {
                 return new CarTableUpdateResult(false, 0, SourceUrl, extractError, null);
@@ -58,6 +80,16 @@ public static class CarTableUpdater
         }
 
         return new CarTableUpdateResult(false, 0, SourceUrl, lastError ?? "在线数据获取失败", null);
+    }
+
+    /// <summary>按 20 MB 上限读取响应体并解码为 UTF-8；超限立即抛 InvalidDataException。</summary>
+    private static async Task<string> ReadTextBoundedAsync(HttpResponseMessage response, CancellationToken cancellationToken)
+    {
+        await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        await BoundedStreamCopier.CopyAsync(stream, buffer, MaxResponseBytes, "车型表响应", cancellationToken)
+            .ConfigureAwait(false);
+        return Encoding.UTF8.GetString(buffer.ToArray());
     }
 
     /// <summary>先写同目录 .tmp 文件，再原子替换正式文件；失败时清理临时文件。</summary>
