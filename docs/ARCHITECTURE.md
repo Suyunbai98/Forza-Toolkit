@@ -274,7 +274,8 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 - 副 HUD 使用各自的帧记录。
 - 帧相等则跳过绘制；CompositionTarget.Rendering 负责帧节拍，按 60/30 fps 节流。
   G 值窗口例外：轨迹开启且 HasActiveGForceTrail 为真时，即使 G 帧不变也继续重绘，直到轨迹点按时间淡出清空。
-- EMA 对油门/刹车、转速、G 值分别平滑；值 0 表示关闭平滑。
+- EMA 对油门/刹车、转速、G 值分别平滑；值 0 表示关闭平滑。按帧间隔 dt 以 60Hz 为基准归一化：
+  effectiveAlpha = 1 - (1 - alpha)^(dt × 60)，30/60/120fps 下手感一致；首帧按 1/60s。
 
 **预设与渲染器**
 

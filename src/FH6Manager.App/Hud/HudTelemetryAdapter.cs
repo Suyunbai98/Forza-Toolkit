@@ -18,6 +18,7 @@ public interface IHudTelemetryAdapter
 public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
 {
     private readonly Func<HudSettings> _settings;
+    private readonly Func<long> _tickSource;
     private readonly DrsEvaluator _drs = new();
 
     private float _smoothedRpm;
@@ -29,13 +30,18 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
     private CarCatalog? _catalog;
     private int _lastCarId;
     private long _lastTickTimestamp;
+    private long _lastGForceTimestamp;
     private DrsState _drsState;
 
     private float _gLat;
     private float _gLon;
     private float _gPeak;
 
-    public HudTelemetryAdapter(Func<HudSettings> settings) => _settings = settings;
+    public HudTelemetryAdapter(Func<HudSettings> settings, Func<long>? tickSource = null)
+    {
+        _settings = settings;
+        _tickSource = tickSource ?? (() => Stopwatch.GetTimestamp());
+    }
 
     public void SetCatalog(CarCatalog? catalog)
     {
@@ -54,10 +60,20 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         var targetThrottle = hasData ? packet.Throttle / 255f : 0f;
         var targetBrake = hasData ? packet.Brake / 255f : 0f;
 
+        // 以帧间隔 dt 归一化 EMA（60Hz 基准），30/60/120fps 下手感一致；首帧按 1/60s。
+        var nowTs = _tickSource();
+        var delta = _lastTickTimestamp == 0
+            ? TimeSpan.FromSeconds(1.0 / 60.0)
+            : Stopwatch.GetElapsedTime(_lastTickTimestamp, nowTs);
+        _lastTickTimestamp = nowTs;
+        if (delta > TimeSpan.FromMilliseconds(250)) delta = TimeSpan.FromMilliseconds(250);
+        if (delta < TimeSpan.Zero) delta = TimeSpan.Zero;
+        var dt = delta.TotalSeconds;
+
         // 油门/刹车保留轻量平滑（视觉更稳），转速快速跟随
-        _smoothedThrottle = Smooth(_smoothedThrottle, targetThrottle, settings.ClampedThrottleEma);
-        _smoothedBrake = Smooth(_smoothedBrake, targetBrake, settings.ClampedThrottleEma);
-        _smoothedRpm = Smooth(_smoothedRpm, targetRpm, settings.ClampedRpmEma);
+        _smoothedThrottle = Smooth(_smoothedThrottle, targetThrottle, settings.ClampedThrottleEma, dt);
+        _smoothedBrake = Smooth(_smoothedBrake, targetBrake, settings.ClampedThrottleEma, dt);
+        _smoothedRpm = Smooth(_smoothedRpm, targetRpm, settings.ClampedRpmEma, dt);
 
         if (!hasData || packet.IsRaceOn == 0)
         {
@@ -77,13 +93,6 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         {
             _gear = packet.Gear.ToString();
         }
-
-        var nowTs = Stopwatch.GetTimestamp();
-        var delta = _lastTickTimestamp == 0
-            ? TimeSpan.Zero
-            : Stopwatch.GetElapsedTime(_lastTickTimestamp, nowTs);
-        _lastTickTimestamp = nowTs;
-        if (delta > TimeSpan.FromMilliseconds(250)) delta = TimeSpan.FromMilliseconds(250);
 
         var racing = hasData && packet.IsRaceOn != 0;
         if (racing)
@@ -162,8 +171,17 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         var lateral = hasData ? packet.AccelerationX / 9.80665f : 0f;
         var longitudinal = hasData ? packet.AccelerationZ / 9.80665f : 0f;
 
-        _gLat = Smooth(_gLat, lateral, settings.ClampedGForceEma);
-        _gLon = Smooth(_gLon, longitudinal, settings.ClampedGForceEma);
+        var nowTs = _tickSource();
+        var gDelta = _lastGForceTimestamp == 0
+            ? TimeSpan.FromSeconds(1.0 / 60.0)
+            : Stopwatch.GetElapsedTime(_lastGForceTimestamp, nowTs);
+        _lastGForceTimestamp = nowTs;
+        if (gDelta > TimeSpan.FromMilliseconds(250)) gDelta = TimeSpan.FromMilliseconds(250);
+        if (gDelta < TimeSpan.Zero) gDelta = TimeSpan.Zero;
+        var gDt = gDelta.TotalSeconds;
+
+        _gLat = Smooth(_gLat, lateral, settings.ClampedGForceEma, gDt);
+        _gLon = Smooth(_gLon, longitudinal, settings.ClampedGForceEma, gDt);
 
         var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
         var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);
@@ -198,7 +216,7 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             hasData ? Math.Clamp(packet.SuspensionTravelRearLeft, 0f, 1f) : 0f,
             hasData ? Math.Clamp(packet.SuspensionTravelRearRight, 0f, 1f) : 0f);
 
-    private static float Smooth(float current, float target, double alpha)
+    private static float Smooth(float current, float target, double alpha, double dtSeconds)
     {
         // NaN/Infinity 会通过 EMA 永久污染状态：目标非有限时忽略本次样本；
         // 当前状态非有限时复位为 0，保证后续样本能恢复正常。
@@ -208,6 +226,10 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             current = 0f;
 
         if (alpha <= 0) return target;
-        return current + (target - current) * (float)Math.Clamp(alpha, 0.0, 1.0);
+
+        // 以 60Hz 为基准换算：30fps 两帧等效 60fps 一帧，120fps 半帧只走一半时间。
+        var clamped = (float)Math.Clamp(alpha, 0.0, 1.0);
+        var effective = 1f - MathF.Pow(1f - clamped, (float)(dtSeconds * 60.0));
+        return current + (target - current) * effective;
     }
 }

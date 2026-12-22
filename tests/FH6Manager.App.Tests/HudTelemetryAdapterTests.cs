@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using FH6Manager.App.Hud;
 using FH6Manager.Core.Telemetry;
 using Xunit;
@@ -6,8 +7,11 @@ namespace FH6Manager.App.Tests;
 
 public sealed class HudTelemetryAdapterTests
 {
-    private static HudTelemetryAdapter Create(HudSettings settings) =>
-        new(() => settings);
+    private static HudTelemetryAdapter Create(HudSettings settings, Func<long>? now = null) =>
+        new(() => settings, now);
+
+    private const long Frame60 = 1_000_000; // 任意非 0 起始 tick
+    private static readonly long Step60 = Stopwatch.Frequency / 60;
 
     private static TelemetryPacket Racing(float speed = 0) => new()
     {
@@ -105,13 +109,31 @@ public sealed class HudTelemetryAdapterTests
     public void ThrottleUsesExponentialSmoothing()
     {
         var settings = new HudSettings { ThrottleEma = 0.5 };
-        var adapter = Create(settings);
+        long tick = Frame60;
+        var adapter = Create(settings, () => tick);
 
         var first = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
         Assert.Equal(0.5f, first.Throttle, 3);
 
+        tick += Step60;
         var second = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
         Assert.Equal(0.75f, second.Throttle, 3);
+    }
+
+    [Fact]
+    public void EmaNormalizesByFrameInterval()
+    {
+        var settings = new HudSettings { ThrottleEma = 0.5 };
+
+        // 30fps：一帧 dt=2/60，等效 alpha = 1-(0.5)^2 = 0.75 → 0.5 + 0.5*0.75 = 0.875
+        long tick = Frame60;
+        var adapter = Create(settings, () => tick);
+        var first = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
+        Assert.Equal(0.5f, first.Throttle, 3);
+
+        tick += Step60 * 2;
+        var second = adapter.BuildFrame(new TelemetryPacket { Throttle = 255 }, true, false);
+        Assert.Equal(0.875f, second.Throttle, 3);
     }
 
     [Fact]
@@ -177,7 +199,8 @@ public sealed class HudTelemetryAdapterTests
     public void NonFiniteSamplesDoNotPoisonEmaState()
     {
         var settings = new HudSettings { ThrottleEma = 0.5, RpmEma = 0.5, GForceEma = 0.5 };
-        var adapter = Create(settings);
+        long tick = Frame60;
+        var adapter = Create(settings, () => tick);
 
         var first = adapter.BuildFrame(new TelemetryPacket
         {
@@ -186,6 +209,7 @@ public sealed class HudTelemetryAdapterTests
         Assert.True(float.IsFinite(first.RpmRatio));
 
         // 单帧 NaN / Infinity：不得把平滑状态污染成 NaN。
+        tick += Step60;
         var bad = adapter.BuildFrame(new TelemetryPacket
         {
             IsRaceOn = 1, CurrentEngineRpm = float.NaN, EngineMaxRpm = float.NaN, Throttle = 255,
@@ -194,22 +218,25 @@ public sealed class HudTelemetryAdapterTests
         Assert.True(float.IsFinite(bad.Throttle));
 
         // 随后的有效帧应能继续平滑（0.5 → 0.75），而不是卡死。
+        tick += Step60;
         var good = adapter.BuildFrame(new TelemetryPacket
         {
             IsRaceOn = 1, CurrentEngineRpm = 8000, EngineMaxRpm = 8000,
         }, true, false);
         Assert.Equal(0.75f, good.RpmRatio, 2);
 
+        tick += Step60;
         var gBad = adapter.BuildGForceFrame(new TelemetryPacket
         {
-            AccelerationX = float.NaN, AccelerationZ = float.PositiveInfinity,
+            IsRaceOn = 1, AccelerationX = float.NaN, AccelerationZ = float.PositiveInfinity,
         }, true);
         Assert.True(float.IsFinite(gBad.Lateral));
         Assert.True(float.IsFinite(gBad.Longitudinal));
         Assert.True(float.IsFinite(gBad.CurrentG));
         Assert.True(float.IsFinite(gBad.MaxG));
 
-        var gGood = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 9.80665f }, true);
+        tick += Step60;
+        var gGood = adapter.BuildGForceFrame(new TelemetryPacket { IsRaceOn = 1, AccelerationX = 9.80665f }, true);
         Assert.True(float.IsFinite(gGood.MaxG));
         Assert.Equal(1f, gGood.MaxG, 3);
     }
