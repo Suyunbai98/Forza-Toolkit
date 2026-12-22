@@ -37,6 +37,43 @@ public sealed class CarTableUpdaterTests
     }
 
     [Fact]
+    public void ShortRowWithMissingNameColumnDoesNotThrow()
+    {
+        var rows = new StringBuilder();
+        for (var i = 1; i <= 600; i++)
+        {
+            if (i > 1) rows.Append(',');
+            rows.Append($"[{i},2020,\"Car {i}\",\"车{i}\"]");
+        }
+        rows.Append(",[9999,2020,\"\"]"); // name_en 为空，且缺少 name 列；旧代码会越界
+
+        var json = "{\"cols\":[\"id\",\"year\",\"name_en\",\"name\"],\"rows\":[" + rows + "]}";
+        Assert.True(CarTableUpdater.TryBuildTable(json, out var table, out var error), error);
+        Assert.Equal(600, table.Count);
+        Assert.False(table.ContainsKey(9999));
+    }
+
+    [Fact]
+    public async Task WriteAtomicReplacesExistingFileAndLeavesNoTemp()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "fh6ct_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "cars-gitee.json");
+            await CarTableUpdater.WriteAtomicAsync(path, "{\"a\":1}");
+            await CarTableUpdater.WriteAtomicAsync(path, "{\"a\":2}");
+
+            Assert.Equal("{\"a\":2}", File.ReadAllText(path));
+            Assert.Empty(Directory.GetFiles(dir, "*.tmp-*"));
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
     public void RejectsTooFewRows()
     {
         var json = BuildDataJson(10);

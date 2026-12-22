@@ -31,6 +31,7 @@ public sealed class CarCatalog
     public static CarCatalog LoadMerged(IEnumerable<string> paths, GameTitle game = GameTitle.FH6)
     {
         var merged = new Dictionary<int, CarInfo>();
+        var onlineNamed = new HashSet<int>();
 
         foreach (var path in paths)
         {
@@ -43,16 +44,25 @@ public sealed class CarCatalog
                     if (!merged.TryGetValue(car.Id, out var existing))
                     {
                         merged[car.Id] = car with { Name = NormalizeName(car.Name) };
+                        if (string.IsNullOrWhiteSpace(car.Model)) onlineNamed.Add(car.Id);
                         continue;
                     }
 
-                    // 命名优先取在线表（无 model 字段），model/version 取本地表
-                    var name = string.IsNullOrWhiteSpace(car.Model) && !string.IsNullOrWhiteSpace(existing.Model)
-                        ? car.Name
-                        : existing.Name;
+                    // 命名优先取在线表（无 model 字段）；多个在线表时先加载的优先（用户更新目录在程序/仓库目录之前），
+                    // model/version 取本地表。
+                    var preferNewName = string.IsNullOrWhiteSpace(car.Model) && !onlineNamed.Contains(car.Id);
+                    var name = preferNewName ? car.Name : existing.Name;
+                    if (preferNewName) onlineNamed.Add(car.Id);
 
                     var model = !string.IsNullOrWhiteSpace(existing.Model) ? existing.Model : car.Model;
-                    var version = !string.IsNullOrWhiteSpace(existing.Version) ? existing.Version : car.Version;
+
+                    // 在线表先到时 Version 只有 "FH6"；本地表（带 model）的 "FH5, FH6" 更完整，优先采用。
+                    var takeLocalVersion = string.IsNullOrWhiteSpace(existing.Model) &&
+                                           !string.IsNullOrWhiteSpace(car.Model) &&
+                                           !string.IsNullOrWhiteSpace(car.Version);
+                    var version = takeLocalVersion
+                        ? car.Version
+                        : (!string.IsNullOrWhiteSpace(existing.Version) ? existing.Version : car.Version);
 
                     merged[car.Id] = existing with
                     {
@@ -122,7 +132,11 @@ public sealed class CarCatalog
         }
     }
 
-    /// <summary>查找顺序：环境变量 → 程序目录 → 仓库 data 目录（两份表都读）。</summary>
+    /// <summary>在线更新后的车型表目录（%LocalAppData%\FH6Manager），避免写入只读的安装目录。</summary>
+    public static string UserDataDirectory =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FH6Manager");
+
+    /// <summary>查找顺序：环境变量 → 用户更新目录 → 程序目录 → 仓库 data 目录（两份表都读）。</summary>
     public static CarCatalog LoadDefault(GameTitle game = GameTitle.FH6) =>
         LoadMerged(CandidatePaths().Distinct(), game);
 
@@ -150,6 +164,9 @@ public sealed class CarCatalog
         var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
             yield return dataEnv;
+
+        // 用户在线更新的表优先于安装目录/仓库内置表（是否存在由 LoadMerged 检查）。
+        yield return UserDataDirectory;
 
         yield return AppContext.BaseDirectory;
 

@@ -114,6 +114,8 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - LiveryArchive 支持 .zip、.7z、.rar、.tar（SharpCompress）。
 - 一个涂装包对应一个目录；载荷文件 C_livery，可带 header 和缩略图。
 - 导入 = 把包内目录写回 ContainersRoot；导出 = 将单件涂装打包为 ZIP。
+- 在线车型表更新写入 %LocalAppData%\FH6Manager\cars-gitee.json（同目录临时文件 + 原子替换，不写只读安装目录）；
+  CarCatalog.CandidateDirectories 按 环境变量 → 用户更新目录 → 程序目录 → 仓库 data 顺序加载，用户表优先。
 - 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 128 MB，超限立即抛 InvalidDataException；
   LiveryCodec 的 zlib 解压最多 Math.Min(解压长度, 32 MB)，防止伪造长度导致无限扩容。
 

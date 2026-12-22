@@ -46,9 +46,9 @@ public static class CarTableUpdater
                 return new CarTableUpdateResult(false, 0, SourceUrl, error, null);
             }
 
-            var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "cars-gitee.json");
-            await File.WriteAllTextAsync(path, json, new UTF8Encoding(false), cancellationToken)
-                .ConfigureAwait(false);
+            // 写到用户目录，避免程序安装在 Program Files 等只读目录时写入失败。
+            var path = Path.Combine(CarCatalog.UserDataDirectory, "cars-gitee.json");
+            await WriteAtomicAsync(path, json, cancellationToken).ConfigureAwait(false);
 
             return new CarTableUpdateResult(true, count, SourceUrl, null, path);
         }
@@ -58,6 +58,26 @@ public static class CarTableUpdater
         }
 
         return new CarTableUpdateResult(false, 0, SourceUrl, lastError ?? "在线数据获取失败", null);
+    }
+
+    /// <summary>先写同目录 .tmp 文件，再原子替换正式文件；失败时清理临时文件。</summary>
+    internal static async Task WriteAtomicAsync(string path, string json, CancellationToken cancellationToken = default)
+    {
+        var directory = Path.GetDirectoryName(path);
+        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+        var temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            await File.WriteAllTextAsync(temp, json, new UTF8Encoding(false), cancellationToken)
+                .ConfigureAwait(false);
+            File.Move(temp, path, overwrite: true);
+        }
+        catch
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略清理失败 */ }
+            throw;
+        }
     }
 
     /// <summary>从页面中提取 const DATA = {...} 的 JSON 对象。</summary>
@@ -158,7 +178,8 @@ public static class CarTableUpdater
 
                 var year = row[yearCol].ValueKind == JsonValueKind.Number && row[yearCol].TryGetInt32(out var y) ? y : 0;
                 var name = row[nameEnCol].ValueKind == JsonValueKind.String ? row[nameEnCol].GetString() : null;
-                if (string.IsNullOrWhiteSpace(name) && nameCol >= 0 && row[nameCol].ValueKind == JsonValueKind.String)
+                if (string.IsNullOrWhiteSpace(name) && nameCol >= 0 && nameCol < row.GetArrayLength() &&
+                    row[nameCol].ValueKind == JsonValueKind.String)
                     name = row[nameCol].GetString();
                 if (string.IsNullOrWhiteSpace(name)) continue;
 

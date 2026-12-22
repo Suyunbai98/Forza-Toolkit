@@ -71,6 +71,41 @@ public sealed class CarCatalogMergeTests : IDisposable
         Assert.Equal(0, catalog.Count);
     }
 
+    [Fact]
+    public void UserUpdatedTableOverridesBundledOnlineTable()
+    {
+        var user = Path.Combine(_root, "user-gitee.json");
+        File.WriteAllText(user, """
+        { "fh6": { "247": "2025 User Updated Name" } }
+        """);
+        var local = Path.Combine(_root, "car_ids.json");
+        File.WriteAllText(local, """
+        { "247": { "model": "TOY_2000GT_69", "name": "Toyota 2000GT 69", "version": "FH5, FH6" } }
+        """);
+        var bundled = Path.Combine(_root, "bundled-gitee.json");
+        File.WriteAllText(bundled, """
+        { "fh6": { "247": "1969 Toyota 2000GT" } }
+        """);
+
+        // CandidateDirectories 的顺序：用户目录 → 程序目录 → 仓库 data
+        var catalog = CarCatalog.LoadMerged([user, local, bundled]);
+
+        Assert.True(catalog.TryGet(247, out var car));
+        Assert.Equal("2025 User Updated Name", car.Name); // 先加载的在线表（用户更新）优先
+        Assert.Equal("TOY_2000GT_69", car.Model);
+        Assert.Equal("FH5, FH6", car.Version);
+    }
+
+    [Fact]
+    public void UserDataDirectoryIsSearchedBeforeInstallDirectory()
+    {
+        var dirs = CarCatalog.CandidateDirectories().ToList();
+        var user = dirs.IndexOf(CarCatalog.UserDataDirectory);
+        var baseDir = dirs.IndexOf(AppContext.BaseDirectory);
+        Assert.True(user >= 0);
+        Assert.True(baseDir > user, "用户更新目录必须先于程序目录");
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }
