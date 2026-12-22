@@ -89,9 +89,9 @@ public partial class HudWindow : Window
 
     private void ClampToWorkArea()
     {
-        var area = SystemParameters.WorkArea;
-        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
-        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+        // 越界保护用整个虚拟桌面（多显示器），而不是主屏 WorkArea。
+        Left = HudPlacement.ClampLeft(Left, Width);
+        Top = HudPlacement.ClampTop(Top, Height);
     }
 
     public void EnsureTopmost()
@@ -165,8 +165,8 @@ public partial class HudWindow : Window
         }
         else
         {
-            Left = Math.Clamp(_settings.Current.X, area.Left, Math.Max(area.Left, area.Right - Width));
-            Top = Math.Clamp(_settings.Current.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
+            Left = HudPlacement.ClampLeft(_settings.Current.X, Width);
+            Top = HudPlacement.ClampTop(_settings.Current.Y, Height);
         }
     }
 

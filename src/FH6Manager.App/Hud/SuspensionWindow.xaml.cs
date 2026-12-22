@@ -130,16 +130,16 @@ public partial class SuspensionWindow : Window
         }
         else
         {
-            Left = Math.Clamp(_settings.X, area.Left, Math.Max(area.Left, area.Right - Width));
-            Top = Math.Clamp(_settings.Y, area.Top, Math.Max(area.Top, area.Bottom - Height));
+            Left = HudPlacement.ClampLeft(_settings.X, Width);
+            Top = HudPlacement.ClampTop(_settings.Y, Height);
         }
     }
 
     private void ClampToWorkArea()
     {
-        var area = SystemParameters.WorkArea;
-        Left = Math.Clamp(Left, area.Left, Math.Max(area.Left, area.Right - Width));
-        Top = Math.Clamp(Top, area.Top, Math.Max(area.Top, area.Bottom - Height));
+        // 越界保护用整个虚拟桌面（多显示器），而不是主屏 WorkArea。
+        Left = HudPlacement.ClampLeft(Left, Width);
+        Top = HudPlacement.ClampTop(Top, Height);
     }
 
     private void OnMouseLeftButtonDown(object sender, MouseButtonEventArgs e)

@@ -294,6 +294,8 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 
 - 主窗口 HudWindow：AllowsTransparency + WS_EX_LAYERED / TRANSPARENT / TOOLWINDOW / NOACTIVATE，点击穿透。
 - 副窗口：GForceWindow（220×290）、TireWindow（220×230）、SuspensionWindow（190×160）。
+- HUD 位置越界保护使用虚拟桌面 SystemParameters.VirtualScreen*（覆盖所有显示器），
+  多显示器下副屏位置不会被夹回主屏；首次默认位置仍落在主屏 WorkArea。
 - F8 显示/隐藏主 HUD；F9 编辑位置（主窗口与副窗口同步）；F10 复位 G 值最大值。
 - 热键由主窗口 RegisterHotKey 注册，可配置。
 
