@@ -3,7 +3,7 @@ using SkiaSharp;
 namespace FH6Manager.App.Hud.Rendering;
 
 /// <summary>副 HUD · 悬挂信息（190×160，2×2 竖条）。</summary>
-public sealed class SuspensionRenderer
+public sealed class SuspensionRenderer : IDisposable
 {
     public const float DesignWidth = 190f;
     public const float DesignHeight = 160f;
@@ -21,6 +21,15 @@ public sealed class SuspensionRenderer
     private readonly SKFont _percentFont = new(HudFonts.SemiBold, 17f);
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
+
+    public void Dispose()
+    {
+        _fill.Dispose();
+        _stroke.Dispose();
+        _textPaint.Dispose();
+        _labelFont.Dispose();
+        _percentFont.Dispose();
+    }
 
     public void Render(SKCanvas canvas, float fl, float fr, float rl, float rr, float backdropOpacity)
     {

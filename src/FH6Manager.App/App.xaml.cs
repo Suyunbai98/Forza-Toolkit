@@ -67,4 +67,10 @@ public partial class App : Application
 
         base.OnStartup(e);
     }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        try { Hud.HudService.Instance.Dispose(); } catch { /* 退出清理失败不影响关闭 */ }
+        base.OnExit(e);
+    }
 }

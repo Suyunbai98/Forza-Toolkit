@@ -47,6 +47,18 @@ public sealed class RacingStripRenderer : IHudRenderer
 
     public string Name => "竞速经典";
 
+    public void Dispose()
+    {
+        _paint.Dispose();
+        _textPaint.Dispose();
+        _gearFont.Dispose();
+        _numberFont.Dispose();
+        _unitFont.Dispose();
+        _labelFont.Dispose();
+        _percentFont.Dispose();
+        _smallFont.Dispose();
+    }
+
     public SKSize DesignSize => new(450, 140);
 
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)

@@ -31,6 +31,8 @@ public sealed class HudFrameRenderer : IDisposable
     private int _tirePixelWidth;
     private int _tirePixelHeight;
 
+    private bool _disposed;
+
     private SKBitmap? _suspensionBitmap;
     private WriteableBitmap? _suspensionWriteable;
     private int _suspensionPixelWidth;
@@ -218,5 +220,18 @@ public sealed class HudFrameRenderer : IDisposable
         DisposeSuspension();
     }
 
-    public void Dispose() => DisposeAll();
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        DisposeAll();
+        _gForceRenderer.Dispose();
+        _tireRenderer.Dispose();
+        _suspensionRenderer.Dispose();
+
+        // 预设渲染器由静态 HudPreset.All 持有，仅在最终 Dispose（应用退出）时释放。
+        foreach (var preset in HudPreset.All)
+            preset.Renderer.Dispose();
+    }
 }

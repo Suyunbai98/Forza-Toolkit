@@ -10,7 +10,7 @@ namespace FH6Manager.App.Hud;
 /// HUD 运行时：协调遥测监听、窗口、渲染循环与预设。
 /// 具体职责拆分在 HudTelemetryAdapter / HudWindowManager / HudRenderLoop / HudPresetManager。
 /// </summary>
-public sealed class HudRuntime
+public sealed class HudRuntime : IDisposable
 {
     private readonly HudTelemetryAdapter _adapter;
     private readonly HudPresetManager _presets;
@@ -504,6 +504,19 @@ public sealed class HudRuntime
     private void DisposeSurfaces()
     {
         _renderer.DisposeAll();
+        _hasFrame = false;
+        _gHasFrame = false;
+        _tireHasFrame = false;
+        _suspensionHasFrame = false;
+    }
+
+    /// <summary>应用退出时的最终释放：停止监听、释放位图与所有 Skia 渲染资源。</summary>
+    public void Dispose()
+    {
+        try { _listener?.Dispose(); } catch { /* 忽略退出时的释放异常 */ }
+        _listener = null;
+
+        _renderer.Dispose();
         _hasFrame = false;
         _gHasFrame = false;
         _tireHasFrame = false;

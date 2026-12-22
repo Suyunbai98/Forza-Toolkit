@@ -48,6 +48,24 @@ public sealed class DetailedInfoRenderer : IHudRenderer
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
+    public void Dispose()
+    {
+        _barShader?.Dispose();
+        _barShader = null;
+        _glowPaint.MaskFilter?.Dispose();
+        _glowPaint.Dispose();
+        _fill.Dispose();
+        _stroke.Dispose();
+        _text.Dispose();
+        _gearFont.Dispose();
+        _numberFont.Dispose();
+        _rpmFont.Dispose();
+        _labelFont.Dispose();
+        _unitFont.Dispose();
+        _smallFont.Dispose();
+        _percentFont.Dispose();
+    }
+
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
         var gearFont = _gearFont;

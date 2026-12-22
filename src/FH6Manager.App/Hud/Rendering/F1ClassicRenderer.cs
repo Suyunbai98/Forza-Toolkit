@@ -28,6 +28,11 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private static readonly SKColor Track = SKColor.Parse("#050505");
     private static readonly SKColor Panel = SKColor.Parse("#0A0D14");
 
+    private static readonly int[] SpeedLabelsKmh = [0, 60, 120, 180, 240, 300, 350];
+    private static readonly int[] SpeedLabelsMph = [0, 40, 80, 120, 160, 200, 220];
+    private static readonly string[] ThrottleChars = ["T", "H", "R", "O", "T", "T", "L", "E"];
+    private static readonly string[] BrakeChars = ["B", "R", "A", "K", "E"];
+
     private readonly SKPaint _arc = new()
     {
         IsAntialias = true,
@@ -51,6 +56,22 @@ public sealed class F1ClassicRenderer : IHudRenderer
     public string Name => "F1经典";
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
+
+    public void Dispose()
+    {
+        _arc.Dispose();
+        _fill.Dispose();
+        _text.Dispose();
+        _labelFont.Dispose();
+        _unitFont.Dispose();
+        _smallFont.Dispose();
+        _arcLabelFont.Dispose();
+        _speedFont.Dispose();
+        _rpmFont.Dispose();
+        _gearFont.Dispose();
+        _gearLabelFont.Dispose();
+        _drsFont.Dispose();
+    }
 
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
@@ -95,9 +116,9 @@ public sealed class F1ClassicRenderer : IHudRenderer
                 brakeZoneStart + brakeZoneSweep - brakeFill, brakeFill, Red);
         }
 
-        DrawCurvedText(canvas, "THROTTLE", ThrottleRadius,
+        DrawCurvedText(canvas, ThrottleChars, ThrottleRadius,
             throttleZoneStart + throttleZoneSweep * 0.5f, arcLabelFont, Text);
-        DrawCurvedText(canvas, "BRAKE", ThrottleRadius,
+        DrawCurvedText(canvas, BrakeChars, ThrottleRadius,
             brakeZoneStart + brakeZoneSweep * 0.5f, arcLabelFont, Text);
 
         // 中央数据
@@ -146,9 +167,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private void DrawSpeedLabels(SKCanvas canvas, SKFont font, bool mph, float ratio)
     {
         var max = mph ? 220 : 350;
-        var labels = mph
-            ? new[] { 0, 40, 80, 120, 160, 200, 220 }
-            : new[] { 0, 60, 120, 180, 240, 300, 350 };
+        var labels = mph ? SpeedLabelsMph : SpeedLabelsKmh;
 
         foreach (var value in labels)
         {
@@ -159,25 +178,26 @@ public sealed class F1ClassicRenderer : IHudRenderer
         }
     }
 
-    private void DrawCurvedText(SKCanvas canvas, string text, float radius, float centerAngle, SKFont font, SKColor color)
+    private void DrawCurvedText(SKCanvas canvas, string[] chars, float radius, float centerAngle, SKFont font, SKColor color)
     {
         const float tracking = 1.6f;
 
-        var widths = new float[text.Length];
-        var total = tracking * Math.Max(0, text.Length - 1);
-        for (var i = 0; i < text.Length; i++)
+        // 传入预先拆好的静态字符数组（THROTTLE / BRAKE），避免每帧拆分子串。
+        var widths = new float[chars.Length];
+        var total = tracking * Math.Max(0, chars.Length - 1);
+        for (var i = 0; i < chars.Length; i++)
         {
-            widths[i] = font.MeasureText(text[i].ToString());
+            widths[i] = font.MeasureText(chars[i]);
             total += widths[i];
         }
 
         var angularTotal = total / radius * 180f / MathF.PI;
         var angle = centerAngle - angularTotal / 2f;
 
-        for (var i = 0; i < text.Length; i++)
+        for (var i = 0; i < chars.Length; i++)
         {
             var charAngle = angle + widths[i] / radius * 180f / MathF.PI / 2f;
-            DrawCurvedTextAt(canvas, text[i].ToString(), radius, charAngle, font, color, widths[i]);
+            DrawCurvedTextAt(canvas, chars[i], radius, charAngle, font, color, widths[i]);
             angle += (widths[i] + tracking) / radius * 180f / MathF.PI;
         }
     }

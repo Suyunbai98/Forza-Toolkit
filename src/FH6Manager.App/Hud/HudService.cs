@@ -9,14 +9,23 @@ namespace FH6Manager.App.Hud;
 /// 遥测转换在 <see cref="HudTelemetryAdapter"/>，窗口在 <see cref="HudWindowManager"/>，
 /// 节拍在 <see cref="HudRenderLoop"/>，预设在 <see cref="HudPresetManager"/>。
 /// </summary>
-public sealed class HudService
+public sealed class HudService : IDisposable
 {
     public static HudService Instance { get; } = new();
 
     private readonly HudRuntime _runtime = new();
 
+    private bool _disposed;
+
     private HudService()
     {
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _runtime.Dispose();
     }
 
     public event Action? StateChanged

@@ -3,7 +3,7 @@ using SkiaSharp;
 namespace FH6Manager.App.Hud.Rendering;
 
 /// <summary>副 HUD · 四轮信息（220×230，2×2 胎温 + 打滑百分比）。</summary>
-public sealed class TireInfoRenderer
+public sealed class TireInfoRenderer : IDisposable
 {
     public const float DesignWidth = 220f;
     public const float DesignHeight = 230f;
@@ -19,12 +19,27 @@ public sealed class TireInfoRenderer
     private readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
 
-    private readonly SKFont _labelFont = new(SKTypeface.FromFamilyName("Microsoft YaHei UI", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright), 11f);
+    private readonly SKTypeface _labelTypeface = SKTypeface.FromFamilyName("Microsoft YaHei UI", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
+    private readonly SKFont _labelFont;
     private readonly SKFont _tempFont = new(HudFonts.SemiBold, 23f);
     private readonly SKFont _unitFont = new(HudFonts.Medium, 10f);
     private readonly SKFont _percentFont = new(HudFonts.SemiBold, 14f);
 
+    public TireInfoRenderer() => _labelFont = new SKFont(_labelTypeface, 11f);
+
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
+
+    public void Dispose()
+    {
+        _fill.Dispose();
+        _stroke.Dispose();
+        _textPaint.Dispose();
+        _labelFont.Dispose();
+        _tempFont.Dispose();
+        _unitFont.Dispose();
+        _percentFont.Dispose();
+        _labelTypeface.Dispose();
+    }
 
     public void Render(SKCanvas canvas, float fl, float fr, float rl, float rr,
         float slipFl, float slipFr, float slipRl, float slipRr, string unit, float backdropOpacity)

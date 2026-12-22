@@ -2,7 +2,7 @@ using SkiaSharp;
 
 namespace FH6Manager.App.Hud.Rendering;
 
-public interface IHudRenderer
+public interface IHudRenderer : IDisposable
 {
     string Name { get; }
 

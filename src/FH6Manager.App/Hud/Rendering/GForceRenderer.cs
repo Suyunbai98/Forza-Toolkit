@@ -3,7 +3,7 @@ using SkiaSharp;
 namespace FH6Manager.App.Hud.Rendering;
 
 /// <summary>副 HUD · G 值表（220×290）。</summary>
-public sealed class GForceRenderer
+public sealed class GForceRenderer : IDisposable
 {
     public const float DesignWidth = 220f;
     public const float DesignHeight = 290f;
@@ -23,6 +23,7 @@ public sealed class GForceRenderer
     private readonly SKFont _valueFont = new(HudFonts.SemiBold, 14f);
 
     private readonly Queue<TrailPoint> _trail = new();
+    private TrailPoint _lastTrailPoint;
     private const int MaxTrail = 160;
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
@@ -105,12 +106,27 @@ public sealed class GForceRenderer
 
     public void ResetTrail() => _trail.Clear();
 
+    public void Dispose()
+    {
+        _fill.Dispose();
+        _stroke.Dispose();
+        _text.Dispose();
+        _gFont.Dispose();
+        _valueFont.Dispose();
+    }
+
     private void AddTrail(float lateral, float longitudinal, double trailSeconds)
     {
         var now = Environment.TickCount64;
-        var last = _trail.Count > 0 ? _trail.Last() : default;
-        if (_trail.Count == 0 || Math.Abs(last.Lateral - lateral) > 0.02f || Math.Abs(last.Longitudinal - longitudinal) > 0.02f)
-            _trail.Enqueue(new TrailPoint(lateral, longitudinal, now));
+
+        // 用字段缓存上一个点，避免每帧对 Queue 做 O(n) 的 Last() 枚举。
+        if (_trail.Count == 0 ||
+            Math.Abs(_lastTrailPoint.Lateral - lateral) > 0.02f ||
+            Math.Abs(_lastTrailPoint.Longitudinal - longitudinal) > 0.02f)
+        {
+            _lastTrailPoint = new TrailPoint(lateral, longitudinal, now);
+            _trail.Enqueue(_lastTrailPoint);
+        }
 
         while (_trail.Count > 0 && (now - _trail.Peek().TimeMs) / 1000.0 > trailSeconds)
             _trail.Dequeue();
