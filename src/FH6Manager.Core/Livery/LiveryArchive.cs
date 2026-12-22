@@ -91,12 +91,20 @@ public static partial class LiveryArchive
 
         try
         {
+            // ZIP 符号链接标记在中央目录 external attributes 里，SharpCompress 流式 Entry 不暴露；
+            // 预览阶段先扫一遍，与 Import 保持同样的拒绝标准。
+            RejectZipSymlinks(archivePath);
+
             WithEntries(archivePath, reader =>
             {
                 while (reader.MoveToNextEntry())
                 {
                     var entry = reader.Entry;
                     if (entry.IsDirectory) continue;
+
+                    // 预览阶段就拦截符号链接/特殊条目与非法路径，不再等到点击导入才报错。
+                    if (IsSpecialEntry(entry))
+                        throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
 
                     var full = Normalize(entry.Key);
                     var slash = full.IndexOf('/');
@@ -105,6 +113,15 @@ public static partial class LiveryArchive
                     var folder = full[..slash];
                     var relative = full[(slash + 1)..];
                     if (relative.Length == 0) continue;
+
+                    if (!TryGetEntryPath(entry.Key, folder, out var checkedRelative, out var pathError))
+                    {
+                        if (pathError is not null)
+                            throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
+                        continue;
+                    }
+
+                    relative = checkedRelative;
 
                     var shouldRead =
                         relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
@@ -227,9 +244,9 @@ public static partial class LiveryArchive
             throw new FormatException("涂装目录名不符合 Livery_四位数编号_时间戳");
 
         var root = Path.GetFullPath(location.ContainersRoot);
-        var target = Path.GetFullPath(Path.Combine(root, package.FolderName));
-        if (!target.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("目标路径越界");
+
+        // 复用统一的路径包含判断：正确处理 ContainersRoot 末尾自带分隔符（避免拼出双斜杠误拒）。
+        var target = ResolveUnder(root, package.FolderName);
 
         if (File.Exists(target))
             throw new InvalidOperationException("目标位置已存在同名文件");
@@ -578,19 +595,30 @@ public static partial class LiveryArchive
         var full = Path.GetFullPath(destinationZip);
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
 
-        using (var zip = ZipFile.Open(full, ZipArchiveMode.Create))
+        // 先写同目录 .tmp，成功后原子替换正式 zip；目标已存在时覆盖，半成品不会留在正式路径。
+        var temp = full + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
         {
-            foreach (var file in Directory.EnumerateFiles(item.DirectoryPath, "*", SearchOption.AllDirectories))
+            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                var relative = Path.GetRelativePath(item.DirectoryPath, file).Replace('\\', '/');
-                var entry = zip.CreateEntry($"{item.ContainerName}/{relative}", CompressionLevel.Optimal);
-                using var entryStream = entry.Open();
-                using var fileStream = File.OpenRead(file);
-                fileStream.CopyTo(entryStream);
+                foreach (var file in Directory.EnumerateFiles(item.DirectoryPath, "*", SearchOption.AllDirectories))
+                {
+                    var relative = Path.GetRelativePath(item.DirectoryPath, file).Replace('\\', '/');
+                    var entry = zip.CreateEntry($"{item.ContainerName}/{relative}", CompressionLevel.Optimal);
+                    using var entryStream = entry.Open();
+                    using var fileStream = File.OpenRead(file);
+                    fileStream.CopyTo(entryStream);
+                }
             }
-        }
 
-        return full;
+            File.Move(temp, full, overwrite: true);
+            return full;
+        }
+        catch
+        {
+            try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略清理失败 */ }
+            throw;
+        }
     }
 
     public static IReadOnlyList<string> ExportMany(IEnumerable<LiveryItem> items, string directory)

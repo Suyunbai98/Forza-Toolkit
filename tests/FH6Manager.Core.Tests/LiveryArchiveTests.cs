@@ -161,6 +161,45 @@ public sealed class LiveryArchiveTests : IDisposable
         Assert.Single(read.Errors);
     }
 
+    [Fact]
+    public void ExportOverwritesExistingZipAndLeavesNoTemp()
+    {
+        var name = "Livery_0123_20260102030405";
+        var dir = CreateContainer(name, 123);
+        Assert.True(LiveryLibrary.TryRead(dir, CarCatalog.Empty, out var item, out _));
+        var outDir = Path.Combine(_root, "out");
+        Directory.CreateDirectory(outDir);
+        var dest = Path.Combine(outDir, "existing.zip");
+        File.WriteAllText(dest, "old junk");
+
+        LiveryArchive.Export(item, dest);
+
+        Assert.Empty(Directory.GetFiles(outDir, "*.tmp-*"));
+        using (var zip = ZipFile.OpenRead(dest))
+            Assert.Contains(name + "/C_livery", zip.Entries.Select(e => e.FullName));
+    }
+
+    [Fact]
+    public void ExportFailureCleansTempAndKeepsExistingFile()
+    {
+        var item = new LiveryItem
+        {
+            ContainerName = "Livery_0123_20260102030405",
+            DirectoryPath = Path.Combine(_root, "missing-dir"),
+            ContainerCarId = 123,
+            CarId = 123,
+        };
+        var outDir = Path.Combine(_root, "out-fail");
+        Directory.CreateDirectory(outDir);
+        var dest = Path.Combine(outDir, "existing.zip");
+        File.WriteAllText(dest, "old");
+
+        Assert.ThrowsAny<IOException>(() => LiveryArchive.Export(item, dest));
+
+        Assert.Equal("old", File.ReadAllText(dest));
+        Assert.Empty(Directory.GetFiles(outDir, "*.tmp-*"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

@@ -288,50 +288,54 @@ public sealed class LiveryImportTests : IDisposable
     }
 
     [Fact]
-    public void ImportRejectsDotDotEntryAndNeverWritesOutside()
+    public void ReadRejectsDotDotEntryDuringPreview()
     {
         var name = "Livery_0123_20260102030405";
         var zip = BuildZip(name, 123, ($"{name}/../evil.txt", [1], false));
-        var package = LiveryArchive.Read(zip).Packages.Single();
 
-        var root = Path.Combine(_root, "save");
-        Directory.CreateDirectory(root);
+        var read = LiveryArchive.Read(zip);
 
-        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
-        Assert.Contains("..", error.Message);
+        Assert.Empty(read.Packages);
+        Assert.Contains("..", Assert.Single(read.Errors));
         Assert.False(File.Exists(Path.Combine(_root, "evil.txt")));
-        Assert.False(Directory.Exists(Path.Combine(root, name)));
-        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
     }
 
     [Fact]
-    public void ImportRejectsAbsoluteEntryPath()
+    public void ReadRejectsAbsoluteEntryPathDuringPreview()
     {
         var name = "Livery_0123_20260102030405";
         var zip = BuildZip(name, 123, ("C:/evil.txt", [1], false));
-        var package = LiveryArchive.Read(zip).Packages.Single();
 
-        var root = Path.Combine(_root, "save");
-        Directory.CreateDirectory(root);
+        var read = LiveryArchive.Read(zip);
 
-        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
-        Assert.Contains("绝对路径", error.Message);
-        Assert.False(Directory.Exists(Path.Combine(root, name)));
+        Assert.Empty(read.Packages);
+        Assert.Contains("绝对路径", Assert.Single(read.Errors));
     }
 
     [Fact]
-    public void ImportRejectsSymlinkEntry()
+    public void ReadRejectsSymlinkEntryDuringPreview()
     {
         var name = "Livery_0123_20260102030405";
         var zip = BuildZip(name, 123, ($"{name}/link", "outside-target"u8.ToArray(), true));
-        var package = LiveryArchive.Read(zip).Packages.Single();
 
-        var root = Path.Combine(_root, "save");
+        var read = LiveryArchive.Read(zip);
+
+        Assert.Empty(read.Packages);
+        Assert.Contains("符号链接", Assert.Single(read.Errors));
+    }
+
+    [Fact]
+    public void ImportAcceptsContainersRootWithTrailingSeparator()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+        var root = Path.Combine(_root, "save") + Path.DirectorySeparatorChar;
         Directory.CreateDirectory(root);
 
-        var error = Assert.Throws<InvalidDataException>(() => LiveryArchive.Import(package, Location(root)));
-        Assert.Contains("符号链接", error.Message);
-        Assert.False(Directory.Exists(Path.Combine(root, name)));
+        var result = LiveryArchive.Import(package, Location(root));
+
+        Assert.Equal(3, result.FilesWritten);
+        Assert.True(File.Exists(Path.Combine(root, name, "C_livery")));
     }
 
     public void Dispose()
