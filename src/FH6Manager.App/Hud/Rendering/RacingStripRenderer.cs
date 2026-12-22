@@ -32,6 +32,8 @@ public sealed class RacingStripRenderer : IHudRenderer
     private static readonly SKColor Track = SKColor.Parse("#3C4250");
     private static readonly SKColor Throttle = SKColor.Parse("#34D399");
     private static readonly SKColor BrakeColor = SKColor.Parse("#FF5A6E");
+    private static readonly SKColor TickBright = SKColor.Parse("#F2F5FA");
+    private static readonly SKColor PercentText = SKColor.Parse("#5A6374");
 
     private readonly SKPaint _paint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _textPaint = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
@@ -49,20 +51,13 @@ public sealed class RacingStripRenderer : IHudRenderer
 
     public void Render(SKCanvas canvas, in HudFrame frame, float backdropOpacity)
     {
-        using var gearFont = new SKFont(HudFonts.Bold, GearSize);
-        using var numberFont = new SKFont(HudFonts.SemiBold, NumberSize);
-        using var unitFont = new SKFont(HudFonts.Medium, UnitSize);
-        using var labelFont = new SKFont(HudFonts.Medium, 11f);
-        using var percentFont = new SKFont(HudFonts.SemiBold, 13f);
-        using var smallFont = new SKFont(HudFonts.Medium, 9f);
-
-        var gearMetrics = gearFont.Metrics;
+        var gearMetrics = _gearFont.Metrics;
         var gearHeight = gearMetrics.Descent - gearMetrics.Ascent;
         var gearCenter = GearTop + gearHeight / 2f;
         var gearBaseline = GearTop - gearMetrics.Ascent;
 
         _textPaint.Color = Text;
-        canvas.DrawText(frame.Gear, GearX, gearBaseline, gearFont, _textPaint);
+        canvas.DrawText(frame.Gear, GearX, gearBaseline, _gearFont, _textPaint);
 
         var barBaseY = gearCenter + 4f;
         var segWidth = (BarX1 - BarX0 - TickGap * (TickCount - 1)) / TickCount;
@@ -79,17 +74,17 @@ public sealed class RacingStripRenderer : IHudRenderer
             _paint.Color = i < filled
                 ? (frame.Redline && frame.Blink && i >= filled - 6
                     ? AccentHigh
-                    : Lerp(SKColor.Parse("#F2F5FA"), Accent, i / (float)(TickCount - 1)))
+                    : Lerp(TickBright, Accent, i / (float)(TickCount - 1)))
                 : Track;
 
             canvas.DrawRoundRect(new SKRect(x, top, x + segWidth, top + TickHeight), 1.5f, 1.5f, _paint);
         }
 
         var rowTop = barBaseY + 13f;
-        DrawPair(canvas, numberFont, unitFont, rowTop, frame);
+        DrawPair(canvas, _numberFont, _unitFont, rowTop, frame);
 
         DrawDivider(canvas, rowTop);
-        DrawPedals(canvas, frame, labelFont, percentFont, smallFont);
+        DrawPedals(canvas, frame, _labelFont, _percentFont, _smallFont);
     }
 
     private static SKColor Lerp(SKColor from, SKColor to, float t)
@@ -182,7 +177,7 @@ public sealed class RacingStripRenderer : IHudRenderer
         canvas.DrawText(percentText, x - 3f, 109f - percentFont.Metrics.Ascent, percentFont, _textPaint);
         var percentWidth = percentFont.MeasureText(percentText);
 
-        _textPaint.Color = SKColor.Parse("#5A6374");
+        _textPaint.Color = PercentText;
         canvas.DrawText("%", x - 3f + percentWidth + 2f, 112f - smallFont.Metrics.Ascent, smallFont, _textPaint);
     }
 }

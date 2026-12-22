@@ -537,6 +537,10 @@ public partial class TelemetryView : UserControl
         PresetClassicCard.BorderThickness = new Thickness(classicSelected ? 1.5 : 1);
         PresetClassicBadge.Visibility = classicSelected ? Visibility.Visible : Visibility.Collapsed;
 
+        // 竞速经典为无底板设计：隐藏底板透明度滑块，避免误以为调节无效。
+        BackdropRow.Visibility = classicSelected ? Visibility.Collapsed : Visibility.Visible;
+        BackdropHint.Visibility = classicSelected ? Visibility.Visible : Visibility.Collapsed;
+
         var detailedSelected = currentId == "detailed-info";
         PresetDetailedCard.BorderBrush = detailedSelected ? accent : border;
         PresetDetailedCard.BorderThickness = new Thickness(detailedSelected ? 1.5 : 1);

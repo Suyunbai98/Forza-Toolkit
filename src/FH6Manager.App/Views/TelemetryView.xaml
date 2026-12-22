@@ -56,7 +56,7 @@
             </StackPanel>
           </Grid>
 
-          <Grid Margin="0,12,0,0">
+          <Grid x:Name="BackdropRow" Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="140"/>
               <ColumnDefinition Width="Auto"/>
@@ -69,6 +69,9 @@
             <TextBlock x:Name="BackdropText" Grid.Column="2" Foreground="{DynamicResource TextSubtle}" FontSize="12"
                        Margin="10,0,0,0" VerticalAlignment="Center"/>
           </Grid>
+          <TextBlock x:Name="BackdropHint" Margin="0,8,0,0"
+                     Text="竞速经典为无底板设计，不使用底板透明度。"
+                     Foreground="{DynamicResource TextFaint}" FontSize="11" Visibility="Collapsed"/>
         </StackPanel>
       </Border>
 
