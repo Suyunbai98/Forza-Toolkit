@@ -476,7 +476,11 @@ public sealed class BackupService
             throw new InvalidDataException($"恢复后有 {mismatched} 个文件与备份不一致");
     }
 
-    /// <summary>清理异常退出留下的 .fh6restore-* 暂存/回滚目录（超过 1 小时）。</summary>
+    /// <summary>
+    /// 清理异常退出留下的 .fh6restore-*.staging 暂存目录（超过 1 小时）。
+    /// .rollback 是回滚失败时留给用户人工恢复的救援数据，绝不在这里自动删除；
+    /// 只有恢复成功或回滚成功时才主动删除对应回滚目录。
+    /// </summary>
     public static int CleanupStaleRestoreArtifacts(string parentDirectory, TimeSpan? olderThan = null)
     {
         if (!Directory.Exists(parentDirectory)) return 0;
@@ -484,7 +488,7 @@ public sealed class BackupService
         var cutoff = DateTime.UtcNow - (olderThan ?? TimeSpan.FromHours(1));
         var removed = 0;
 
-        foreach (var dir in Directory.EnumerateDirectories(parentDirectory, ".fh6restore-*"))
+        foreach (var dir in Directory.EnumerateDirectories(parentDirectory, ".fh6restore-*.staging"))
         {
             try
             {

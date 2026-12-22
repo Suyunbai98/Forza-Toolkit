@@ -158,6 +158,8 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
   （BackupService 可注入 Func<bool>，默认 SaveLocator.IsGameRunning）；UI 提示只是提前告知，Core 才是最终保护。
 - SaveLocator.IsGameRunning 遍历 Process 后逐一 Dispose，避免句柄泄漏。
 - ExtractToStaging 按清单 file.Bytes 限流写入（不信任 ZIP 中央目录的 entry.Length），超限立即中断。
+- CleanupStaleRestoreArtifacts 只自动回收超时的 .fh6restore-*.staging；.rollback 是回滚失败时的救援目录，
+  不参与自动清理，只在恢复成功或回滚成功时主动删除。
 - Export 将已有槽位复制为独立的恢复包。
 - 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
 

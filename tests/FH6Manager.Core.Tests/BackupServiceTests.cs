@@ -255,6 +255,25 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
     }
 
+    [Fact]
+    public void CleanupStaleRestoreArtifactsKeepsRollbackRescueData()
+    {
+        var parent = Path.Combine(_root, "cleanup");
+        var staging = Path.Combine(parent, ".fh6restore-abc123.staging");
+        var rollback = Path.Combine(parent, ".fh6restore-abc123.rollback");
+        Directory.CreateDirectory(staging);
+        Directory.CreateDirectory(Path.Combine(rollback, "deleted"));
+        File.WriteAllText(Path.Combine(rollback, "deleted", "rescue.bin"), "old data");
+        Directory.SetLastWriteTimeUtc(staging, DateTime.UtcNow.AddHours(-2));
+        Directory.SetLastWriteTimeUtc(rollback, DateTime.UtcNow.AddHours(-2));
+
+        var removed = BackupService.CleanupStaleRestoreArtifacts(parent, TimeSpan.FromHours(1));
+
+        Assert.Equal(1, removed);
+        Assert.False(Directory.Exists(staging));
+        Assert.True(File.Exists(Path.Combine(rollback, "deleted", "rescue.bin")));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }
