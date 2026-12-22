@@ -99,11 +99,58 @@ public sealed class BackupServiceTests : IDisposable
     }
 
     [Fact]
-    public void RestoreRefusesWhenGameRunning()
+    public void RestoreRefusesWhenLiveProbeReportsGameRunning()
     {
         _service.Create(_profile);
-        var running = _profile with { GameRunning = true };
-        Assert.Throws<InvalidOperationException>(() => _service.Restore(running));
+        var svc = new BackupService(Path.Combine(_root, "backups"), () => true);
+
+        // 即使快照说未运行，实时探测到运行也必须阻止。
+        Assert.Throws<InvalidOperationException>(() => svc.Restore(_profile with { GameRunning = false }));
+    }
+
+    [Fact]
+    public void StaleRunningSnapshotDoesNotBlockAfterGameExited()
+    {
+        _service.Create(_profile);
+        var svc = new BackupService(Path.Combine(_root, "backups"), () => false);
+
+        // 快照过期（true），实时检测已退出：允许恢复。
+        var result = svc.Restore(_profile with { GameRunning = true });
+
+        Assert.Equal(RestoreOutcome.Success, result.Outcome);
+    }
+
+    [Fact]
+    public void RestoreRechecksGameBeforeSnapshot()
+    {
+        _service.Create(_profile);
+        var calls = 0;
+        var svc = new BackupService(Path.Combine(_root, "backups"), () => ++calls >= 2);
+
+        Assert.Throws<InvalidOperationException>(() => svc.Restore(_profile));
+
+        // 第二次检测发生在创建快照前：不应生成 .prerestore 备份。
+        Assert.Single(Directory.GetFiles(_service.Root, "*.zip"));
+    }
+
+    [Fact]
+    public void RestoreRechecksGameBeforeWritingTarget()
+    {
+        _service.Create(_profile);
+        File.WriteAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data"), [7, 7, 7]);
+        Directory.CreateDirectory(Path.Combine(_save, "Bogus"));
+        File.WriteAllText(Path.Combine(_save, "Bogus", "x.bin"), "junk");
+
+        var calls = 0;
+        var svc = new BackupService(Path.Combine(_root, "backups"), () => ++calls >= 3);
+
+        Assert.Throws<InvalidOperationException>(() => svc.Restore(_profile));
+
+        // 第三次检测在 ApplyStaged 前：目标未被修改，暂存目录已清理。
+        Assert.Equal(new byte[] { 7, 7, 7 },
+            File.ReadAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data")));
+        Assert.True(File.Exists(Path.Combine(_save, "Bogus", "x.bin")));
+        Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
     }
 
     [Fact]

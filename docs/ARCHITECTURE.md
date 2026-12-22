@@ -152,6 +152,9 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 - Restore 先做 pre-restore 备份，再把备份解压到独立暂存目录并逐文件校验哈希；
   应用阶段把多余文件与被覆盖的旧文件移入回滚目录，再把暂存文件移入正式位置，最后逐文件比对。
   任一步失败自动按相反顺序回滚，结果区分「完全成功 / 已回滚 / 回滚失败（需用快照人工恢复）」。
+- Restore 不信任 SaveProfile.GameRunning 快照：入口、创建 pre-restore 快照前、ApplyStaged 写盘前各实时检测一次
+  （BackupService 可注入 Func<bool>，默认 SaveLocator.IsGameRunning）；UI 提示只是提前告知，Core 才是最终保护。
+- SaveLocator.IsGameRunning 遍历 Process 后逐一 Dispose，避免句柄泄漏。
 - Export 将已有槽位复制为独立的恢复包。
 - 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
 

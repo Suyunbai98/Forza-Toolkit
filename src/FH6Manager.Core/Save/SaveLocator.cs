@@ -203,7 +203,16 @@ public static class SaveLocator
     {
         try
         {
-            return System.Diagnostics.Process.GetProcessesByName(GameProcessName).Length > 0;
+            var processes = System.Diagnostics.Process.GetProcessesByName(GameProcessName);
+            try
+            {
+                return processes.Length > 0;
+            }
+            finally
+            {
+                foreach (var process in processes)
+                    process.Dispose();
+            }
         }
         catch (Exception)
         {

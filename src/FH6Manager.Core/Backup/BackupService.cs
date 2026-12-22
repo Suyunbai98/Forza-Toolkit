@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
+using FH6Manager.Core.Save;
 
 namespace FH6Manager.Core.Backup;
 
@@ -30,9 +31,22 @@ public sealed class BackupService
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    public BackupService(string? root = null) => Root = root ?? DefaultRoot;
+    public BackupService(string? root = null, Func<bool>? isGameRunning = null)
+    {
+        Root = root ?? DefaultRoot;
+        _isGameRunning = isGameRunning ?? SaveLocator.IsGameRunning;
+    }
+
+    /// <summary>实时检测游戏是否运行；可注入用于测试（默认调用 SaveLocator.IsGameRunning）。</summary>
+    private readonly Func<bool> _isGameRunning;
 
     public string Root { get; }
+
+    private void EnsureGameNotRunning()
+    {
+        if (_isGameRunning())
+            throw new InvalidOperationException("游戏正在运行，已阻止恢复。请先退出游戏。");
+    }
 
     public static string DefaultRoot
     {
@@ -207,8 +221,8 @@ public sealed class BackupService
     /// </summary>
     public RestoreResult Restore(SaveProfile profile, Action<string>? progress = null)
     {
-        if (profile.GameRunning)
-            throw new InvalidOperationException("游戏正在运行，已阻止恢复。请先退出游戏。");
+        // profile.GameRunning 只是枚举配置时的快照，不能作为是否安全的依据；入口先实时检测。
+        EnsureGameNotRunning();
 
         var archive = ArchivePath(profile.Key);
         if (!File.Exists(archive)) throw new InvalidOperationException("没有可用的备份");
@@ -223,6 +237,9 @@ public sealed class BackupService
             if (errors.Count > 0)
                 throw new InvalidDataException("备份校验未通过，已阻止恢复：" + string.Join("；", errors));
         }
+
+        // 创建快照前再实时复核一次：校验备份可能耗时，期间游戏可能被启动。
+        EnsureGameNotRunning();
 
         // 恢复前快照当前状态（即使后续回滚失败，也有整包可人工恢复）
         progress?.Invoke("保存当前状态快照…");
@@ -253,6 +270,9 @@ public sealed class BackupService
                 throw new InvalidDataException(
                     $"备份内容解压/校验失败，存档未被修改。恢复前快照：{preRestore}。原因：{ex.Message}", ex);
             }
+
+            // 真正开始改存档目录前的最后一道实时保护（不进入回滚流程，直接抛出）。
+            EnsureGameNotRunning();
 
             var applied = new List<AppliedChange>();
 

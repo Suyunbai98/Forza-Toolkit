@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using FH6Manager.Core.Backup;
+using FH6Manager.Core.Save;
 using Microsoft.Win32;
 
 namespace FH6Manager.App.Views;
@@ -54,7 +55,7 @@ public partial class BackupView : UserControl
                 $"压缩包 {summary.ArchiveBytes / 1024.0 / 1024:0.0} MB · 指纹 {summary.Manifest.Fingerprint}\n{summary.ArchivePath}";
         }
 
-        WarningText.Visibility = Profile.GameRunning ? Visibility.Visible : Visibility.Collapsed;
+        WarningText.Visibility = SaveLocator.IsGameRunning() ? Visibility.Visible : Visibility.Collapsed;
         WarningText.Text = "游戏正在运行：建议先退出游戏再备份/恢复，避免抓到写了一半的存档。";
     }
 
@@ -109,7 +110,7 @@ public partial class BackupView : UserControl
             return;
         }
 
-        if (Profile.GameRunning)
+        if (SaveLocator.IsGameRunning())
         {
             MessageBox.Show(Window.GetWindow(this)!, "游戏正在运行，请先退出游戏。", "恢复", MessageBoxButton.OK, MessageBoxImage.Warning);
             return;
