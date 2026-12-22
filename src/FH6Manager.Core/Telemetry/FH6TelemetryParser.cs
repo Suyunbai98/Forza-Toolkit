@@ -108,8 +108,11 @@ public sealed class FH6TelemetryParser : ITelemetryParser
         return true;
     }
 
-    private static float Single(ReadOnlySpan<byte> data, int offset) =>
-        BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
+    private static float Single(ReadOnlySpan<byte> data, int offset)
+    {
+        var value = BinaryPrimitives.ReadSingleLittleEndian(data[offset..]);
+        return float.IsFinite(value) ? value : 0f;
+    }
 
     private static int Int32(ReadOnlySpan<byte> data, int offset) =>
         BinaryPrimitives.ReadInt32LittleEndian(data[offset..]);

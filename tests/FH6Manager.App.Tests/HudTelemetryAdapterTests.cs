@@ -150,6 +150,47 @@ public sealed class HudTelemetryAdapterTests
     }
 
     [Fact]
+    public void NonFiniteSamplesDoNotPoisonEmaState()
+    {
+        var settings = new HudSettings { ThrottleEma = 0.5, RpmEma = 0.5, GForceEma = 0.5 };
+        var adapter = Create(settings);
+
+        var first = adapter.BuildFrame(new TelemetryPacket
+        {
+            IsRaceOn = 1, CurrentEngineRpm = 8000, EngineMaxRpm = 8000, Throttle = 255,
+        }, true, false);
+        Assert.True(float.IsFinite(first.RpmRatio));
+
+        // 单帧 NaN / Infinity：不得把平滑状态污染成 NaN。
+        var bad = adapter.BuildFrame(new TelemetryPacket
+        {
+            IsRaceOn = 1, CurrentEngineRpm = float.NaN, EngineMaxRpm = float.NaN, Throttle = 255,
+        }, true, false);
+        Assert.True(float.IsFinite(bad.RpmRatio));
+        Assert.True(float.IsFinite(bad.Throttle));
+
+        // 随后的有效帧应能继续平滑（0.5 → 0.75），而不是卡死。
+        var good = adapter.BuildFrame(new TelemetryPacket
+        {
+            IsRaceOn = 1, CurrentEngineRpm = 8000, EngineMaxRpm = 8000,
+        }, true, false);
+        Assert.Equal(0.75f, good.RpmRatio, 2);
+
+        var gBad = adapter.BuildGForceFrame(new TelemetryPacket
+        {
+            AccelerationX = float.NaN, AccelerationZ = float.PositiveInfinity,
+        }, true);
+        Assert.True(float.IsFinite(gBad.Lateral));
+        Assert.True(float.IsFinite(gBad.Longitudinal));
+        Assert.True(float.IsFinite(gBad.CurrentG));
+        Assert.True(float.IsFinite(gBad.MaxG));
+
+        var gGood = adapter.BuildGForceFrame(new TelemetryPacket { AccelerationX = 9.80665f }, true);
+        Assert.True(float.IsFinite(gGood.MaxG));
+        Assert.Equal(1f, gGood.MaxG, 3);
+    }
+
+    [Fact]
     public void NullCatalogStillBuildsFrame()
     {
         var adapter = Create(new HudSettings());

@@ -164,7 +164,8 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
 
         var currentG = MathF.Sqrt(_gLat * _gLat + _gLon * _gLon);
         var instantG = MathF.Sqrt(lateral * lateral + longitudinal * longitudinal);
-        _gPeak = MathF.Max(_gPeak, instantG);
+        if (float.IsFinite(instantG))
+            _gPeak = MathF.Max(_gPeak, instantG);
 
         return new GForceFrame(_gLat, _gLon, currentG, _gPeak);
     }
@@ -196,6 +197,13 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
 
     private static float Smooth(float current, float target, double alpha)
     {
+        // NaN/Infinity 会通过 EMA 永久污染状态：目标非有限时忽略本次样本；
+        // 当前状态非有限时复位为 0，保证后续样本能恢复正常。
+        if (!float.IsFinite(target))
+            return float.IsFinite(current) ? current : 0f;
+        if (!float.IsFinite(current))
+            current = 0f;
+
         if (alpha <= 0) return target;
         return current + (target - current) * (float)Math.Clamp(alpha, 0.0, 1.0);
     }

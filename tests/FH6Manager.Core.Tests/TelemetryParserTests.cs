@@ -233,6 +233,24 @@ public sealed class TelemetryParserTests
     }
 
     [Fact]
+    public void NonFiniteFloatFieldsAreSanitized()
+    {
+        var data = new byte[FH6TelemetryOffsets.PacketSize];
+        BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(FH6TelemetryOffsets.IsRaceOn), 1);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH6TelemetryOffsets.Speed), float.NaN);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH6TelemetryOffsets.CurrentEngineRpm), float.PositiveInfinity);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH6TelemetryOffsets.EngineMaxRpm), float.NegativeInfinity);
+        BinaryPrimitives.WriteSingleLittleEndian(data.AsSpan(FH6TelemetryOffsets.PositionX), float.NaN);
+
+        Assert.True(TelemetryParsers.FH6.TryParse(data, out var packet, out _));
+
+        Assert.Equal(0f, packet.Speed);
+        Assert.Equal(0f, packet.CurrentEngineRpm);
+        Assert.Equal(0f, packet.EngineMaxRpm);
+        Assert.Equal(0f, packet.PositionX);
+    }
+
+    [Fact]
     public void ConvertsUnits()
     {
         Assert.Equal(100.0, TelemetryPacket.FahrenheitToCelsius(212f), 3);

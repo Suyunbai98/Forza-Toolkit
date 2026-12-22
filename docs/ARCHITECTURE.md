@@ -191,6 +191,7 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
   统一输出 `TelemetryPacket`（含 Game / Status）。
 - `TelemetryParsers` 按明确的游戏类型选择解析器；未知游戏（FH4/Unknown）不提供解析器，不会静默套用偏移。
 - 长度不足 324 的包直接拒绝；长度大于 324 时仍解析，但 `Status=Incomplete` 并带 `ParseWarning`。
+- 解析器把非有限浮点（NaN / ±Infinity）归零；HudTelemetryAdapter.Smooth 对 target/current 做 IsFinite 保护，G 峰值只接受有限 instantG，避免单帧异常包永久污染 EMA 状态。
 - TelemetryListener 在后台任务中接收 UDP，绑定 IP/端口（默认 127.0.0.1:5300），异常写入 LastError。
 - TelemetryHub 保存最新包、包计数、无效计数和年龄；TryGetSnapshot 加锁读取。
 - 多个 HUD 窗口共享同一个 listener/hub，避免端口冲突。
