@@ -42,6 +42,9 @@ public sealed class TelemetryListener : IDisposable
 
     public string? LastError { get; private set; }
 
+    /// <summary>接收循环因 SocketException 等异常退出时触发，携带错误说明。</summary>
+    public event Action<string>? ListenFailed;
+
     /// <summary>最近一次解析失败的说明；收到有效包后清空。</summary>
     public string? LastParseError { get; private set; }
 
@@ -94,25 +97,40 @@ public sealed class TelemetryListener : IDisposable
         catch (SocketException ex)
         {
             LastError = ex.Message;
+            ListenFailed?.Invoke(ex.Message);
         }
         catch (Exception ex)
         {
             LastError = ex.Message;
+            ListenFailed?.Invoke(ex.Message);
         }
     }
 
     public void Stop()
     {
-        try { _cts?.Cancel(); } catch { }
-        try { _client?.Close(); } catch { }
-
-        try { _loop?.Wait(TimeSpan.FromSeconds(2)); } catch { }
-
-        _client?.Dispose();
-        _client = null;
-        _cts?.Dispose();
+        var cts = _cts;
+        var client = _client;
+        var loop = _loop;
         _cts = null;
+        _client = null;
         _loop = null;
+
+        try { cts?.Cancel(); } catch { }
+        try { client?.Close(); } catch { }
+        try { client?.Dispose(); } catch { }
+
+        // 取消 + 关闭 socket 后接收循环会立即退出；这里不在调用线程（尤其 UI 线程）同步 Wait(2s)。
+        if (loop is not null)
+        {
+            _ = loop.ContinueWith(_ =>
+            {
+                try { cts?.Dispose(); } catch { /* 忽略 */ }
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+        }
+        else
+        {
+            try { cts?.Dispose(); } catch { /* 忽略 */ }
+        }
     }
 
     public void Dispose() => Stop();

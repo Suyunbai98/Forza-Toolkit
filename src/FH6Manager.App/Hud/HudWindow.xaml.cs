@@ -203,6 +203,9 @@ public partial class HudWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _holdWatch?.Stop();
+        _holdWatch = null;
+
         if (_hwnd != IntPtr.Zero)
         {
             UnregisterHotKey(_hwnd, 1);

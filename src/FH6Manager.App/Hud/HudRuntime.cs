@@ -346,8 +346,24 @@ public sealed class HudRuntime : IDisposable
     private TelemetryListener CreateListener()
     {
         var listener = new TelemetryListener(TelemetryParsers.FH6, ParseAddress(), Settings.Port);
+        listener.ListenFailed += message => OnListenerFailed(listener, message);
         listener.Start();
         return listener;
+    }
+
+    private void OnListenerFailed(TelemetryListener source, string message)
+    {
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+
+        void Apply()
+        {
+            if (!ReferenceEquals(_listener, source)) return;
+            LastError = message;
+            StateChanged?.Invoke();
+        }
+
+        if (dispatcher is null || dispatcher.CheckAccess()) Apply();
+        else dispatcher.BeginInvoke(Apply);
     }
 
     private IPAddress ParseAddress()
