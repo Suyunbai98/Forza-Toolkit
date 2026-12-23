@@ -123,6 +123,18 @@ public sealed class LiveryImportTests : IDisposable
     }
 
     [Fact]
+    public void ReadRejectsCumulativePreviewBytesDuringRead()
+    {
+        var name = "Livery_0123_20260102030405";
+        var zip = BuildZip(name, 123);
+
+        var read = LiveryArchive.Read(zip, limits: new LiveryArchiveLimits(MaxTotalBytes: 10));
+
+        Assert.Empty(read.Packages);
+        Assert.Contains("超过大小上限 10", Assert.Single(read.Errors));
+    }
+
+    [Fact]
     public void ImportRejectsEntryOverByteLimitAndCleansStaging()
     {
         var name = "Livery_0123_20260102030405";

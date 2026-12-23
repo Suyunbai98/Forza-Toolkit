@@ -229,9 +229,7 @@ public sealed class HudFrameRenderer : IDisposable
         _gForceRenderer.Dispose();
         _tireRenderer.Dispose();
         _suspensionRenderer.Dispose();
-
-        // 预设渲染器由静态 HudPreset.All 持有，仅在最终 Dispose（应用退出）时释放。
-        foreach (var preset in HudPreset.All)
-            preset.Renderer.Dispose();
+        // 预设渲染器是进程级公共资源，由 HudPreset.DisposeAll() 在 App.OnExit 统一释放；
+        // 这里不释放，避免局部销毁/单元测试误伤全局预设。
     }
 }

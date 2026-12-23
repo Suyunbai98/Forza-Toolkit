@@ -526,10 +526,13 @@ public sealed class HudRuntime : IDisposable
         _suspensionHasFrame = false;
     }
 
-    /// <summary>应用退出时的最终释放：停止监听、释放位图与所有 Skia 渲染资源。</summary>
+    /// <summary>应用退出时的最终释放：先停掉渲染循环与监听，再释放位图与 Skia 渲染资源。</summary>
     public void Dispose()
     {
-        try { _listener?.Dispose(); } catch { /* 忽略退出时的释放异常 */ }
+        // 必须先切断 CompositionTarget.Rendering 驱动源，防止退出瞬间回调访问已释放的 Skia 资源。
+        try { Stop(); } catch { /* 忽略退出时的停止异常 */ }
+        try { _loop.Stop(); } catch { /* 忽略 */ }
+        try { _listener?.Dispose(); } catch { /* 忽略 */ }
         _listener = null;
 
         _renderer.Dispose();

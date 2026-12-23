@@ -21,4 +21,15 @@ public sealed record HudPreset(string Id, string Name, string Description, IHudR
 
     public static HudPreset Get(string? id) =>
         All.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.OrdinalIgnoreCase)) ?? Default;
+
+    private static bool _disposed;
+
+    /// <summary>应用退出时统一释放全局预设渲染器（与局部的 HudFrameRenderer.Dispose 解耦）。</summary>
+    public static void DisposeAll()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        foreach (var preset in All)
+            preset.Renderer.Dispose();
+    }
 }

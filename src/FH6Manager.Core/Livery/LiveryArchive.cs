@@ -134,11 +134,14 @@ public static partial class LiveryArchive
                     var size = entry.Size;
                     if (shouldRead)
                     {
-                        var data = BoundedStreamCopier.ReadAll(
-                            reader.OpenEntryStream(), limits.MaxEntryBytes, relative);
-                        totalBytes += data.Length;
-                        if (totalBytes > limits.MaxTotalBytes)
+                        // 与 Import 对齐：按动态剩余配额限流，极端文件在读取初期即被阻断。
+                        var remainingTotal = limits.MaxTotalBytes - totalBytes;
+                        if (remainingTotal <= 0)
                             throw new InvalidDataException($"累计读取大小超过上限 {limits.MaxTotalBytes} 字节");
+
+                        var data = BoundedStreamCopier.ReadAll(
+                            reader.OpenEntryStream(), Math.Min(limits.MaxEntryBytes, remainingTotal), relative);
+                        totalBytes += data.Length;
 
                         blobs[folder + "/" + relative] = data;
                         if (size == 0) size = data.Length;

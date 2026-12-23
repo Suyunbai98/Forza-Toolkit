@@ -94,15 +94,20 @@ public sealed class TelemetryListener : IDisposable
         {
             // socket 已关闭
         }
-        catch (SocketException ex)
+        catch (SocketException ex) when (!token.IsCancellationRequested)
         {
             LastError = ex.Message;
             ListenFailed?.Invoke(ex.Message);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!token.IsCancellationRequested)
         {
             LastError = ex.Message;
             ListenFailed?.Invoke(ex.Message);
+        }
+        catch (Exception)
+        {
+            // 主动 Stop() 取消 ReceiveAsync 时 Winsock 可能抛 WSA_OPERATION_ABORTED/WSAEINTR；
+            // 属于正常关闭，不向外部误报监听故障。
         }
     }
 

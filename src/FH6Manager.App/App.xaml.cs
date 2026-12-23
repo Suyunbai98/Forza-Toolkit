@@ -71,6 +71,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         try { Hud.HudService.Instance.Dispose(); } catch { /* 退出清理失败不影响关闭 */ }
+        try { Hud.HudPreset.DisposeAll(); } catch { /* 全局预设渲染器统一释放 */ }
         base.OnExit(e);
     }
 }
