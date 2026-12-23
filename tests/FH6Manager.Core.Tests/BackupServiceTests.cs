@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Security.Cryptography;
 using FH6Manager.Core.Backup;
 using FH6Manager.Core.Save;
 using Xunit;
@@ -58,6 +59,29 @@ public sealed class BackupServiceTests : IDisposable
         Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Livery_0001_20260101000000/"));
         Assert.NotNull(zip.GetEntry("恢复说明.txt"));
         Assert.NotNull(zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/Data"));
+    }
+
+    [Fact]
+    public void CreateUsesSinglePassHashAndTieredCompression()
+    {
+        var rnd = new byte[4096];
+        new Random(42).NextBytes(rnd);
+        var webpPath = Path.Combine(_save, "Livery_0001_20260101000000", "thumb.webp");
+        File.WriteAllBytes(webpPath, rnd);
+        var headerPath = Path.Combine(_save, "Tuning_0001_20260101000000", "header");
+        File.WriteAllText(headerPath, new string('A', 8192));
+
+        var summary = _service.Create(_profile);
+
+        Assert.True(_service.Verify("u_test").Ok);
+        using var zip = ZipFile.OpenRead(summary.ArchivePath);
+        var webp = zip.GetEntry("u_test/1/ContainersRoot/Livery_0001_20260101000000/thumb.webp")!;
+        var header = zip.GetEntry("u_test/1/ContainersRoot/Tuning_0001_20260101000000/header")!;
+        Assert.Equal(rnd.Length, webp.CompressedLength);   // 已压缩资产：NoCompression
+        Assert.True(header.CompressedLength < 8192);       // 文本：Fastest
+
+        var headerHash = summary.Manifest.Files.Single(f => f.Path.EndsWith("/header", StringComparison.Ordinal)).Sha256;
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(headerPath))).ToLowerInvariant(), headerHash);
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -91,43 +92,57 @@ public sealed class BackupService
                 .Select(rel => (Relative: rel, Full: Path.Combine(profile.Location.ContainersRoot, rel)))
                 .ToList();
 
-            // 第一遍：计算哈希
+            // 单遍流式：读取源文件的同时写入 ZIP 并计算 SHA-256，源盘读 I/O 由两遍降为一遍。
             var entries = new List<BackupFileEntry>(files.Count);
             long total = 0;
-            var n = 0;
-            foreach (var (relative, full) in files)
-            {
-                var length = new FileInfo(full).Length;
-                entries.Add(new BackupFileEntry(relative.Replace('\\', '/'), length, HashFile(full)));
-                total += length;
-                if (++n % 50 == 0) progress?.Invoke($"校验 {n}/{files.Count} 个文件…");
-            }
-
-            var manifest = new BackupManifest(
-                Schema, profile.Key, profile.AccountId, profile.Location.SaveVersion,
-                profile.Location.VersionFolder, entries.Count, total, DateTimeOffset.Now,
-                BackupValidation.ComputeFingerprint(entries), entries);
-
-            // 第二遍：写压缩包（目录结构 = <存档名>/<版本号>/ContainersRoot/...）
+            BackupManifest manifest;
             var entryPrefix = $"{profile.Key}/{profile.Location.VersionFolder}/{SaveFolder}/";
+            var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
 
-            using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
+            try
             {
-                WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
-                WriteEntry(zip, RestoreReadmeName, Encoding.UTF8.GetBytes(BuildRestoreReadme(profile, manifest)));
-
-                var written = 0;
-                foreach (var (relative, full) in files)
+                using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
                 {
-                    var entry = zip.CreateEntry(entryPrefix + relative.Replace('\\', '/'), CompressionLevel.Optimal);
-                    using var entryStream = entry.Open();
-                    using var fileStream = File.OpenRead(full);
-                    fileStream.CopyTo(entryStream);
-                    if (++written % 50 == 0) progress?.Invoke($"打包 {written}/{files.Count} 个文件…");
-                }
+                    var written = 0;
+                    foreach (var (relative, full) in files)
+                    {
+                        var normalized = relative.Replace('\\', '/');
+                        var entry = zip.CreateEntry(entryPrefix + normalized, CompressionFor(normalized));
+                        using var entryStream = entry.Open();
+                        using var fileStream = File.OpenRead(full);
+                        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
 
-                WriteDirectoryEntries(zip, profile, files);
-                CopyTopLevelJson(profile, zip);
+                        long length = 0;
+                        int read;
+                        while ((read = fileStream.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            hash.AppendData(buffer, 0, read);
+                            entryStream.Write(buffer, 0, read);
+                            length += read;
+                        }
+
+                        entries.Add(new BackupFileEntry(normalized, length,
+                            Convert.ToHexString(hash.GetHashAndReset()).ToLowerInvariant()));
+                        total += length;
+                        if (++written % 50 == 0) progress?.Invoke($"打包 {written}/{files.Count} 个文件…");
+                    }
+
+                    // 数据文件归档完毕后，一次性装配 manifest 与恢复说明并尾推入 ZIP。
+                    manifest = new BackupManifest(
+                        Schema, profile.Key, profile.AccountId, profile.Location.SaveVersion,
+                        profile.Location.VersionFolder, entries.Count, total, DateTimeOffset.Now,
+                        BackupValidation.ComputeFingerprint(entries), entries);
+
+                    WriteEntry(zip, ManifestEntry, JsonSerializer.SerializeToUtf8Bytes(manifest, Json));
+                    WriteEntry(zip, RestoreReadmeName, Encoding.UTF8.GetBytes(BuildRestoreReadme(profile, manifest)));
+
+                    WriteDirectoryEntries(zip, profile, files);
+                    CopyTopLevelJson(profile, zip);
+                }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
 
             progress?.Invoke("校验压缩包…");
@@ -160,6 +175,25 @@ public sealed class BackupService
             try { if (File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
             throw;
         }
+    }
+
+    /// <summary>
+    /// 分级压缩：涂装/图片/归档等已压缩资产直接存储（省 CPU），
+    /// 其余文本与二进制数据用 Fastest 低延迟压缩。
+    /// </summary>
+    private static CompressionLevel CompressionFor(string relative)
+    {
+        var name = Path.GetFileName(relative);
+        var ext = Path.GetExtension(relative);
+        if (name.Equals("C_livery", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".webp", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".png", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase) ||
+            ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
+            return CompressionLevel.NoCompression;
+
+        return CompressionLevel.Fastest;
     }
 
     /// <summary>替换旧备份；文件被 7-Zip / 预览器等占用时重试，仍失败给出可读提示。</summary>
