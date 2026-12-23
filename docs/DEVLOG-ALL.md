@@ -1,6 +1,6 @@
 # FH6 工具箱 · 全版本开发日志
 
-- **最新版本**：V1.0.5
+- **最新版本**：V1.0.6
 - **整理日期**：2026-12-09
 - **平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 存档、涂装、调校、备份与遥测工具箱
@@ -14,7 +14,7 @@
 | FH6Manager.Core | 存档定位、容器解析、涂装/调校读取、备份、车型表、UDP 遥测、DRS 规则 |
 | FH6Manager.App | WPF 桌面端：涂装库、调校库、备份、遥测 HUD、设置 |
 | FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新 |
-| FH6Manager.Core.Tests | xUnit 测试，V1.0.5 共 149 项（另有 App 测试 29 项） |
+| FH6Manager.Core.Tests | xUnit 测试，V1.0.6 共 151 项（另有 App 测试 33 项） |
 
 HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享同一个 UDP 监听器。
 
@@ -42,6 +42,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 | V1.0.3 | 发布方式改为多文件 + 根目录 exe 启动器；涂装导入路径边界校验；备份恢复事务化回滚 |
 | V1.0.4 | 设置改回软件目录（不写 C 盘）；依赖版本集中管理；CI 与 Windows 发布校验 |
 | V1.0.5 | 备份恢复实时检测与字节上限；遥测 NaN 防护/EMA 归一化/现代F1 改名；P0-P2 稳定性与性能打磨 |
+| V1.0.6 | HUD 零拷贝直绘/静态图层缓存/帧值量化与副窗降频；备份单遍流式哈希与分级压缩；缩略图元数据热缓存与冷解码减拷贝 |
 
 ---
 
@@ -162,6 +163,15 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 - 预设 03「F1经典」更名为「现代F1」。
 - 测试：Core 149 + App 29。
 
+### V1.0.6
+
+- 修复 HUD 预乘 Alpha 显示错误：Skia Premul 输出对应 WPF Pbgra32（主/副 HUD、预览、缩略图全部统一）。
+- 复审收尾：Stop 时不再误报 ListenFailed；HudRuntime.Dispose 先停渲染循环，HudPreset.DisposeAll 独立于局部 Dispose；LiveryArchive.Read 按动态剩余配额限流。
+- HUD：HudSurface 直接绑定 WriteableBitmap.BackBuffer 零拷贝绘制；现代F1/详实信息/GForce 静态图层离屏缓存；帧值按显示精度量化（RPM/油门/刹车/G/胎温/滑移/悬挂）；四轮与悬挂副窗独立降频 30Hz。
+- 备份：单遍流式读取同时写入 ZIP 并计算 SHA-256；C_livery/图片/归档 NoCompression，其余 Fastest。
+- 缩略图：元数据键（路径哈希+大小+修改时间+maxWidth）+ BitmapImage 热加载；损坏缓存自动重建；BurG 解码复用 ThreadLocal<BcDecoder> 并用 SKImage.FromPixelCopy 减拷贝。
+- 测试：Core 151 + App 33。
+
 ---
 
 ## 4. V1.0.1 打包结构
@@ -186,7 +196,7 @@ FH6工具箱-V1.0.1/
 
 ## 5. 验证与已知限制
 
-- 单元测试：V1.0.5 Core 149/149、App 29/29 通过。
+- 单元测试：V1.0.6 Core 151/151、App 33/33 通过。
 - 单文件发布在「程序/数据」分离结构下实测可启动，车型表 691 条。
 - 已知限制：
   1. DRS 为遥测推断，不是游戏内部标志。

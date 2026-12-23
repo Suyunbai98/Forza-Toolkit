@@ -4,7 +4,7 @@
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="FH6 工具箱 V1.0.5" Width="1320" Height="860"
+        Title="FH6 工具箱 V1.0.6" Width="1320" Height="860"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
@@ -59,7 +59,7 @@
         <Border Width="4" Height="16" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,8,0"/>
         <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextPrimary}" FontSize="12"
                    FontWeight="SemiBold" VerticalAlignment="Center"/>
-        <TextBlock Text="V1.0.5" Foreground="{DynamicResource TextSubtle}" FontSize="10"
+        <TextBlock Text="V1.0.6" Foreground="{DynamicResource TextSubtle}" FontSize="10"
                    Margin="8,1,0,0" VerticalAlignment="Center"/>
       </StackPanel>
 
@@ -103,7 +103,7 @@
             <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
                        FontFamily="Segoe UI"/>
             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-              <TextBlock x:Name="VersionBadge" Text="V1.0.5" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock x:Name="VersionBadge" Text="V1.0.6" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>

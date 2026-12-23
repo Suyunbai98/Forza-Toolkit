@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.5
+- **版本**：V1.0.6
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（149 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（151 项） |
 | FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
 
 ### 2.2 依赖方向
@@ -122,8 +122,10 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 **缩略图**
 
 - BurGTexture 解析 burG + TXCB + TXCH 纹理，支持 BC7 及 BC1–BC6/部分未压缩格式。
-- ThumbnailLoader 先查磁盘缓存，再解码为 SKImage，最后按最大宽度缩放。
-- 缓存键为源文件内容哈希；缓存位于 cache/thumbs，上限 256 MB，不可写时自动禁用。
+- ThumbnailLoader 热缓存：键 = 标准化路径哈希 + Length + LastWriteTimeUtc.Ticks + maxWidth（仅 stat，不读文件），
+  命中 ThumbnailCache.TryGetPath 后 BitmapImage(OnLoad).Freeze() 一步加载；损坏 PNG 经签名校验后自动冷解码并覆盖重建。
+- 冷解码：BurG 用 SKImage.FromPixelCopy 直接由 BGRA 内存生成 SKImage；BcDecoder 按线程复用（ThreadLocal）。
+  缓存位于 cache/thumbs，上限 256 MB，不可写时自动禁用。
 
 ### 4.3 调校
 
@@ -145,7 +147,8 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 ~~~
 
 - manifest.json 记录 Schema、账号、SaveVersion、版本目录、文件列表、每文件 SHA-256、总大小、创建时间、指纹。
-- 创建流程：扫描 → 生成清单 → 写临时 ZIP → 逐文件校验 → 原子替换旧备份。
+- 创建流程：扫描 → 单遍流式写入临时 ZIP，同时 IncrementalHash 算每文件 SHA-256 → 尾推 manifest/说明 → 全量校验 → 原子替换。
+  分级压缩：C_livery / webp / png / jpg / jpeg / zip 用 NoCompression，其余 Fastest。
 - Verify 先做结构校验，再逐文件比对大小与 SHA-256。
 - 恢复前 BackupValidation 强制校验：
   - 清单：schema、ProfileKey、VersionFolder、文件数、总大小、指纹、SHA-256 格式；
@@ -251,7 +254,7 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 | HudWindowManager | 主/副悬浮窗创建、显示状态、位置保存与置顶 |
 | HudRenderLoop | CompositionTarget.Rendering 节拍、帧率节流 |
 | HudPresetManager | 预设解析、切换与持久化 |
-| HudFrameRenderer | SKBitmap/WriteableBitmap 复用与绘制（Renderer 保持独立） |
+| HudFrameRenderer | HudSurface（WriteableBitmap.BackBuffer 零拷贝直绘）与各渲染器调度（Renderer 保持独立） |
 
 **生命周期**
 
@@ -266,13 +269,15 @@ MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个�
 ~~~
 UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
     → HudTelemetryAdapter → HudFrame / GForceFrame / TireFrame / SuspensionFrame
-    → Renderer → SKBitmap → WriteableBitmap → WPF Image
+    → Renderer → HudSurface（SKSurface 直绘 WriteableBitmap.BackBuffer）→ WPF Image
 ~~~
 
 - 主 HUD 使用 HudFrame（速度、转速、挡位、踏板、功率、扭矩、增压、DRS、stale、blink）。
 - 挡位显示：比赛中 Gear == 0 为倒挡 `R`（1–7 前进挡，11 换挡中保持上一挡）；非比赛或无数据时显示 `N`。
 - 副 HUD 使用各自的帧记录。
-- 帧相等则跳过绘制；CompositionTarget.Rendering 负责帧节拍，按 60/30 fps 节流。
+- 帧值按显示精度量化（RpmRatio 1/500、Throttle/Brake 1/200、G 0.01、胎温 0.5、滑移/悬挂 0.01），帧相等则跳过绘制；
+  CompositionTarget.Rendering 负责帧节拍，按 60/30 fps 节流；四轮/悬挂副窗独立降频至 30Hz。
+- F1 经典 / 详实信息 / GForce 渲染器维护离屏静态图层（按透明度、单位、DPI 缩放失效），每帧 DrawImage 后仅绘制动态部分。
   G 值窗口例外：轨迹开启且 HasActiveGForceTrail 为真时，即使 G 帧不变也继续重绘，直到轨迹点按时间淡出清空。
 - EMA 对油门/刹车、转速、G 值分别平滑；值 0 表示关闭平滑。按帧间隔 dt 以 60Hz 为基准归一化：
   effectiveAlpha = 1 - (1 - alpha)^(dt × 60)，30/60/120fps 下手感一致；首帧按 1/60s。
@@ -318,10 +323,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.5）目录：
+发布包（V1.0.6）目录：
 
 ~~~
-FH6工具箱-V1.0.5/
+FH6工具箱-V1.0.6/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -401,15 +406,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.5"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.6"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.5"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.6"
 ~~~
 
-- 测试：149/149（Core）+ 29/29（App）。
+- 测试：151/151（Core）+ 33/33（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.5，标签 v1.0.5。
+- 版本：1.0.6，标签 v1.0.6。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -467,4 +472,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.5 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.6 发布，架构图位于 docs/arch/。_
