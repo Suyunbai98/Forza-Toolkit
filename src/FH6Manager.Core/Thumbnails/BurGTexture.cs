@@ -109,6 +109,9 @@ public static class BurGTexture
         };
     }
 
+    // 缩略图加载是多线程并发，解码器复用但按线程隔离避免共享内部状态。
+    private static readonly ThreadLocal<BcDecoder> Decoders = new(() => new BcDecoder());
+
     private static DecodedTexture? DecodeSlice(ReadOnlySpan<byte> source, int width, int height, uint encoding)
     {
         var format = encoding switch
@@ -128,7 +131,7 @@ public static class BurGTexture
 
         if (format is { } fmt)
         {
-            var colors = new BcDecoder().DecodeRaw(source.ToArray(), width, height, fmt);
+            var colors = Decoders.Value!.DecodeRaw(source.ToArray(), width, height, fmt);
             var bgra = new byte[width * height * 4];
             for (var i = 0; i < colors.Length; i++)
             {

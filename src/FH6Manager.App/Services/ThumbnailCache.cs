@@ -1,12 +1,14 @@
 using System.IO;
 using System.Security.Cryptography;
+using System.Text;
 using SkiaSharp;
 
 namespace FH6Manager.App.Services;
 
 /// <summary>
 /// 缩略图磁盘缓存：放在程序目录下的 cache/thumbs。
-/// 键 = 源文件内容的 SHA-256；值 = 解码后的整图 PNG（与请求尺寸无关，命中后再缩放）。
+/// 键 = 标准化路径哈希 + 文件长度 + LastWriteTimeUtc.Ticks + maxWidth（只读 stat 信息，不再读整文件）。
+/// 值 = 解码后的整图 PNG；热命中由 ThumbnailLoader 用 BitmapImage 一步加载。
 /// 程序目录不可写时自动禁用，不写其它位置。
 /// </summary>
 public static class ThumbnailCache
@@ -29,10 +31,17 @@ public static class ThumbnailCache
         }
     }
 
-    public static string Key(ReadOnlySpan<byte> source, int maxWidth) =>
-        Convert.ToHexString(SHA256.HashData(source)).ToLowerInvariant()[..32] + "_" + maxWidth;
+    public static string Key(string sourcePath, int maxWidth)
+    {
+        var normalized = Path.GetFullPath(sourcePath).ToLowerInvariant();
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(normalized)))
+            .ToLowerInvariant()[..24];
+        var info = new FileInfo(sourcePath);
+        return $"{hash}_{info.Length}_{info.LastWriteTimeUtc.Ticks}_{maxWidth}";
+    }
 
-    public static SKImage? TryOpen(string key)
+    /// <summary>热缓存快路径：仅 stat 检查缓存文件，命中返回路径供 BitmapImage 直接加载。</summary>
+    public static string? TryGetPath(string key)
     {
         if (!Enabled) return null;
 
@@ -40,13 +49,8 @@ public static class ThumbnailCache
         {
             var path = PathFor(key);
             if (!File.Exists(path)) return null;
-
-            var data = File.ReadAllBytes(path);
-            var image = SKImage.FromEncodedData(data);
-            if (image is null) return null;
-
             try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch { /* 忽略 */ }
-            return image;
+            return path;
         }
         catch (Exception)
         {
@@ -58,21 +62,26 @@ public static class ThumbnailCache
     {
         if (!Enabled) return;
 
+        var temp = "";
         try
         {
             var path = PathFor(key);
-            if (File.Exists(path)) return;
 
             using var data = bitmap.Encode(SKEncodedImageFormat.Png, 85);
             if (data is null) return;
 
-            var temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..6];
+            // 不存在或损坏缓存重建时都允许覆盖；先写临时文件再原子替换。
+            temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..6];
             using (var stream = File.Create(temp)) data.SaveTo(stream);
             File.Move(temp, path, overwrite: true);
         }
         catch (Exception)
         {
             // 缓存失败不影响显示
+        }
+        finally
+        {
+            try { if (temp.Length > 0 && File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
         }
     }
 

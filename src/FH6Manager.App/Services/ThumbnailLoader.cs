@@ -1,5 +1,4 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -10,7 +9,7 @@ namespace FH6Manager.App.Services;
 
 /// <summary>
 /// 缩略图解码：普通 PNG/WebP 交给 SkiaSharp；burG/BCXT 纹理先解成 BGRA。
-/// 解码结果按源文件内容哈希缓存到程序目录 cache/thumbs（程序目录不可写时自动禁用）。
+/// 缓存键由路径/大小/修改时间/maxWidth 组成；热命中用 BitmapImage 直接加载 PNG，冷解码才进 Skia。
 /// </summary>
 public static class ThumbnailLoader
 {
@@ -20,24 +19,59 @@ public static class ThumbnailLoader
 
         try
         {
+            // 热缓存快路径：只读 stat 信息拼 key，命中则 BitmapImage 一步加载 PNG（不读整文件、不过 Skia）。
+            var key = ThumbnailCache.Key(path, maxWidth);
+            if (ThumbnailCache.TryGetPath(key) is { } cachedPath &&
+                TryLoadBitmapImage(cachedPath) is { } cached)
+                return cached;
+
             var bytes = File.ReadAllBytes(path);
-            var key = ThumbnailCache.Key(bytes, maxWidth);
-
-            if (ThumbnailCache.TryOpen(key) is { } cached)
-            {
-                using (cached) return ToBitmapSource(cached);
-            }
-
             using var image = Decode(bytes);
             if (image is null) return null;
 
             using var target = RenderBitmap(image, maxWidth);
-            ThumbnailCache.Store(key, target);
+            ThumbnailCache.Store(key, target); // 损坏缓存自动覆盖重建
             return ToBitmapSource(target);
         }
         catch (Exception)
         {
             return null;
+        }
+    }
+
+    private static bool HasPngSignature(string path)
+    {
+        try
+        {
+            ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+            Span<byte> actual = stackalloc byte[8];
+            using var stream = File.OpenRead(path);
+            return stream.Read(actual) == 8 && actual.SequenceEqual(signature);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
+    }
+
+    private static BitmapSource? TryLoadBitmapImage(string path)
+    {
+        try
+        {
+            // BitmapImage 对部分损坏内容可能延迟报错，先校验 PNG 签名确保降级路径可靠。
+            if (!HasPngSignature(path)) return null;
+
+            var image = new BitmapImage();
+            image.BeginInit();
+            image.CacheOption = BitmapCacheOption.OnLoad;
+            image.UriSource = new Uri(path, UriKind.Absolute);
+            image.EndInit();
+            image.Freeze();
+            return image;
+        }
+        catch (Exception)
+        {
+            return null; // 损坏缓存 → 走冷解码并覆盖重建
         }
     }
 
@@ -65,10 +99,9 @@ public static class ThumbnailLoader
         {
             if (!BurGTexture.TryDecode(bytes, out var texture, out _) || texture is null) return null;
 
-            using var bitmap = new SKBitmap(new SKImageInfo(texture.Width, texture.Height,
-                SKColorType.Bgra8888, SKAlphaType.Premul));
-            Marshal.Copy(texture.Bgra, 0, bitmap.GetPixels(), texture.Bgra.Length);
-            return SKImage.FromBitmap(bitmap);
+            // 直接由解码后的 BGRA 内存片段生成 SKImage，绕过临时 SKBitmap + Marshal.Copy。
+            var info = new SKImageInfo(texture.Width, texture.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            return SKImage.FromPixelCopy(info, texture.Bgra);
         }
 
         using var data = SKData.CreateCopy(bytes);
