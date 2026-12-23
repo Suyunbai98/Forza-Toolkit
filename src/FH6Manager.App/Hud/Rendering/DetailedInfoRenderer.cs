@@ -44,12 +44,18 @@ public sealed class DetailedInfoRenderer : IHudRenderer
 
     private SKShader? _barShader;
 
+    private SKImage? _staticLayer;
+    private bool _hasStaticLayer;
+    private (float Opacity, float Sx, float Sy) _staticKey;
+
     public string Name => "详实信息";
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
     public void Dispose()
     {
+        _staticLayer?.Dispose();
+        _staticLayer = null;
         _barShader?.Dispose();
         _barShader = null;
         _glowPaint.MaskFilter?.Dispose();
@@ -76,30 +82,22 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         var smallFont = _smallFont;
         var percentFont = _percentFont;
 
-        DrawPlate(canvas, backdropOpacity);
-
-        // 分隔线
-        _stroke.Color = new SKColor(255, 255, 255, 14);
-        _stroke.StrokeWidth = 1f;
-        canvas.DrawLine(18, 88, DesignWidth - 18, 88, _stroke);
-        _stroke.Color = new SKColor(255, 255, 255, 12);
-        canvas.DrawLine(18, 146, DesignWidth - 18, 146, _stroke);
+        // 静态图层：底板渐变/扫描线、分隔线、RPM 条框与底轨、标签与踏板底轨。
+        EnsureStaticLayer(canvas, backdropOpacity);
+        if (_staticLayer is not null)
+            canvas.DrawImage(_staticLayer, new SKRect(0, 0, DesignWidth, DesignHeight));
 
         // 挡位
         var gearMetrics = gearFont.Metrics;
         var gearTop = 12f;
-        var gearHeight = gearMetrics.Descent - gearMetrics.Ascent;
-        var gearCenter = gearTop + gearHeight / 2f;
         _text.Color = Text;
         canvas.DrawText(frame.Gear, 18, gearTop - gearMetrics.Ascent, gearFont, _text);
 
-        DrawRpmBar(canvas, frame, 52f);
+        DrawRpmBarFill(canvas, frame, 52f);
 
         // RPM 数值
         _text.Color = Text;
         canvas.DrawText(frame.Rpm.ToString("N0"), 472, 18 - rpmFont.Metrics.Ascent, rpmFont, _text);
-        _text.Color = Muted;
-        canvas.DrawText("RPM", 472, 52 - unitFont.Metrics.Ascent, unitFont, _text);
 
         DrawReadouts(canvas, frame, numberFont, labelFont, unitFont);
         DrawPedals(canvas, frame, labelFont, percentFont, unitFont);
@@ -131,7 +129,44 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         }
     }
 
-    private void DrawRpmBar(SKCanvas canvas, in HudFrame frame, float centerY)
+    private void EnsureStaticLayer(SKCanvas canvas, float backdropOpacity)
+    {
+        var matrix = canvas.TotalMatrix;
+        var sx = matrix.ScaleX;
+        var sy = matrix.ScaleY;
+        var key = (backdropOpacity, sx, sy);
+        if (_hasStaticLayer && _staticLayer is not null && _staticKey == key) return;
+
+        _staticLayer?.Dispose();
+        var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
+        var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var c = surface.Canvas;
+        c.Clear(SKColors.Transparent);
+        c.Scale(sx, sy);
+
+        DrawPlate(c, backdropOpacity);
+
+        _stroke.Color = new SKColor(255, 255, 255, 14);
+        _stroke.StrokeWidth = 1f;
+        c.DrawLine(18, 88, DesignWidth - 18, 88, _stroke);
+        _stroke.Color = new SKColor(255, 255, 255, 12);
+        c.DrawLine(18, 146, DesignWidth - 18, 146, _stroke);
+
+        DrawRpmBarTrack(c, 52f);
+
+        _text.Color = Muted;
+        c.DrawText("RPM", 472, 52 - _unitFont.Metrics.Ascent, _unitFont, _text);
+
+        DrawReadoutLabels(c);
+        DrawPedalStatics(c);
+
+        _staticLayer = surface.Snapshot();
+        _staticKey = key;
+        _hasStaticLayer = true;
+    }
+
+    private void DrawRpmBarTrack(SKCanvas canvas, float centerY)
     {
         var top = centerY - BarHeight / 2f;
         var bottom = centerY + BarHeight / 2f;
@@ -144,6 +179,37 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         using var track = Chamfer(BarX0, BarX1, top, bottom, BarCut);
         _fill.Color = Track;
         canvas.DrawPath(track, _fill);
+    }
+
+    private void DrawReadoutLabels(SKCanvas canvas)
+    {
+        _text.Color = Muted;
+        canvas.DrawText("SPEED", 18, 98 - _labelFont.Metrics.Ascent, _labelFont, _text);
+        canvas.DrawText("POWER", 158, 98 - _labelFont.Metrics.Ascent, _labelFont, _text);
+        canvas.DrawText("TORQUE", 298, 98 - _labelFont.Metrics.Ascent, _labelFont, _text);
+        canvas.DrawText("BOOST", 438, 98 - _labelFont.Metrics.Ascent, _labelFont, _text);
+    }
+
+    private void DrawPedalStatics(SKCanvas canvas)
+    {
+        const float width = 84f;
+        const float top = 172f;
+        const float height = 6f;
+
+        _text.Color = Muted;
+        foreach (var (x, label) in new[] { (18f, "THR"), (158f, "BRK"), (298f, "CLU"), (438f, "HBR") })
+        {
+            canvas.DrawText(label, x, 156 - _labelFont.Metrics.Ascent, _labelFont, _text);
+            using var track = Chamfer(x, x + width, top, top + height, 3f);
+            _fill.Color = Track;
+            canvas.DrawPath(track, _fill);
+        }
+    }
+
+    private void DrawRpmBarFill(SKCanvas canvas, in HudFrame frame, float centerY)
+    {
+        var top = centerY - BarHeight / 2f;
+        var bottom = centerY + BarHeight / 2f;
 
         var ratio = Math.Clamp(frame.RpmRatio, 0f, 1f);
         if (ratio <= 0.001f) return;
@@ -177,9 +243,6 @@ public sealed class DetailedInfoRenderer : IHudRenderer
     private void DrawReadout(SKCanvas canvas, float x, string label, string value, string unit,
         SKFont numberFont, SKFont labelFont, SKFont unitFont)
     {
-        _text.Color = Muted;
-        canvas.DrawText(label, x, 98 - labelFont.Metrics.Ascent, labelFont, _text);
-
         _text.Color = Text;
         canvas.DrawText(value, x, 112 - numberFont.Metrics.Ascent, numberFont, _text);
 
@@ -202,13 +265,6 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         const float width = 84f;
         const float top = 172f;
         const float height = 6f;
-
-        _text.Color = Muted;
-        canvas.DrawText(label, x, 156 - labelFont.Metrics.Ascent, labelFont, _text);
-
-        using var track = Chamfer(x, x + width, top, top + height, 3f);
-        _fill.Color = Track;
-        canvas.DrawPath(track, _fill);
 
         var value = Math.Clamp(ratio, 0f, 1f);
         if (value > 0.001f)

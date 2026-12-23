@@ -33,6 +33,10 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private static readonly string[] ThrottleChars = ["T", "H", "R", "O", "T", "T", "L", "E"];
     private static readonly string[] BrakeChars = ["B", "R", "A", "K", "E"];
 
+    private SKImage? _staticLayer;
+    private bool _hasStaticLayer;
+    private (float Opacity, bool Mph, float Sx, float Sy) _staticKey;
+
     private readonly SKPaint _arc = new()
     {
         IsAntialias = true,
@@ -59,6 +63,8 @@ public sealed class F1ClassicRenderer : IHudRenderer
 
     public void Dispose()
     {
+        _staticLayer?.Dispose();
+        _staticLayer = null;
         _arc.Dispose();
         _fill.Dispose();
         _text.Dispose();
@@ -85,16 +91,9 @@ public sealed class F1ClassicRenderer : IHudRenderer
         var gearLabelFont = _gearLabelFont;
         var drsFont = _drsFont;
 
-        DrawBackplate(canvas, backdropOpacity);
-
         var mph = frame.SpeedUnit.Equals("MPH", StringComparison.OrdinalIgnoreCase);
         var maxSpeed = mph ? 220f : 350f;
         var speedRatio = Math.Clamp(frame.SpeedKmh / maxSpeed, 0f, 1f);
-
-        // 外圈：速度
-        DrawRing(canvas, SpeedRadius, 30f, StartAngle, SweepAngle, Track);
-        DrawRing(canvas, SpeedRadius, 30f, StartAngle, SweepAngle * speedRatio, Blue);
-        DrawSpeedLabels(canvas, labelFont, mph, speedRatio);
 
         // 第二圈拆分：油门 65% + 刹车 35%，中间留缝
         var throttleZoneStart = StartAngle;
@@ -102,8 +101,15 @@ public sealed class F1ClassicRenderer : IHudRenderer
         var brakeZoneStart = StartAngle + SweepAngle * ThrottleZoneRatio + ZoneGapDegrees / 2f;
         var brakeZoneSweep = SweepAngle * BrakeZoneRatio - ZoneGapDegrees / 2f;
 
-        DrawRing(canvas, ThrottleRadius, 24f, throttleZoneStart, throttleZoneSweep, Track);
-        DrawRing(canvas, ThrottleRadius, 24f, brakeZoneStart, brakeZoneSweep, Track);
+        // 静态图层：底板圆盘 + 内外圆弧轨道 + THROTTLE/BRAKE 弧形文字 + RPM 标签。
+        EnsureStaticLayer(canvas, backdropOpacity, mph, throttleZoneStart, throttleZoneSweep,
+            brakeZoneStart, brakeZoneSweep);
+        if (_staticLayer is not null)
+            canvas.DrawImage(_staticLayer, new SKRect(0, 0, DesignWidth, DesignHeight));
+
+        // 动态：速度进度弧与刻度
+        DrawRing(canvas, SpeedRadius, 30f, StartAngle, SweepAngle * speedRatio, Blue);
+        DrawSpeedLabels(canvas, labelFont, mph, speedRatio);
 
         DrawRing(canvas, ThrottleRadius, 24f, throttleZoneStart,
             throttleZoneSweep * Math.Clamp(frame.Throttle, 0f, 1f), Green);
@@ -116,16 +122,10 @@ public sealed class F1ClassicRenderer : IHudRenderer
                 brakeZoneStart + brakeZoneSweep - brakeFill, brakeFill, Red);
         }
 
-        DrawCurvedText(canvas, ThrottleChars, ThrottleRadius,
-            throttleZoneStart + throttleZoneSweep * 0.5f, arcLabelFont, Text);
-        DrawCurvedText(canvas, BrakeChars, ThrottleRadius,
-            brakeZoneStart + brakeZoneSweep * 0.5f, arcLabelFont, Text);
-
         // 中央数据
         DrawCentered(canvas, MathF.Round(frame.SpeedKmh).ToString("0"), speedFont, CenterX, 238, Text);
         DrawCentered(canvas, frame.SpeedUnit, unitFont, CenterX, 262, Muted);
         DrawCentered(canvas, frame.Rpm.ToString("0"), rpmFont, CenterX, 326, Text);
-        DrawCentered(canvas, "RPM", smallFont, CenterX, 346, Muted);
 
         DrawDrs(canvas, drsFont, frame.DrsSupported, frame.DrsActive);
 
@@ -143,6 +143,38 @@ public sealed class F1ClassicRenderer : IHudRenderer
         canvas.DrawText("GEAR", startX, labelBaseline, gearLabelFont, _text);
         _text.Color = Text;
         canvas.DrawText(gearText, startX + labelWidth + 12, gearBaseline, gearFont, _text);
+    }
+
+    private void EnsureStaticLayer(SKCanvas canvas, float backdropOpacity, bool mph,
+        float throttleZoneStart, float throttleZoneSweep, float brakeZoneStart, float brakeZoneSweep)
+    {
+        var matrix = canvas.TotalMatrix;
+        var sx = matrix.ScaleX;
+        var sy = matrix.ScaleY;
+        var key = (backdropOpacity, mph, sx, sy);
+        if (_hasStaticLayer && _staticLayer is not null && _staticKey == key) return;
+
+        _staticLayer?.Dispose();
+        var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
+        var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var c = surface.Canvas;
+        c.Clear(SKColors.Transparent);
+        c.Scale(sx, sy);
+
+        DrawBackplate(c, backdropOpacity);
+        DrawRing(c, SpeedRadius, 30f, StartAngle, SweepAngle, Track);
+        DrawRing(c, ThrottleRadius, 24f, throttleZoneStart, throttleZoneSweep, Track);
+        DrawRing(c, ThrottleRadius, 24f, brakeZoneStart, brakeZoneSweep, Track);
+        DrawCurvedText(c, ThrottleChars, ThrottleRadius,
+            throttleZoneStart + throttleZoneSweep * 0.5f, _arcLabelFont, Text);
+        DrawCurvedText(c, BrakeChars, ThrottleRadius,
+            brakeZoneStart + brakeZoneSweep * 0.5f, _arcLabelFont, Text);
+        DrawCentered(c, "RPM", _smallFont, CenterX, 346, Muted);
+
+        _staticLayer = surface.Snapshot();
+        _staticKey = key;
+        _hasStaticLayer = true;
     }
 
     private void DrawRing(SKCanvas canvas, float radius, float thickness, float start, float sweep, SKColor color)

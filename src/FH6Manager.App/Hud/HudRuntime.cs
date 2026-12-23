@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Cars;
@@ -30,6 +31,10 @@ public sealed class HudRuntime : IDisposable
     private bool _suspensionHasFrame;
 
     private bool _previewWasRunning;
+
+    private long _lastTireTickTimestamp;
+    private long _lastSuspensionTickTimestamp;
+    private static readonly long SubWindowIntervalTicks = Math.Max(1, (long)(Stopwatch.Frequency / 30.0));
 
     public HudRuntime()
     {
@@ -382,11 +387,24 @@ public sealed class HudRuntime : IDisposable
         var stale = !hasData || age > TimeSpan.FromSeconds(1);
 
         // 同一帧四个窗口共用一次快照，避免主/副 HUD 读到不同包；渲染耗时累加进 LastRenderMs。
+        var nowTs = Stopwatch.GetTimestamp();
         var totalMs = 0.0;
         totalMs += Tick(packet, hasData, stale);
         totalMs += TickGForce(packet, hasData, stale);
-        totalMs += TickTire(packet, hasData, stale);
-        totalMs += TickSuspension(packet, hasData, stale);
+
+        // 四轮/悬挂信息变化慢，独立降频到 30Hz，降低巡航/怠速 CPU 占用。
+        if (nowTs - _lastTireTickTimestamp >= SubWindowIntervalTicks)
+        {
+            _lastTireTickTimestamp = nowTs;
+            totalMs += TickTire(packet, hasData, stale);
+        }
+
+        if (nowTs - _lastSuspensionTickTimestamp >= SubWindowIntervalTicks)
+        {
+            _lastSuspensionTickTimestamp = nowTs;
+            totalMs += TickSuspension(packet, hasData, stale);
+        }
+
         LastRenderMs = totalMs;
     }
 

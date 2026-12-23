@@ -236,7 +236,7 @@ public partial class TelemetryView : UserControl
         const int width = 190;
         const int height = 160;
 
-        var renderer = new SuspensionRenderer();
+        using var renderer = new SuspensionRenderer();
         using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
@@ -304,7 +304,7 @@ public partial class TelemetryView : UserControl
         const int width = 220;
         const int height = 230;
 
-        var renderer = new TireInfoRenderer();
+        using var renderer = new TireInfoRenderer();
         using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
@@ -384,7 +384,7 @@ public partial class TelemetryView : UserControl
         const int width = 220;
         const int height = 290;
 
-        var renderer = new GForceRenderer();
+        using var renderer = new GForceRenderer();
         using var bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);

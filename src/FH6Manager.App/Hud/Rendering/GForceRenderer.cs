@@ -26,6 +26,10 @@ public sealed class GForceRenderer : IDisposable
     private TrailPoint _lastTrailPoint;
     private const int MaxTrail = 160;
 
+    private SKImage? _staticLayer;
+    private bool _hasStaticLayer;
+    private (float Opacity, float Sx, float Sy) _staticKey;
+
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
     public void Render(SKCanvas canvas, float lateralG, float longitudinalG,
@@ -34,28 +38,10 @@ public sealed class GForceRenderer : IDisposable
     {
         var color = ParseColor(colorHex);
 
-        var alpha = (byte)Math.Clamp(backdropOpacity * 255f, 0f, 255f);
-        if (alpha > 2)
-        {
-            _fill.Color = new SKColor(7, 9, 14, alpha);
-            canvas.DrawCircle(CenterX, CenterY, Radius + 4f, _fill);
-        }
-
-        // 网格
-        _stroke.Style = SKPaintStyle.Stroke;
-        _stroke.StrokeWidth = 1f;
-        _stroke.Color = new SKColor(255, 255, 255, 26);
-        canvas.DrawCircle(CenterX, CenterY, Radius, _stroke);
-
-        for (var g = 0.5f; g <= 2.0f; g += 0.5f)
-        {
-            _stroke.Color = new SKColor(255, 255, 255, 22);
-            canvas.DrawCircle(CenterX, CenterY, Radius * g / 2f, _stroke);
-        }
-
-        _stroke.Color = new SKColor(255, 255, 255, 18);
-        canvas.DrawLine(CenterX - Radius, CenterY, CenterX + Radius, CenterY, _stroke);
-        canvas.DrawLine(CenterX, CenterY - Radius, CenterX, CenterY + Radius, _stroke);
+        // 静态图层：底板、网格、G 标签。仅在透明度或物理缩放变化时重建。
+        EnsureStaticLayer(canvas, backdropOpacity);
+        if (_staticLayer is not null)
+            canvas.DrawImage(_staticLayer, new SKRect(0, 0, DesignWidth, DesignHeight));
 
         // 轨迹
         if (trailEnabled)
@@ -93,10 +79,7 @@ public sealed class GForceRenderer : IDisposable
         _fill.Color = SKColors.White;
         canvas.DrawCircle(dotX, dotY, 2.2f, _fill);
 
-        // 文字
-        _text.Color = Muted;
-        canvas.DrawText("G", CenterX - 82f, CenterY - Radius + 18f, _gFont, _text);
-
+        // 动态文字
         DrawCentered(canvas, $"G     {currentG:0.00}", _valueFont, CenterY + Radius + 30f, Text);
         DrawCentered(canvas, $"MAX  {maxG:0.00}", _valueFont, CenterY + Radius + 56f, Muted);
     }
@@ -106,8 +89,56 @@ public sealed class GForceRenderer : IDisposable
 
     public void ResetTrail() => _trail.Clear();
 
+    private void EnsureStaticLayer(SKCanvas canvas, float backdropOpacity)
+    {
+        var matrix = canvas.TotalMatrix;
+        var sx = matrix.ScaleX;
+        var sy = matrix.ScaleY;
+        var key = (backdropOpacity, sx, sy);
+        if (_hasStaticLayer && _staticLayer is not null && _staticKey == key) return;
+
+        _staticLayer?.Dispose();
+        var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
+        var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var c = surface.Canvas;
+        c.Clear(SKColors.Transparent);
+        c.Scale(sx, sy);
+
+        var alpha = (byte)Math.Clamp(backdropOpacity * 255f, 0f, 255f);
+        if (alpha > 2)
+        {
+            _fill.Color = new SKColor(7, 9, 14, alpha);
+            c.DrawCircle(CenterX, CenterY, Radius + 4f, _fill);
+        }
+
+        _stroke.Style = SKPaintStyle.Stroke;
+        _stroke.StrokeWidth = 1f;
+        _stroke.Color = new SKColor(255, 255, 255, 26);
+        c.DrawCircle(CenterX, CenterY, Radius, _stroke);
+
+        for (var g = 0.5f; g <= 2.0f; g += 0.5f)
+        {
+            _stroke.Color = new SKColor(255, 255, 255, 22);
+            c.DrawCircle(CenterX, CenterY, Radius * g / 2f, _stroke);
+        }
+
+        _stroke.Color = new SKColor(255, 255, 255, 18);
+        c.DrawLine(CenterX - Radius, CenterY, CenterX + Radius, CenterY, _stroke);
+        c.DrawLine(CenterX, CenterY - Radius, CenterX, CenterY + Radius, _stroke);
+
+        _text.Color = Muted;
+        c.DrawText("G", CenterX - 82f, CenterY - Radius + 18f, _gFont, _text);
+
+        _staticLayer = surface.Snapshot();
+        _staticKey = key;
+        _hasStaticLayer = true;
+    }
+
     public void Dispose()
     {
+        _staticLayer?.Dispose();
+        _staticLayer = null;
         _fill.Dispose();
         _stroke.Dispose();
         _text.Dispose();

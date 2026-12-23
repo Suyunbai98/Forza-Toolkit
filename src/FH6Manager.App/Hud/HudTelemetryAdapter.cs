@@ -147,15 +147,20 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
             _lastBlinkAt = now;
         }
 
+        // 帧值按显示精度量化，避免 EMA 收敛尾部的亚像素差异持续触发无意义重绘。
+        var rpmRatio = Quantize(_smoothedRpm, 1f / 500f);
+        var throttle = Quantize(_smoothedThrottle, 1f / 200f);
+        var brake = Quantize(_smoothedBrake, 1f / 200f);
+
         return new HudFrame(
             MathF.Round(speed),
             hasData ? (int)MathF.Round(packet.CurrentEngineRpm) : 0,
-            _smoothedRpm,
+            rpmRatio,
             _gear,
-            _smoothedThrottle,
-            _smoothedBrake,
-            clutch,
-            handbrake,
+            throttle,
+            brake,
+            Quantize(clutch, 1f / 200f),
+            Quantize(handbrake, 1f / 200f),
             powerValue,
             powerUnit,
             torque,
@@ -195,7 +200,12 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         if (hasData && packet.IsRaceOn != 0 && float.IsFinite(instantG) && instantG < 15f)
             _gPeak = MathF.Max(_gPeak, instantG);
 
-        return new GForceFrame(_gLat, _gLon, currentG, _gPeak);
+        // 与 UI 的两位小数显示严格对齐；_gPeak 内部保留精确值，仅输出量化。
+        return new GForceFrame(
+            Quantize(_gLat, 0.01f),
+            Quantize(_gLon, 0.01f),
+            Quantize(currentG, 0.01f),
+            Quantize(_gPeak, 0.01f));
     }
 
     public TireFrame BuildTireFrame(in TelemetryPacket packet, bool hasData)
@@ -203,25 +213,30 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         var settings = _settings();
         var useF = settings.Tire.Unit.Equals("F", StringComparison.OrdinalIgnoreCase);
         float Convert(float f) => useF ? f : (f - 32f) * 5f / 9f;
+        float Temp(float f) => Quantize(hasData ? Convert(f) : 0f, 0.5f);
+        float Slip(float f) => Quantize(hasData ? MathF.Abs(f) : 0f, 0.01f);
 
         return new TireFrame(
-            hasData ? Convert(packet.TireTempFrontLeft) : 0,
-            hasData ? Convert(packet.TireTempFrontRight) : 0,
-            hasData ? Convert(packet.TireTempRearLeft) : 0,
-            hasData ? Convert(packet.TireTempRearRight) : 0,
-            hasData ? MathF.Abs(packet.TireSlipRatioFrontLeft) : 0,
-            hasData ? MathF.Abs(packet.TireSlipRatioFrontRight) : 0,
-            hasData ? MathF.Abs(packet.TireSlipRatioRearLeft) : 0,
-            hasData ? MathF.Abs(packet.TireSlipRatioRearRight) : 0,
+            Temp(packet.TireTempFrontLeft),
+            Temp(packet.TireTempFrontRight),
+            Temp(packet.TireTempRearLeft),
+            Temp(packet.TireTempRearRight),
+            Slip(packet.TireSlipRatioFrontLeft),
+            Slip(packet.TireSlipRatioFrontRight),
+            Slip(packet.TireSlipRatioRearLeft),
+            Slip(packet.TireSlipRatioRearRight),
             useF ? "F" : "C");
     }
 
     public SuspensionFrame BuildSuspensionFrame(in TelemetryPacket packet, bool hasData) =>
         new(
-            hasData ? Math.Clamp(packet.SuspensionTravelFrontLeft, 0f, 1f) : 0f,
-            hasData ? Math.Clamp(packet.SuspensionTravelFrontRight, 0f, 1f) : 0f,
-            hasData ? Math.Clamp(packet.SuspensionTravelRearLeft, 0f, 1f) : 0f,
-            hasData ? Math.Clamp(packet.SuspensionTravelRearRight, 0f, 1f) : 0f);
+            Quantize(hasData ? Math.Clamp(packet.SuspensionTravelFrontLeft, 0f, 1f) : 0f, 0.01f),
+            Quantize(hasData ? Math.Clamp(packet.SuspensionTravelFrontRight, 0f, 1f) : 0f, 0.01f),
+            Quantize(hasData ? Math.Clamp(packet.SuspensionTravelRearLeft, 0f, 1f) : 0f, 0.01f),
+            Quantize(hasData ? Math.Clamp(packet.SuspensionTravelRearRight, 0f, 1f) : 0f, 0.01f));
+
+    private static float Quantize(float value, float step) =>
+        float.IsFinite(value) ? MathF.Round(value / step) * step : 0f;
 
     private static float Smooth(float current, float target, double alpha, double dtSeconds)
     {

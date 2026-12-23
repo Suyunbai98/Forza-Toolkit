@@ -222,6 +222,40 @@ public sealed class HudTelemetryAdapterTests
     }
 
     [Fact]
+    public void FrameValuesAreQuantizedForRedrawStability()
+    {
+        var settings = new HudSettings { RpmEma = 0.5, ThrottleEma = 0.5, GForceEma = 0.5 };
+        long tick = Frame60;
+        var adapter = Create(settings, () => tick);
+
+        var frame = adapter.BuildFrame(new TelemetryPacket
+        {
+            IsRaceOn = 1, EngineMaxRpm = 3, CurrentEngineRpm = 1,
+            Throttle = 100, Brake = 50, Clutch = 30, Handbrake = 20,
+        }, true, false);
+
+        Assert.Equal(MathF.Round(frame.RpmRatio * 500f) / 500f, frame.RpmRatio, 5);
+        Assert.Equal(MathF.Round(frame.Throttle * 200f) / 200f, frame.Throttle, 5);
+        Assert.Equal(MathF.Round(frame.Brake * 200f) / 200f, frame.Brake, 5);
+
+        tick += Step60;
+        var g = adapter.BuildGForceFrame(new TelemetryPacket { IsRaceOn = 1, AccelerationX = 1f }, true);
+        Assert.Equal(MathF.Round(g.Lateral * 100f) / 100f, g.Lateral, 5);
+        Assert.Equal(MathF.Round(g.CurrentG * 100f) / 100f, g.CurrentG, 5);
+        Assert.Equal(MathF.Round(g.MaxG * 100f) / 100f, g.MaxG, 5);
+
+        var tire = adapter.BuildTireFrame(new TelemetryPacket
+        {
+            TireTempFrontLeft = 100f, TireSlipRatioFrontLeft = 0.333f,
+        }, true);
+        Assert.Equal(MathF.Round(tire.FrontLeft * 2f) / 2f, tire.FrontLeft, 5);
+        Assert.Equal(MathF.Round(tire.SlipFrontLeft * 100f) / 100f, tire.SlipFrontLeft, 5);
+
+        var susp = adapter.BuildSuspensionFrame(new TelemetryPacket { SuspensionTravelFrontLeft = 0.333f }, true);
+        Assert.Equal(MathF.Round(susp.FrontLeft * 100f) / 100f, susp.FrontLeft, 5);
+    }
+
+    [Fact]
     public void NonFiniteSamplesDoNotPoisonEmaState()
     {
         var settings = new HudSettings { ThrottleEma = 0.5, RpmEma = 0.5, GForceEma = 0.5 };
