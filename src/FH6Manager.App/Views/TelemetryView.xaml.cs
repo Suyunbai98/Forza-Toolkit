@@ -242,7 +242,7 @@ public partial class TelemetryView : UserControl
         canvas.Clear(SKColors.Transparent);
         renderer.Render(canvas, 0.55f, 0.53f, 0.78f, 0.77f, (float)settings.ClampedBackdrop);
 
-        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         writeable.WritePixels(new Int32Rect(0, 0, width, height),
             bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
         writeable.Freeze();
@@ -311,7 +311,7 @@ public partial class TelemetryView : UserControl
         renderer.Render(canvas, 82, 86, 74, 105, 0.42f, 0.42f, 0.39f, 0.39f,
             settings.Unit, (float)settings.ClampedBackdrop);
 
-        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         writeable.WritePixels(new Int32Rect(0, 0, width, height),
             bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
         writeable.Freeze();
@@ -404,7 +404,7 @@ public partial class TelemetryView : UserControl
         renderer.Render(canvas, -0.90f, 0.62f, 1.10f, 1.32f, settings.Color,
             settings.TrailEnabled, settings.ClampedTrailSeconds, (float)settings.ClampedBackdrop);
 
-        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var writeable = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         writeable.WritePixels(new Int32Rect(0, 0, width, height),
             bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
         writeable.Freeze();

@@ -29,7 +29,7 @@ internal static class HudPreview
             preset.Renderer.Render(canvas, frame, backdropOpacity);
         }
 
-        var source = new WriteableBitmap(width, height, 96, 96, PixelFormats.Bgra32, null);
+        var source = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
         source.WritePixels(new Int32Rect(0, 0, width, height), bitmap.GetPixels(), bitmap.RowBytes * height, bitmap.RowBytes);
         source.Freeze();
         return source;

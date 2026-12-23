@@ -107,7 +107,7 @@ public static class ThumbnailLoader
 
     private static BitmapSource ToBitmapSource(SKBitmap bitmap)
     {
-        var writeable = new WriteableBitmap(bitmap.Width, bitmap.Height, 96, 96, PixelFormats.Bgra32, null);
+        var writeable = new WriteableBitmap(bitmap.Width, bitmap.Height, 96, 96, PixelFormats.Pbgra32, null);
         writeable.WritePixels(new Int32Rect(0, 0, bitmap.Width, bitmap.Height),
             bitmap.GetPixels(), bitmap.RowBytes * bitmap.Height, bitmap.RowBytes);
         writeable.Freeze();

@@ -51,7 +51,7 @@ public sealed class HudFrameRenderer : IDisposable
         {
             _bitmap?.Dispose();
             _bitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-            _writeable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _writeable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32, null);
             _pixelWidth = width;
             _pixelHeight = height;
         }
@@ -83,7 +83,7 @@ public sealed class HudFrameRenderer : IDisposable
         {
             _gBitmap?.Dispose();
             _gBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-            _gWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _gWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32, null);
             _gPixelWidth = width;
             _gPixelHeight = height;
         }
@@ -116,7 +116,7 @@ public sealed class HudFrameRenderer : IDisposable
         {
             _tireBitmap?.Dispose();
             _tireBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-            _tireWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _tireWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32, null);
             _tirePixelWidth = width;
             _tirePixelHeight = height;
         }
@@ -150,7 +150,7 @@ public sealed class HudFrameRenderer : IDisposable
         {
             _suspensionBitmap?.Dispose();
             _suspensionBitmap = new SKBitmap(new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul));
-            _suspensionWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Bgra32, null);
+            _suspensionWriteable = new WriteableBitmap(width, height, 96 * dpi.DpiScaleX, 96 * dpi.DpiScaleY, PixelFormats.Pbgra32, null);
             _suspensionPixelWidth = width;
             _suspensionPixelHeight = height;
         }
