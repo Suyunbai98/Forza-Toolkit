@@ -1,6 +1,6 @@
 # FH6 工具箱 · 全版本开发日志
 
-- **最新版本**：V1.0.6
+- **最新版本**：V1.0.7
 - **整理日期**：2026-12-09
 - **平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 存档、涂装、调校、备份与遥测工具箱
@@ -14,7 +14,7 @@
 | FH6Manager.Core | 存档定位、容器解析、涂装/调校读取、备份、车型表、UDP 遥测、DRS 规则 |
 | FH6Manager.App | WPF 桌面端：涂装库、调校库、备份、遥测 HUD、设置 |
 | FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新 |
-| FH6Manager.Core.Tests | xUnit 测试，V1.0.6 共 151 项（另有 App 测试 33 项） |
+| FH6Manager.Core.Tests | xUnit 测试，V1.0.7 共 165 项（另有 App 测试 37 项） |
 
 HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享同一个 UDP 监听器。
 
@@ -43,6 +43,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 | V1.0.4 | 设置改回软件目录（不写 C 盘）；依赖版本集中管理；CI 与 Windows 发布校验 |
 | V1.0.5 | 备份恢复实时检测与字节上限；遥测 NaN 防护/EMA 归一化/现代F1 改名；P0-P2 稳定性与性能打磨 |
 | V1.0.6 | HUD 零拷贝直绘/静态图层缓存/帧值量化与副窗降频；备份单遍流式哈希与分级压缩；缩略图元数据热缓存与冷解码减拷贝 |
+| V1.0.7 | 涂装导入审查：任意层外层目录/垃圾过滤/嵌套递归解包/ImportMany 单遍扫描；预览覆盖与重复项勾选；防重入与游戏进程复核 |
 
 ---
 
@@ -172,6 +173,17 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 - 缩略图：元数据键（路径哈希+大小+修改时间+maxWidth）+ BitmapImage 热加载；损坏缓存自动重建；BurG 解码复用 ThreadLocal<BcDecoder> 并用 SKImage.FromPixelCopy 减拷贝。
 - 测试：Core 151 + App 33。
 
+### V1.0.7
+
+- 涂装导入审查修复：CLI 导入失败不再恒返回 0；MainWindow 导入/导出增加防重入锁；Import 入口与写盘前复核游戏进程（可注入 probe）；预览窗关闭取消缩略图解码。
+- 支持任意层外层目录（定位 Livery_* 段）、__MACOSX/.DS_Store/Thumbs.db/desktop.ini 静默过滤、根目录散落文件明确报错。
+- 嵌套压缩包递归解包（zip/7z/rar/tar，最多 3 层 / 100 个子包），全局共享 256MB 配额；单子包损坏/加密/非法不影响兄弟子包；非法路径与符号链接仍拒绝。
+- 新增 ImportMany：按 (ArchivePath, NestedArchiveChain) 分组，每归档单遍扫描分流到临时目录，逐项校验/复核/原子替换，失败隔离清理；UI/CLI 导入均接入。
+- 预览：已有涂装显示“将覆盖已有涂装”，重复目录标记并默认每组仅选第一项；每项复选框、确认按钮动态显示数量与覆盖数；CLI 按 FolderName 去重并警告保留/跳过的来源。
+- P2：LiveryWorkflow 按存档游戏版本加载车表；移除 Read 未用 catalog 参数；thumbRelative 判空后再查 blobs。
+- 含 V1.0.6 发布后修复：现代F1 THROTTLE/BRAKE 改叠加上层修复被进度弧遮挡；ThumbnailLoader IgnoreImageCache；HudSurface 泛型状态静态 lambda 消除闭包。
+- 测试：Core 165 + App 37。
+
 ---
 
 ## 4. V1.0.1 打包结构
@@ -196,7 +208,7 @@ FH6工具箱-V1.0.1/
 
 ## 5. 验证与已知限制
 
-- 单元测试：V1.0.6 Core 151/151、App 33/33 通过。
+- 单元测试：V1.0.7 Core 165/165、App 37/37 通过。
 - 单文件发布在「程序/数据」分离结构下实测可启动，车型表 691 条。
 - 已知限制：
   1. DRS 为遥测推断，不是游戏内部标志。

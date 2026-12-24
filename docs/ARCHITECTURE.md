@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.6
+- **版本**：V1.0.7
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -29,7 +29,7 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（151 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（165 项） |
 | FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
 
 ### 2.2 依赖方向
@@ -112,11 +112,15 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 **归档**
 
 - LiveryArchive 支持 .zip、.7z、.rar、.tar（SharpCompress）。
-- 一个涂装包对应一个目录；载荷文件 C_livery，可带 header 和缩略图。
-- 导入 = 把包内目录写回 ContainersRoot；导出 = 将单件涂装打包为 ZIP。
+- LiveryPackage 把落地目录 FolderName 与归档内 EntryPrefix 解耦；NestedArchiveChain 记录嵌套子包条目链，DisplaySource 显示来源。
+- Read 递归支持任意层外层目录，定位第一个 Livery_* 目录段；静默过滤 __MACOSX、.DS_Store、Thumbs.db、desktop.ini；根目录散落 C_livery/header 给出明确错误。
+- 嵌套压缩包递归解包（MaxNestingDepth=3、MaxNestedArchives=100），所有层级共享 MaxTotalBytes（256MB）配额；单个子包损坏/加密/非法仅记录错误，不中断同级兄弟子包。
+- ImportMany 按 (ArchivePath, NestedArchiveChain) 分组，每个归档只扫描一遍并分流到各临时目录；逐项校验、车号复核、游戏进程复核与 ReplaceDirectory 原子替换，失败项隔离并清理。Import 是单项包装并重抛失败异常。
+- 导入预览由 ImportPreviewBuilder 标注 WillOverwrite / IsDuplicateInBatch；默认只勾选重复组首项；确认按钮动态显示已选数/将覆盖数；DialogService 仅返回勾选项；CLI 按 FolderName 去重并警告来源。
+- 导入/导出 = 把包内目录写回 ContainersRoot / 将单件涂装打包为 ZIP。
 - 在线车型表更新写入 %LocalAppData%\FH6Manager\cars-gitee.json（同目录临时文件 + 原子替换，不写只读安装目录）；
   CarCatalog.CandidateDirectories 按 环境变量 → 用户更新目录 → 程序目录 → 仓库 data 顺序加载，用户表优先。
-- 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 128 MB，超限立即抛 InvalidDataException；
+- 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 256 MB，超限立即抛 InvalidDataException；
   LiveryCodec 的 zlib 解压最多 Math.Min(解压长度, 32 MB)，防止伪造长度导致无限扩容。
 
 **缩略图**
@@ -323,10 +327,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.6）目录：
+发布包（V1.0.7）目录：
 
 ~~~
-FH6工具箱-V1.0.6/
+FH6工具箱-V1.0.7/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -406,15 +410,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.6"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.7"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.6"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.7"
 ~~~
 
-- 测试：151/151（Core）+ 33/33（App）。
+- 测试：165/165（Core）+ 37/37（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.6，标签 v1.0.6。
+- 版本：1.0.7，标签 v1.0.7。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -472,4 +476,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.6 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.7 发布，架构图位于 docs/arch/。_
