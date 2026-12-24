@@ -133,7 +133,7 @@ internal static class LiveryCommand
                 continue;
             }
 
-            var read = LiveryArchive.Read(zip, catalog);
+            var read = LiveryArchive.Read(zip);
             packages.AddRange(read.Packages);
             failures.AddRange(read.Errors);
 
@@ -178,7 +178,7 @@ internal static class LiveryCommand
         }
 
         Console.WriteLine($"完成：成功 {ok} / {packages.Count}，读取失败 {failures.Count}");
-        return ok == packages.Count && failures.Count == 0 ? 0 : 0;
+        return ok == packages.Count && failures.Count == 0 ? 0 : 1;
     }
 
     public static int Thumb(string[] args)

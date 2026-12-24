@@ -9,10 +9,17 @@ namespace FH6Manager.App;
 public partial class ImportPreviewWindow : Window
 {
     private readonly List<ImportPreviewItem> _items;
+    private readonly CancellationTokenSource _thumbCts = new();
 
     public ImportPreviewWindow(IReadOnlyList<LiveryPackage> packages, IReadOnlyList<string> errors, CarCatalog catalog)
     {
         InitializeComponent();
+
+        Closed += (_, _) =>
+        {
+            _thumbCts.Cancel();
+            _thumbCts.Dispose();
+        };
 
         _items = packages.Select(p =>
         {
@@ -38,11 +45,15 @@ public partial class ImportPreviewWindow : Window
 
         Loaded += async (_, _) =>
         {
+            var token = _thumbCts.Token;
             foreach (var item in _items)
             {
+                if (token.IsCancellationRequested) break;
                 var bytes = item.Package.ThumbnailBytes;
                 if (bytes is null) continue;
-                item.Image = await Task.Run(() => ThumbnailLoader.LoadBytes(bytes, 320));
+                var image = await Task.Run(() => ThumbnailLoader.LoadBytes(bytes, 320));
+                if (token.IsCancellationRequested) break;
+                item.Image = image;
             }
         };
     }

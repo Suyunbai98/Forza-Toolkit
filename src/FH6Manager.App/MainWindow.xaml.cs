@@ -14,6 +14,7 @@ public partial class MainWindow : Window
     private readonly IDialogService _dialogs = new DialogService();
     private readonly ILiveryWorkflow _livery;
     private readonly CarTableWorkflow _carTable;
+    private bool _isTransferring;
 
     public MainWindow()
     {
@@ -78,27 +79,45 @@ public partial class MainWindow : Window
 
     private async void OnImportClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.SelectedProfile is not { } profile)
+        if (_isTransferring) return;
+        _isTransferring = true;
+        try
         {
-            _dialogs.Info(this, "没有可用的存档配置。", "导入");
-            return;
+            if (_viewModel.SelectedProfile is not { } profile)
+            {
+                _dialogs.Info(this, "没有可用的存档配置。", "导入");
+                return;
+            }
+
+            var report = await _livery.ImportAsync(this, profile);
+            if (report is null) return;
+
+            _viewModel.Status = $"导入完成：成功 {report.Succeeded} / {report.Total}";
+            await _viewModel.RefreshAsync();
         }
-
-        var report = await _livery.ImportAsync(this, profile);
-        if (report is null) return;
-
-        _viewModel.Status = $"导入完成：成功 {report.Succeeded} / {report.Total}";
-        await _viewModel.RefreshAsync();
+        finally
+        {
+            _isTransferring = false;
+        }
     }
 
     private async void OnBatchExportClick(object sender, RoutedEventArgs e)
     {
-        var selected = Cards.SelectedItems.OfType<LiveryCard>().Select(c => c.Item).ToList();
-        if (selected.Count == 0 && _viewModel.Selected?.Item is { } single)
-            selected.Add(single);
+        if (_isTransferring) return;
+        _isTransferring = true;
+        try
+        {
+            var selected = Cards.SelectedItems.OfType<LiveryCard>().Select(c => c.Item).ToList();
+            if (selected.Count == 0 && _viewModel.Selected?.Item is { } single)
+                selected.Add(single);
 
-        var status = await _livery.ExportManyAsync(this, selected);
-        if (status is not null) _viewModel.Status = status;
+            var status = await _livery.ExportManyAsync(this, selected);
+            if (status is not null) _viewModel.Status = status;
+        }
+        finally
+        {
+            _isTransferring = false;
+        }
     }
 
     private void OnViewLargeClick(object sender, RoutedEventArgs e)
@@ -123,10 +142,19 @@ public partial class MainWindow : Window
 
     private async void OnExportClick(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.Selected is not { } card) return;
+        if (_isTransferring) return;
+        _isTransferring = true;
+        try
+        {
+            if (_viewModel.Selected is not { } card) return;
 
-        var status = await _livery.ExportOneAsync(this, card.Item);
-        if (status is not null) _viewModel.Status = status;
+            var status = await _livery.ExportOneAsync(this, card.Item);
+            if (status is not null) _viewModel.Status = status;
+        }
+        finally
+        {
+            _isTransferring = false;
+        }
     }
 
     private void OnCopyNameClick(object sender, RoutedEventArgs e)

@@ -30,13 +30,13 @@ public sealed class LiveryWorkflow : ILiveryWorkflow
 
         var (packages, errors, catalog) = await Task.Run(() =>
         {
-            var catalog = CarCatalog.LoadDefault();
+            var catalog = CarCatalog.LoadDefault(profile.Location.Game);
             var packages = new List<LiveryPackage>();
             var errors = new List<string>();
 
             foreach (var file in files)
             {
-                var read = LiveryArchive.Read(file, catalog);
+                var read = LiveryArchive.Read(file);
                 packages.AddRange(read.Packages);
                 errors.AddRange(read.Errors);
             }

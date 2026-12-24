@@ -337,6 +337,40 @@ public sealed class LiveryImportTests : IDisposable
     }
 
     [Fact]
+    public void ImportRefusesWhileGameRunningAndAllowsExplicitBypass()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+        var root = Path.Combine(_root, "save");
+
+        var error = Assert.Throws<InvalidOperationException>(
+            () => LiveryArchive.Import(package, Location(root), gameRunningProbe: () => true));
+        Assert.Contains("游戏正在运行", error.Message);
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+
+        var result = LiveryArchive.Import(package, Location(root), allowWhileGameRunning: true,
+            gameRunningProbe: () => true);
+        Assert.Equal(3, result.FilesWritten);
+        Assert.True(File.Exists(Path.Combine(root, name, "C_livery")));
+    }
+
+    [Fact]
+    public void ImportRechecksGameRunningBeforeReplaceAndCleansStaging()
+    {
+        var name = "Livery_0123_20260102030405";
+        var package = LiveryArchive.Read(BuildZip(name, 123)).Packages.Single();
+        var root = Path.Combine(_root, "save");
+        var calls = 0;
+
+        Assert.Throws<InvalidOperationException>(
+            () => LiveryArchive.Import(package, Location(root), gameRunningProbe: () => ++calls >= 2));
+
+        Assert.Equal(2, calls);
+        Assert.False(Directory.Exists(Path.Combine(root, name)));
+        Assert.Empty(Directory.GetDirectories(root, "*" + LiveryArchive.ImportSuffix + "*"));
+    }
+
+    [Fact]
     public void ImportAcceptsContainersRootWithTrailingSeparator()
     {
         var name = "Livery_0123_20260102030405";

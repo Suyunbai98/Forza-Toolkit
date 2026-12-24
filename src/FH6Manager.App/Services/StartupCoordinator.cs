@@ -180,7 +180,7 @@ public sealed class StartupCoordinator
     private async Task ShowImportScreenshotAsync(string zip, string png)
     {
         var catalog = CarCatalog.LoadDefault();
-        var read = LiveryArchive.Read(zip, catalog);
+        var read = LiveryArchive.Read(zip);
         var window = new ImportPreviewWindow(read.Packages, read.Errors, catalog) { Owner = _window };
         window.Show();
         await Task.Delay(900);

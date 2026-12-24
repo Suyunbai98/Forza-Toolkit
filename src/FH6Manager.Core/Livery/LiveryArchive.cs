@@ -78,7 +78,7 @@ public static partial class LiveryArchive
 
     /// <summary>只读取、不写入；每个读入内存的条目与累计大小受上限约束。</summary>
     public static LiveryReadResult Read(
-        string archivePath, CarCatalog? catalog = null, LiveryArchiveLimits? limits = null)
+        string archivePath, LiveryArchiveLimits? limits = null)
     {
         limits ??= LiveryArchiveLimits.Default;
         long totalBytes = 0;
@@ -210,7 +210,9 @@ public static partial class LiveryArchive
             .OrderByDescending(n => n.Contains("bigThumb", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
 
-        blobs.TryGetValue(folder + "/" + thumbRelative, out var thumb);
+        byte[]? thumb = null;
+        if (thumbRelative is not null)
+            blobs.TryGetValue(folder + "/" + thumbRelative, out thumb);
 
         LiveryLibrary.TryParseName(folder, out var containerCarId, out _);
 
@@ -239,9 +241,15 @@ public static partial class LiveryArchive
         LiveryPackage package,
         SaveLocation location,
         bool overwrite = true,
-        LiveryArchiveLimits? limits = null)
+        LiveryArchiveLimits? limits = null,
+        bool allowWhileGameRunning = false,
+        Func<bool>? gameRunningProbe = null)
     {
         limits ??= LiveryArchiveLimits.Default;
+
+        // 与 BackupService.Restore 对齐：入口先实时复核游戏状态，防止批量导入中途启动游戏。
+        if (!allowWhileGameRunning && (gameRunningProbe ?? SaveLocator.IsGameRunning)())
+            throw new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
 
         if (!FolderPattern().IsMatch(package.FolderName))
             throw new FormatException("涂装目录名不符合 Livery_四位数编号_时间戳");
@@ -321,6 +329,10 @@ public static partial class LiveryArchive
             var doc = LiveryCodec.Parse(envelope!.Payload);
             if (doc.Header.CarOrdinal != package.CarId)
                 throw new InvalidDataException("导入后车号与预览不一致");
+
+            // 写盘前再次复核：解压耗时期间用户可能已启动游戏。
+            if (!allowWhileGameRunning && (gameRunningProbe ?? SaveLocator.IsGameRunning)())
+                throw new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
 
             ReplaceDirectory(temp, target, existed);
 
