@@ -37,6 +37,9 @@ public sealed class F1ClassicRenderer : IHudRenderer
     private bool _hasStaticLayer;
     private (float Opacity, bool Mph, float Sx, float Sy) _staticKey;
 
+    private SKImage? _overlayLayer;
+    private (float Sx, float Sy) _overlayKey;
+
     private readonly SKPaint _arc = new()
     {
         IsAntialias = true,
@@ -65,6 +68,8 @@ public sealed class F1ClassicRenderer : IHudRenderer
     {
         _staticLayer?.Dispose();
         _staticLayer = null;
+        _overlayLayer?.Dispose();
+        _overlayLayer = null;
         _arc.Dispose();
         _fill.Dispose();
         _text.Dispose();
@@ -101,7 +106,7 @@ public sealed class F1ClassicRenderer : IHudRenderer
         var brakeZoneStart = StartAngle + SweepAngle * ThrottleZoneRatio + ZoneGapDegrees / 2f;
         var brakeZoneSweep = SweepAngle * BrakeZoneRatio - ZoneGapDegrees / 2f;
 
-        // 静态图层：底板圆盘 + 内外圆弧轨道 + THROTTLE/BRAKE 弧形文字 + RPM 标签。
+        // 静态图层：底板圆盘 + 内外圆弧轨道 + RPM 标签。
         EnsureStaticLayer(canvas, backdropOpacity, mph, throttleZoneStart, throttleZoneSweep,
             brakeZoneStart, brakeZoneSweep);
         if (_staticLayer is not null)
@@ -121,6 +126,11 @@ public sealed class F1ClassicRenderer : IHudRenderer
             DrawRing(canvas, ThrottleRadius, 24f,
                 brakeZoneStart + brakeZoneSweep - brakeFill, brakeFill, Red);
         }
+
+        // 文字浮层必须画在绿/红进度弧之后：恢复「文字在弧线之上」的原始图层顺序。
+        EnsureOverlayLayer(canvas, throttleZoneStart, throttleZoneSweep, brakeZoneStart, brakeZoneSweep);
+        if (_overlayLayer is not null)
+            canvas.DrawImage(_overlayLayer, new SKRect(0, 0, DesignWidth, DesignHeight));
 
         // 中央数据
         DrawCentered(canvas, MathF.Round(frame.SpeedKmh).ToString("0"), speedFont, CenterX, 238, Text);
@@ -166,15 +176,38 @@ public sealed class F1ClassicRenderer : IHudRenderer
         DrawRing(c, SpeedRadius, 30f, StartAngle, SweepAngle, Track);
         DrawRing(c, ThrottleRadius, 24f, throttleZoneStart, throttleZoneSweep, Track);
         DrawRing(c, ThrottleRadius, 24f, brakeZoneStart, brakeZoneSweep, Track);
-        DrawCurvedText(c, ThrottleChars, ThrottleRadius,
-            throttleZoneStart + throttleZoneSweep * 0.5f, _arcLabelFont, Text);
-        DrawCurvedText(c, BrakeChars, ThrottleRadius,
-            brakeZoneStart + brakeZoneSweep * 0.5f, _arcLabelFont, Text);
         DrawCentered(c, "RPM", _smallFont, CenterX, 346, Muted);
 
         _staticLayer = surface.Snapshot();
         _staticKey = key;
         _hasStaticLayer = true;
+    }
+
+    /// <summary>弧形文字单独作为叠加层缓存：仅随物理缩放失效，画在进度弧之后保持原图层顺序。</summary>
+    private void EnsureOverlayLayer(SKCanvas canvas,
+        float throttleZoneStart, float throttleZoneSweep, float brakeZoneStart, float brakeZoneSweep)
+    {
+        var matrix = canvas.TotalMatrix;
+        var sx = matrix.ScaleX;
+        var sy = matrix.ScaleY;
+        var key = (sx, sy);
+        if (_overlayLayer is not null && _overlayKey == key) return;
+
+        _overlayLayer?.Dispose();
+        var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
+        var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
+        using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        var c = surface.Canvas;
+        c.Clear(SKColors.Transparent);
+        c.Scale(sx, sy);
+
+        DrawCurvedText(c, ThrottleChars, ThrottleRadius,
+            throttleZoneStart + throttleZoneSweep * 0.5f, _arcLabelFont, Text);
+        DrawCurvedText(c, BrakeChars, ThrottleRadius,
+            brakeZoneStart + brakeZoneSweep * 0.5f, _arcLabelFont, Text);
+
+        _overlayLayer = surface.Snapshot();
+        _overlayKey = key;
     }
 
     private void DrawRing(SKCanvas canvas, float radius, float thickness, float start, float sweep, SKColor color)

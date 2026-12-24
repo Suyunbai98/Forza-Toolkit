@@ -30,8 +30,9 @@ public sealed class HudFrameRenderer : IDisposable
         var backdrop = (float)settings.BackdropOpacity;
         var design = preset.DesignSize;
 
-        var writeable = _mainSurface.Render(window, design.Width, design.Height, settings.ClampedScale,
-            canvas => preset.Renderer.Render(canvas, localFrame, backdrop));
+        var state = (Frame: localFrame, Preset: preset, Backdrop: backdrop);
+        var writeable = _mainSurface.Render(window, design.Width, design.Height, settings.ClampedScale, in state,
+            static (canvas, s) => s.Preset.Renderer.Render(canvas, s.Frame, s.Backdrop));
         window.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -46,10 +47,12 @@ public sealed class HudFrameRenderer : IDisposable
         var trailSeconds = settings.ClampedTrailSeconds;
         var backdrop = (float)settings.ClampedBackdrop;
 
+        var state = (Renderer: _gForceRenderer, Frame: localFrame, Color: color,
+            TrailEnabled: trailEnabled, TrailSeconds: trailSeconds, Backdrop: backdrop);
         var writeable = _gForceSurface.Render(window, GForceRenderer.DesignWidth, GForceRenderer.DesignHeight,
-            settings.ClampedScale,
-            canvas => _gForceRenderer.Render(canvas, localFrame.Lateral, localFrame.Longitudinal,
-                localFrame.CurrentG, localFrame.MaxG, color, trailEnabled, trailSeconds, backdrop));
+            settings.ClampedScale, in state,
+            static (canvas, s) => s.Renderer.Render(canvas, s.Frame.Lateral, s.Frame.Longitudinal,
+                s.Frame.CurrentG, s.Frame.MaxG, s.Color, s.TrailEnabled, s.TrailSeconds, s.Backdrop));
         window.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -61,12 +64,13 @@ public sealed class HudFrameRenderer : IDisposable
         var localFrame = frame;
         var backdrop = (float)settings.ClampedBackdrop;
 
+        var state = (Renderer: _tireRenderer, Frame: localFrame, Backdrop: backdrop);
         var writeable = _tireSurface.Render(window, TireInfoRenderer.DesignWidth, TireInfoRenderer.DesignHeight,
-            settings.ClampedScale,
-            canvas => _tireRenderer.Render(canvas, localFrame.FrontLeft, localFrame.FrontRight,
-                localFrame.RearLeft, localFrame.RearRight,
-                localFrame.SlipFrontLeft, localFrame.SlipFrontRight, localFrame.SlipRearLeft, localFrame.SlipRearRight,
-                localFrame.Unit, backdrop));
+            settings.ClampedScale, in state,
+            static (canvas, s) => s.Renderer.Render(canvas, s.Frame.FrontLeft, s.Frame.FrontRight,
+                s.Frame.RearLeft, s.Frame.RearRight,
+                s.Frame.SlipFrontLeft, s.Frame.SlipFrontRight, s.Frame.SlipRearLeft, s.Frame.SlipRearRight,
+                s.Frame.Unit, s.Backdrop));
         window.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
@@ -78,10 +82,11 @@ public sealed class HudFrameRenderer : IDisposable
         var localFrame = frame;
         var backdrop = (float)settings.ClampedBackdrop;
 
+        var state = (Renderer: _suspensionRenderer, Frame: localFrame, Backdrop: backdrop);
         var writeable = _suspensionSurface.Render(window, SuspensionRenderer.DesignWidth, SuspensionRenderer.DesignHeight,
-            settings.ClampedScale,
-            canvas => _suspensionRenderer.Render(canvas, localFrame.FrontLeft, localFrame.FrontRight,
-                localFrame.RearLeft, localFrame.RearRight, backdrop));
+            settings.ClampedScale, in state,
+            static (canvas, s) => s.Renderer.Render(canvas, s.Frame.FrontLeft, s.Frame.FrontRight,
+                s.Frame.RearLeft, s.Frame.RearRight, s.Backdrop));
         window.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;

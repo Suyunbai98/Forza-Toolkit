@@ -66,6 +66,11 @@ public sealed class ThumbnailCacheTests
             Assert.Equal(64, repaired!.PixelWidth);
             Assert.True(new FileInfo(cachePath).Length > 20);
 
+            // 同一次运行内再次访问重建后的同一缓存路径：IgnoreImageCache 必须读到新文件。
+            var hotAfterRepair = ThumbnailLoader.Load(source, 64);
+            Assert.NotNull(hotAfterRepair);
+            Assert.Equal(64, hotAfterRepair!.PixelWidth);
+
             // 源文件修改（长度/修改时间变化）→ 键变化，缓存自动失效。
             File.SetLastWriteTimeUtc(source, DateTime.UtcNow.AddSeconds(10));
             Assert.NotEqual(key, ThumbnailCache.Key(source, 64));

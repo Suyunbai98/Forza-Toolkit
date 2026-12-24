@@ -35,6 +35,39 @@ public sealed class RendererCacheTests
     }
 
     [Fact]
+    public void F1CurvedLabelsStayAboveProgressArcs()
+    {
+        using var f1 = new F1ClassicRenderer();
+
+        SKBitmap RenderWith(float throttle, float brake)
+        {
+            var bmp = new SKBitmap(new SKImageInfo(520, 520, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(bmp);
+            f1.Render(canvas, Frame() with { Throttle = throttle, Brake = brake }, 0.5f);
+            return bmp;
+        }
+
+        using var idle = RenderWith(0f, 0f);
+        using var full = RenderWith(1f, 1f);
+        var textColor = SKColor.Parse("#F2F5FA");
+
+        // 满油门/满刹车时，THROTTLE/BRAKE 字形核心像素仍必须是文字色（而不是被绿/红弧覆盖）。
+        var checkedPixels = 0;
+        for (var y = 0; y < 520; y++)
+        for (var x = 0; x < 520; x++)
+        {
+            var dx = x - 260f;
+            var dy = y - 260f;
+            var r = MathF.Sqrt(dx * dx + dy * dy);
+            if (r < 165f || r > 200f || idle.GetPixel(x, y) != textColor) continue;
+            checkedPixels++;
+            Assert.Equal(textColor, full.GetPixel(x, y));
+        }
+
+        Assert.True(checkedPixels > 20, $"应检测到弧形文字核心像素，实际 {checkedPixels}");
+    }
+
+    [Fact]
     public void GForceStaticLayerAndTrailRenderRepeatedly()
     {
         using var g = new GForceRenderer();

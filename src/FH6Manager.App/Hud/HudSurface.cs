@@ -16,12 +16,13 @@ internal sealed class HudSurface : IDisposable
     private int _width;
     private int _height;
 
-    public WriteableBitmap Render(
+    public WriteableBitmap Render<TState>(
         Visual target,
         float designWidth,
         float designHeight,
         double scale,
-        Action<SKCanvas> draw)
+        in TState state,
+        Action<SKCanvas, TState> draw)
     {
         var dpi = VisualTreeHelper.GetDpi(target);
         var w = Math.Max(1, (int)Math.Round(designWidth * scale * dpi.DpiScaleX));
@@ -42,7 +43,7 @@ internal sealed class HudSurface : IDisposable
             var canvas = surface.Canvas;
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(w / designWidth, h / designHeight);
-            draw(canvas);
+            draw(canvas, state);
             _bitmap.AddDirtyRect(new Int32Rect(0, 0, w, h));
         }
         finally
