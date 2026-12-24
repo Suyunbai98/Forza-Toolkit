@@ -15,11 +15,14 @@ public sealed record LiveryPackageFile(string RelativePath, long Bytes);
 
 /// <summary>
 /// 一个涂装压缩包的只读预览信息。
-/// 压缩包只允许包含一个 Livery_四位数_时间戳 目录及其文件。
+/// EntryPrefix 是归档内定位路径（可含任意层外层目录），FolderName 是最终落地目录名；
+/// NestedArchiveChain 是从外层包到该涂装所在子包的条目路径链（外层包为空）。
 /// </summary>
 public sealed record LiveryPackage(
     string ArchivePath,
     string FolderName,
+    string EntryPrefix,
+    IReadOnlyList<string> NestedArchiveChain,
     string? Title,
     string? Author,
     string? Description,
@@ -33,6 +36,9 @@ public sealed record LiveryPackage(
 {
     public bool CarIdMismatch => CarId != ContainerCarId;
     public string DisplayTitle => string.IsNullOrWhiteSpace(Title) ? FolderName : Title!;
+    public string DisplaySource => NestedArchiveChain.Count == 0
+        ? Path.GetFileName(ArchivePath)
+        : $"{Path.GetFileName(ArchivePath)} → {string.Join(" → ", NestedArchiveChain)}";
 }
 
 public sealed record LiveryReadResult(IReadOnlyList<LiveryPackage> Packages, IReadOnlyList<string> Errors)
@@ -41,9 +47,15 @@ public sealed record LiveryReadResult(IReadOnlyList<LiveryPackage> Packages, IRe
 }
 
 public sealed record LiveryImportResult(string FolderName, string DirectoryPath, int FilesWritten, long Bytes);
+public sealed record LiveryImportFailure(string FolderName, string Message, Exception Error);
+public sealed record LiveryBatchImportResult(IReadOnlyList<LiveryImportResult> Imported, IReadOnlyList<LiveryImportFailure> Failed);
 
-/// <summary>涂装归档解压/预览的字节上限：单文件 32 MB、累计 128 MB。</summary>
-public sealed record LiveryArchiveLimits(long MaxEntryBytes = 32L * 1024 * 1024, long MaxTotalBytes = 128L * 1024 * 1024)
+/// <summary>涂装归档解压/预览的配额：单文件 32 MB、全局累计 256 MB、嵌套 3 层、最多 100 个子包。</summary>
+public sealed record LiveryArchiveLimits(
+    long MaxEntryBytes = 32L * 1024 * 1024,
+    long MaxTotalBytes = 256L * 1024 * 1024,
+    int MaxNestingDepth = 3,
+    int MaxNestedArchives = 100)
 {
     public static LiveryArchiveLimits Default { get; } = new();
 }
@@ -76,52 +88,92 @@ public static partial class LiveryArchive
     public static bool IsSupported(string path) =>
         SupportedExtensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
 
-    /// <summary>只读取、不写入；每个读入内存的条目与累计大小受上限约束。</summary>
-    public static LiveryReadResult Read(
-        string archivePath, LiveryArchiveLimits? limits = null)
+    private sealed class ReadContext(LiveryArchiveLimits limits)
+    {
+        public LiveryArchiveLimits Limits { get; } = limits;
+        public long TotalBytes { get; set; }
+        public int NestedArchiveCount { get; set; }
+    }
+
+    /// <summary>只读取、不写入；每个读入内存的条目与累计大小受上限约束，并支持多层外层目录与嵌套压缩包。</summary>
+    public static LiveryReadResult Read(string archivePath, LiveryArchiveLimits? limits = null)
     {
         limits ??= LiveryArchiveLimits.Default;
-        long totalBytes = 0;
         var packages = new List<LiveryPackage>();
         var errors = new List<string>();
         var fileName = Path.GetFileName(archivePath);
-
-        var filesByFolder = new Dictionary<string, List<LiveryPackageFile>>(StringComparer.OrdinalIgnoreCase);
-        var blobs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var ctx = new ReadContext(limits);
 
         try
         {
-            // ZIP 符号链接标记在中央目录 external attributes 里，SharpCompress 流式 Entry 不暴露；
-            // 预览阶段先扫一遍，与 Import 保持同样的拒绝标准。
-            RejectZipSymlinks(archivePath);
+            using var stream = File.OpenRead(archivePath);
+            packages = ReadStream(stream, archivePath, [], 0, ctx, errors);
+        }
+        catch (Exception ex)
+        {
+            errors.Add($"{fileName}: 无法打开压缩包（{ex.Message}）");
+            return new LiveryReadResult([], errors);
+        }
 
-            WithEntries(archivePath, reader =>
+        return new LiveryReadResult(packages, errors);
+    }
+
+    private static string DisplaySource(string archivePath, IReadOnlyList<string> chain) =>
+        chain.Count == 0
+            ? Path.GetFileName(archivePath)
+            : $"{Path.GetFileName(archivePath)} → {string.Join(" → ", chain)}";
+
+    /// <summary>递归读取一个归档流（可寻址）。子包异常由父层捕获并记录，不中断同级其它子包。</summary>
+    private static List<LiveryPackage> ReadStream(
+        Stream stream,
+        string archivePath,
+        IReadOnlyList<string> chain,
+        int depth,
+        ReadContext ctx,
+        List<string> errors)
+    {
+        var limits = ctx.Limits;
+        var display = DisplaySource(archivePath, chain);
+        var filesByPrefix = new Dictionary<string, List<LiveryPackageFile>>(StringComparer.OrdinalIgnoreCase);
+        var folderByPrefix = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var blobs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+        var childPackages = new List<LiveryPackage>();
+        var sawNestedCandidate = false;
+        var sawScattered = false;
+
+        // ZIP 符号链接标记在中央目录 external attributes 里，SharpCompress 流式 Entry 不暴露；
+        // 预览阶段先扫一遍，与 Import 保持同样的拒绝标准（对嵌套子包同样生效）。
+        RejectZipSymlinks(stream);
+
+        WithEntries(stream, reader =>
+        {
+            while (reader.MoveToNextEntry())
             {
-                while (reader.MoveToNextEntry())
+                var entry = reader.Entry;
+                if (entry.IsDirectory) continue;
+
+                if (IsSpecialEntry(entry))
+                    throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
+
+                // 全段路径安全校验先行（任何层都拒绝绝对路径、..、非法字符与保留名）。
+                if (!TryParseEntryParts(entry.Key, out var parts, out var pathError))
                 {
-                    var entry = reader.Entry;
-                    if (entry.IsDirectory) continue;
+                    if (pathError is not null)
+                        throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
+                    continue;
+                }
 
-                    // 预览阶段就拦截符号链接/特殊条目与非法路径，不再等到点击导入才报错。
-                    if (IsSpecialEntry(entry))
-                        throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
+                if (IsGarbageEntry(parts)) continue;
 
-                    var full = Normalize(entry.Key);
-                    var slash = full.IndexOf('/');
-                    if (slash <= 0) continue;
+                var folderIdx = FindLiveryFolderIndex(parts);
+                if (folderIdx >= 0)
+                {
+                    if (folderIdx == parts.Length - 1) continue;
 
-                    var folder = full[..slash];
-                    var relative = full[(slash + 1)..];
+                    var entryPrefix = string.Join('/', parts[..(folderIdx + 1)]);
+                    var folder = parts[folderIdx];
+                    var relative = string.Join('/', parts[(folderIdx + 1)..]);
                     if (relative.Length == 0) continue;
-
-                    if (!TryGetEntryPath(entry.Key, folder, out var checkedRelative, out var pathError))
-                    {
-                        if (pathError is not null)
-                            throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
-                        continue;
-                    }
-
-                    relative = checkedRelative;
 
                     var shouldRead =
                         relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
@@ -134,54 +186,106 @@ public static partial class LiveryArchive
                     var size = entry.Size;
                     if (shouldRead)
                     {
-                        // 与 Import 对齐：按动态剩余配额限流，极端文件在读取初期即被阻断。
-                        var remainingTotal = limits.MaxTotalBytes - totalBytes;
+                        var remainingTotal = limits.MaxTotalBytes - ctx.TotalBytes;
                         if (remainingTotal <= 0)
                             throw new InvalidDataException($"累计读取大小超过上限 {limits.MaxTotalBytes} 字节");
 
                         var data = BoundedStreamCopier.ReadAll(
                             reader.OpenEntryStream(), Math.Min(limits.MaxEntryBytes, remainingTotal), relative);
-                        totalBytes += data.Length;
+                        ctx.TotalBytes += data.Length;
 
-                        blobs[folder + "/" + relative] = data;
+                        blobs[entryPrefix + "/" + relative] = data;
                         if (size == 0) size = data.Length;
                     }
 
-                    if (!filesByFolder.TryGetValue(folder, out var list))
-                        filesByFolder[folder] = list = [];
+                    if (!filesByPrefix.TryGetValue(entryPrefix, out var list))
+                    {
+                        filesByPrefix[entryPrefix] = list = [];
+                        folderByPrefix[entryPrefix] = folder;
+                    }
+
                     list.Add(new LiveryPackageFile(relative, size));
+                    continue;
                 }
-            });
-        }
-        catch (Exception ex)
-        {
-            errors.Add($"{fileName}: 无法打开压缩包（{ex.Message}）");
-            return new LiveryReadResult([], errors);
-        }
 
-        if (filesByFolder.Count == 0)
-        {
-            errors.Add($"{fileName}: 压缩包里没有文件");
-            return new LiveryReadResult([], errors);
-        }
+                var entryKey = string.Join('/', parts);
+                if (parts.Length == 1 &&
+                    (parts[0].Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
+                     parts[0].Equals(HeaderName, StringComparison.OrdinalIgnoreCase)))
+                    sawScattered = true;
 
-        foreach (var (folder, files) in filesByFolder)
+                if (!IsSupported(entryKey)) continue;
+                sawNestedCandidate = true;
+
+                if (depth + 1 > limits.MaxNestingDepth)
+                {
+                    errors.Add($"{display} → {entryKey}: 压缩包嵌套层级超过上限（{limits.MaxNestingDepth} 层）");
+                    continue;
+                }
+
+                if (++ctx.NestedArchiveCount > limits.MaxNestedArchives)
+                {
+                    errors.Add($"{display} → {entryKey}: 嵌套压缩包数量超过上限（{limits.MaxNestedArchives} 个）");
+                    continue;
+                }
+
+                byte[] nestedBytes;
+                try
+                {
+                    var remaining = limits.MaxTotalBytes - ctx.TotalBytes;
+                    if (remaining <= 0)
+                        throw new InvalidDataException($"累计读取大小超过上限 {limits.MaxTotalBytes} 字节");
+
+                    nestedBytes = BoundedStreamCopier.ReadAll(
+                        reader.OpenEntryStream(), Math.Min(limits.MaxEntryBytes, remaining), entryKey);
+                    ctx.TotalBytes += nestedBytes.Length;
+                }
+                catch (Exception ex)
+                {
+                    errors.Add($"{display} → {entryKey}: 无法读取嵌套压缩包（{ex.Message}）");
+                    continue;
+                }
+
+                var childChain = chain.Append(entryKey).ToArray();
+                try
+                {
+                    using var nested = new MemoryStream(nestedBytes, writable: false);
+                    childPackages.AddRange(ReadStream(nested, archivePath, childChain, depth + 1, ctx, errors));
+                }
+                catch (Exception ex)
+                {
+                    // 单个子包损坏/加密/非法，仅记录一条错误，不中断同级其它子包。
+                    errors.Add($"{display} → {entryKey}: {ex.Message}");
+                }
+            }
+        });
+
+        var result = new List<LiveryPackage>(childPackages);
+        foreach (var (prefix, files) in filesByPrefix)
         {
             try
             {
-                packages.Add(BuildPackage(archivePath, folder, files, blobs));
+                result.Add(BuildPackage(archivePath, prefix, folderByPrefix[prefix], chain, files, blobs));
             }
             catch (Exception ex)
             {
-                errors.Add($"{fileName}/{folder}: {ex.Message}");
+                errors.Add($"{display}/{prefix}: {ex.Message}");
             }
         }
 
-        return new LiveryReadResult(packages, errors);
+        if (filesByPrefix.Count == 0 && childPackages.Count == 0 && !sawNestedCandidate)
+        {
+            errors.Add(sawScattered
+                ? $"{display}: 压缩包内为散落涂装文件，缺少 Livery_四位数编号_时间戳 父目录"
+                : $"{display}: 压缩包里没有文件");
+        }
+
+        return result;
     }
 
     private static LiveryPackage BuildPackage(
-        string archivePath, string folder, List<LiveryPackageFile> files, Dictionary<string, byte[]> blobs)
+        string archivePath, string entryPrefix, string folder, IReadOnlyList<string> chain,
+        List<LiveryPackageFile> files, Dictionary<string, byte[]> blobs)
     {
         if (!FolderPattern().IsMatch(folder))
             throw new FormatException("目录名不符合 Livery_四位数编号_时间戳");
@@ -191,7 +295,7 @@ public static partial class LiveryArchive
         if (!files.Any(f => f.RelativePath.Equals(HeaderName, StringComparison.OrdinalIgnoreCase)))
             throw new FormatException("缺少 header");
 
-        if (!blobs.TryGetValue(folder + "/" + PayloadName, out var payloadBytes))
+        if (!blobs.TryGetValue(entryPrefix + "/" + PayloadName, out var payloadBytes))
             throw new FormatException("无法读取 C_livery");
 
         if (!LiveryCodec.TryDecodeEnvelope(payloadBytes, out var envelope, out var decodeError) || envelope is null)
@@ -200,7 +304,7 @@ public static partial class LiveryArchive
         var doc = LiveryCodec.Parse(envelope.Payload);
         var carId = doc.Header.CarOrdinal ?? throw new FormatException("涂装文件内没有车号");
 
-        blobs.TryGetValue(folder + "/" + HeaderName, out var headerBytes);
+        blobs.TryGetValue(entryPrefix + "/" + HeaderName, out var headerBytes);
         var header = headerBytes is null ? null : SaveHeader.Parse(headerBytes);
 
         var thumbRelative = files
@@ -212,12 +316,12 @@ public static partial class LiveryArchive
 
         byte[]? thumb = null;
         if (thumbRelative is not null)
-            blobs.TryGetValue(folder + "/" + thumbRelative, out thumb);
+            blobs.TryGetValue(entryPrefix + "/" + thumbRelative, out thumb);
 
         LiveryLibrary.TryParseName(folder, out var containerCarId, out _);
 
         return new LiveryPackage(
-            archivePath, folder,
+            archivePath, folder, entryPrefix, chain,
             header?.DisplayName, header?.Author, header?.Description,
             carId, containerCarId, header?.CreatedAt,
             envelope.UncompressedLength,
@@ -232,6 +336,34 @@ public static partial class LiveryArchive
     /// <summary>异常退出残留的临时目录/已过期备份，超过这个时间才由清理策略回收。</summary>
     private static readonly TimeSpan StaleArtifactAge = TimeSpan.FromHours(1);
 
+    private sealed class ImportRequest
+    {
+        public required LiveryPackage Package;
+        public required string TempDirectory;
+        public required string TargetDirectory;
+        public required bool TargetExisted;
+        public int FilesWritten;
+        public long BytesWritten;
+    }
+
+    private sealed class ArchiveNode
+    {
+        public List<ImportRequest> Requests { get; } = [];
+        public Dictionary<string, ArchiveNode> Children { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private sealed class ImportContext
+    {
+        public required LiveryArchiveLimits Limits;
+        public required Func<bool> GameRunningProbe;
+        public required bool AllowWhileGameRunning;
+        public required List<LiveryImportResult> Imported;
+        public required List<LiveryImportFailure> Failed;
+        public HashSet<ImportRequest> FailedRequests { get; } = new();
+        public HashSet<ImportRequest> Succeeded { get; } = new();
+        public long NestedArchiveBytes;
+    }
+
     /// <summary>
     /// 导入到存档目录：先解压到临时目录并逐文件校验，再用可回滚的方式替换正式目录。
     /// 旧目录先改名为同级备份，新目录就位成功后才删除备份；新目录移动失败时把旧目录移回。
@@ -245,104 +377,263 @@ public static partial class LiveryArchive
         bool allowWhileGameRunning = false,
         Func<bool>? gameRunningProbe = null)
     {
+        var batch = ImportMany([package], location, overwrite, limits, allowWhileGameRunning, gameRunningProbe);
+        if (batch.Failed.Count > 0)
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(batch.Failed[0].Error).Throw();
+
+        return batch.Imported[0];
+    }
+
+    /// <summary>
+    /// 批量导入：按 (ArchivePath, NestedArchiveChain) 分组，每个外层/内层归档只打开并顺序扫描一遍，
+    /// 命中各 EntryPrefix 的条目分流写入自己的临时目录；单个涂装失败只清理自己的临时目录并记录失败项。
+    /// </summary>
+    public static LiveryBatchImportResult ImportMany(
+        IReadOnlyList<LiveryPackage> packages,
+        SaveLocation location,
+        bool overwrite = true,
+        LiveryArchiveLimits? limits = null,
+        bool allowWhileGameRunning = false,
+        Func<bool>? gameRunningProbe = null)
+    {
         limits ??= LiveryArchiveLimits.Default;
+        var ctx = new ImportContext
+        {
+            Limits = limits,
+            GameRunningProbe = gameRunningProbe ?? SaveLocator.IsGameRunning,
+            AllowWhileGameRunning = allowWhileGameRunning,
+            Imported = [],
+            Failed = [],
+        };
+        if (packages.Count == 0) return new LiveryBatchImportResult(ctx.Imported, ctx.Failed);
 
-        // 与 BackupService.Restore 对齐：入口先实时复核游戏状态，防止批量导入中途启动游戏。
-        if (!allowWhileGameRunning && (gameRunningProbe ?? SaveLocator.IsGameRunning)())
-            throw new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
-
-        if (!FolderPattern().IsMatch(package.FolderName))
-            throw new FormatException("涂装目录名不符合 Livery_四位数编号_时间戳");
+        // 入口统一复核游戏运行状态；写盘前对每个涂装还会再次复核。
+        if (!allowWhileGameRunning && ctx.GameRunningProbe())
+        {
+            foreach (var package in packages)
+            {
+                var ex = new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
+                ctx.Failed.Add(new LiveryImportFailure(package.FolderName, ex.Message, ex));
+            }
+            return new LiveryBatchImportResult(ctx.Imported, ctx.Failed);
+        }
 
         var root = Path.GetFullPath(location.ContainersRoot);
-
-        // 复用统一的路径包含判断：正确处理 ContainersRoot 末尾自带分隔符（避免拼出双斜杠误拒）。
-        var target = ResolveUnder(root, package.FolderName);
-
-        if (File.Exists(target))
-            throw new InvalidOperationException("目标位置已存在同名文件");
-
-        var existed = Directory.Exists(target);
-        if (existed && !overwrite) throw new InvalidOperationException("目标涂装已存在");
-
-        // zip 的符号链接用 Unix mode 标记在 external attributes 里，先按 zip 中央目录扫一遍；
-        // tar/7z/rar 的链接由提取循环里的 LinkTarget / Mode 检查兜底。
-        RejectZipSymlinks(package.ArchivePath);
-
-        // 清理上次异常退出留下的同目录临时目录；超过 1 小时才动，避免影响并发导入。
         CleanupStaleArtifacts(root);
 
-        var temp = target + ImportSuffix + Guid.NewGuid().ToString("N")[..6];
+        var roots = new Dictionary<string, ArchiveNode>(StringComparer.OrdinalIgnoreCase);
+        var seenTargets = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenEntries = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var allRequests = new List<ImportRequest>();
 
-        try
+        foreach (var package in packages)
         {
-            Directory.CreateDirectory(temp);
-            long bytes = 0;
-            long totalBytes = 0;
-            var count = 0;
-
-            WithEntries(package.ArchivePath, reader =>
+            try
             {
-                while (reader.MoveToNextEntry())
+                if (!FolderPattern().IsMatch(package.FolderName))
+                    throw new FormatException("涂装目录名不符合 Livery_四位数编号_时间戳");
+
+                var target = ResolveUnder(root, package.FolderName);
+                if (File.Exists(target))
+                    throw new InvalidOperationException("目标位置已存在同名文件");
+
+                var existed = Directory.Exists(target);
+                if (existed && !overwrite) throw new InvalidOperationException("目标涂装已存在");
+
+                if (!seenTargets.Add(target))
+                    throw new InvalidOperationException("同批次存在重复涂装目录：" + package.FolderName);
+
+                var entryPrefix = Normalize(package.EntryPrefix).Trim('/');
+                if (!seenEntries.Add(entryPrefix))
+                    throw new InvalidOperationException("同批次存在重复涂装条目：" + package.EntryPrefix);
+
+                var temp = target + ImportSuffix + Guid.NewGuid().ToString("N")[..6];
+                Directory.CreateDirectory(temp);
+
+                var request = new ImportRequest
                 {
-                    var entry = reader.Entry;
-                    if (entry.IsDirectory) continue;
+                    Package = package,
+                    TempDirectory = temp,
+                    TargetDirectory = target,
+                    TargetExisted = existed,
+                };
+                allRequests.Add(request);
 
-                    if (IsSpecialEntry(entry))
-                        throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
-
-                    if (!TryGetEntryPath(entry.Key, package.FolderName, out var relative, out var pathError))
-                    {
-                        if (pathError is not null)
-                            throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
-                        continue;
-                    }
-
-                    var destination = ResolveUnder(temp, relative);
-
-                    Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
-
-                    var remainingTotal = limits.MaxTotalBytes - totalBytes;
-                    if (remainingTotal <= 0)
-                        throw new InvalidDataException($"累计解压大小超过上限 {limits.MaxTotalBytes} 字节");
-
-                    using (var input = reader.OpenEntryStream())
-                    using (var output = File.Create(destination))
-                    {
-                        var written = BoundedStreamCopier.Copy(
-                            input, output, Math.Min(limits.MaxEntryBytes, remainingTotal), relative);
-                        totalBytes += written;
-                        bytes += written;
-                    }
-
-                    count++;
+                var outer = Path.GetFullPath(package.ArchivePath);
+                if (!roots.TryGetValue(outer, out var node)) roots[outer] = node = new ArchiveNode();
+                foreach (var chainEntry in package.NestedArchiveChain)
+                {
+                    var key = Normalize(chainEntry);
+                    if (!node.Children.TryGetValue(key, out var child)) node.Children[key] = child = new ArchiveNode();
+                    node = child;
                 }
-            });
 
-            // 完整解压校验：清单里的每个文件都必须存在且大小一致，然后才允许碰正式目录。
-            VerifyExtracted(temp, package.Files);
-
-            var payloadPath = Path.Combine(temp, PayloadName);
-            if (!File.Exists(payloadPath)) throw new InvalidDataException("压缩包缺少 C_livery");
-            if (!LiveryCodec.TryDecodeEnvelope(File.ReadAllBytes(payloadPath), out var envelope, out var decodeError))
-                throw new InvalidDataException("C_livery 校验失败：" + decodeError);
-            var doc = LiveryCodec.Parse(envelope!.Payload);
-            if (doc.Header.CarOrdinal != package.CarId)
-                throw new InvalidDataException("导入后车号与预览不一致");
-
-            // 写盘前再次复核：解压耗时期间用户可能已启动游戏。
-            if (!allowWhileGameRunning && (gameRunningProbe ?? SaveLocator.IsGameRunning)())
-                throw new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
-
-            ReplaceDirectory(temp, target, existed);
-
-            return new LiveryImportResult(package.FolderName, target, count, bytes);
+                node.Requests.Add(request);
+            }
+            catch (Exception ex)
+            {
+                ctx.Failed.Add(new LiveryImportFailure(package.FolderName, ex.Message, ex));
+            }
         }
-        catch
+
+        foreach (var (archivePath, node) in roots)
         {
-            TryDeleteDirectory(temp);
-            throw;
+            try
+            {
+                using var stream = File.OpenRead(archivePath);
+                ExtractNode(stream, archivePath, node, ctx);
+            }
+            catch (Exception ex)
+            {
+                FailNode(node, ex, ctx);
+            }
         }
+
+        // 兜底：任何未成功完成的请求都清理临时目录并记录失败。
+        foreach (var request in allRequests)
+        {
+            if (!ctx.Succeeded.Contains(request) && !ctx.FailedRequests.Contains(request))
+                FailRequest(request, new InvalidOperationException("导入未完成"), ctx);
+        }
+
+        return new LiveryBatchImportResult(ctx.Imported, ctx.Failed);
+    }
+
+    private static void ExtractNode(Stream stream, string archivePath, ArchiveNode node, ImportContext ctx)
+    {
+        RejectZipSymlinks(stream);
+
+        var byPrefix = new Dictionary<string, ImportRequest>(StringComparer.OrdinalIgnoreCase);
+        foreach (var request in node.Requests)
+        {
+            if (ctx.FailedRequests.Contains(request)) continue;
+            byPrefix[Normalize(request.Package.EntryPrefix).Trim('/')] = request;
+        }
+
+        WithEntries(stream, reader =>
+        {
+            while (reader.MoveToNextEntry())
+            {
+                var entry = reader.Entry;
+                if (entry.IsDirectory) continue;
+
+                if (IsSpecialEntry(entry))
+                    throw new InvalidDataException("压缩包包含符号链接或特殊条目：" + entry.Key);
+
+                if (!TryParseEntryParts(entry.Key, out var parts, out var pathError))
+                {
+                    if (pathError is not null)
+                        throw new InvalidDataException($"压缩包包含非法路径条目（{pathError}）：{entry.Key}");
+                    continue;
+                }
+
+                if (IsGarbageEntry(parts)) continue;
+
+                var folderIdx = FindLiveryFolderIndex(parts);
+                if (folderIdx >= 0)
+                {
+                    if (folderIdx == parts.Length - 1) continue;
+
+                    var prefix = string.Join('/', parts[..(folderIdx + 1)]);
+                    if (!byPrefix.TryGetValue(prefix, out var request) || ctx.FailedRequests.Contains(request)) continue;
+
+                    var relative = string.Join('/', parts[(folderIdx + 1)..]);
+                    if (relative.Length == 0) continue;
+
+                    try
+                    {
+                        var destination = ResolveUnder(request.TempDirectory, relative);
+                        Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
+
+                        var remainingTotal = ctx.Limits.MaxTotalBytes - request.BytesWritten;
+                        if (remainingTotal <= 0)
+                            throw new InvalidDataException($"累计解压大小超过上限 {ctx.Limits.MaxTotalBytes} 字节");
+
+                        using (var input = reader.OpenEntryStream())
+                        using (var output = File.Create(destination))
+                        {
+                            var written = BoundedStreamCopier.Copy(
+                                input, output, Math.Min(ctx.Limits.MaxEntryBytes, remainingTotal), relative);
+                            request.BytesWritten += written;
+                            request.FilesWritten++;
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        FailRequest(request, ex, ctx);
+                    }
+
+                    continue;
+                }
+
+                var entryKey = string.Join('/', parts);
+                if (!IsSupported(entryKey)) continue;
+                if (!node.Children.TryGetValue(entryKey, out var childNode)) continue;
+
+                try
+                {
+                    var remaining = ctx.Limits.MaxTotalBytes - ctx.NestedArchiveBytes;
+                    if (remaining <= 0)
+                        throw new InvalidDataException($"累计读取大小超过上限 {ctx.Limits.MaxTotalBytes} 字节");
+
+                    byte[] nestedBytes;
+                    using (var input = reader.OpenEntryStream())
+                        nestedBytes = BoundedStreamCopier.ReadAll(input, Math.Min(ctx.Limits.MaxEntryBytes, remaining), entryKey);
+                    ctx.NestedArchiveBytes += nestedBytes.Length;
+
+                    using var nested = new MemoryStream(nestedBytes, writable: false);
+                    ExtractNode(nested, archivePath, childNode, ctx);
+                }
+                catch (Exception ex)
+                {
+                    FailNode(childNode, ex, ctx);
+                }
+            }
+        });
+
+        // 本层请求的所有条目扫描结束：逐个验证临时目录、复核车号与游戏状态，再原子替换正式目录。
+        foreach (var request in node.Requests)
+        {
+            if (ctx.FailedRequests.Contains(request)) continue;
+
+            try
+            {
+                VerifyExtracted(request.TempDirectory, request.Package.Files);
+
+                var payloadPath = Path.Combine(request.TempDirectory, PayloadName);
+                if (!File.Exists(payloadPath)) throw new InvalidDataException("压缩包缺少 C_livery");
+                if (!LiveryCodec.TryDecodeEnvelope(File.ReadAllBytes(payloadPath), out var envelope, out var decodeError))
+                    throw new InvalidDataException("C_livery 校验失败：" + decodeError);
+                var doc = LiveryCodec.Parse(envelope!.Payload);
+                if (doc.Header.CarOrdinal != request.Package.CarId)
+                    throw new InvalidDataException("导入后车号与预览不一致");
+
+                if (!ctx.AllowWhileGameRunning && ctx.GameRunningProbe())
+                    throw new InvalidOperationException("游戏正在运行，请先退出游戏再导入涂装。");
+
+                ReplaceDirectory(request.TempDirectory, request.TargetDirectory, request.TargetExisted);
+                ctx.Imported.Add(new LiveryImportResult(
+                    request.Package.FolderName, request.TargetDirectory, request.FilesWritten, request.BytesWritten));
+                ctx.Succeeded.Add(request);
+            }
+            catch (Exception ex)
+            {
+                FailRequest(request, ex, ctx);
+            }
+        }
+    }
+
+    private static void FailRequest(ImportRequest request, Exception ex, ImportContext ctx)
+    {
+        if (!ctx.FailedRequests.Add(request)) return;
+        ctx.Failed.Add(new LiveryImportFailure(request.Package.FolderName, ex.Message, ex));
+        TryDeleteDirectory(request.TempDirectory);
+    }
+
+    private static void FailNode(ArchiveNode node, Exception ex, ImportContext ctx)
+    {
+        foreach (var request in node.Requests) FailRequest(request, ex, ctx);
+        foreach (var child in node.Children.Values) FailNode(child, ex, ctx);
     }
 
     /// <summary>用临时目录替换正式目录；原目录先改名备份，失败则回滚，成功后才删备份。</summary>
@@ -441,12 +732,12 @@ public static partial class LiveryArchive
     }
 
     /// <summary>
-    /// 把归档条目名解析为相对目标目录的路径。
-    /// 不属于该目录的条目返回 false 且 error 为空；路径非法时返回 false 并给出原因。
+    /// 校验并拆分归档条目路径的所有段（绝对路径、空段、.、..、控制字符、非法字符、保留名）。
+    /// 返回 false 且 error 非空表示路径非法；error 为空表示可静默忽略。
     /// </summary>
-    private static bool TryGetEntryPath(string? key, string folderName, out string relative, out string? error)
+    private static bool TryParseEntryParts(string? key, out string[] parts, out string? error)
     {
-        relative = string.Empty;
+        parts = [];
         error = null;
         if (string.IsNullOrEmpty(key)) return false;
 
@@ -461,11 +752,8 @@ public static partial class LiveryArchive
             return false;
         }
 
-        var parts = normalized.Split('/');
-        if (parts.Length < 2 || !string.Equals(parts[0], folderName, StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        foreach (var part in parts)
+        var parsed = normalized.Split('/');
+        foreach (var part in parsed)
         {
             if (part.Length == 0)
             {
@@ -504,8 +792,25 @@ public static partial class LiveryArchive
             }
         }
 
-        relative = string.Join('/', parts[1..]);
-        return relative.Length > 0;
+        parts = parsed;
+        return true;
+    }
+
+    private static int FindLiveryFolderIndex(string[] parts)
+    {
+        for (var i = 0; i < parts.Length; i++)
+            if (FolderPattern().IsMatch(parts[i])) return i;
+        return -1;
+    }
+
+    /// <summary>macOS 资源叉目录与操作系统垃圾文件：静默忽略，不报错也不计入清单。</summary>
+    private static bool IsGarbageEntry(string[] parts)
+    {
+        if (parts.Any(p => p.Equals("__MACOSX", StringComparison.OrdinalIgnoreCase))) return true;
+        var name = parts[^1];
+        return name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+               name.Equals("desktop.ini", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -532,14 +837,15 @@ public static partial class LiveryArchive
         return candidate;
     }
 
-    /// <summary>扫描 zip 中央目录，拒绝 Unix 符号链接条目（mode 高四位为 0xA）。</summary>
-    private static void RejectZipSymlinks(string archivePath)
+    /// <summary>扫描 zip 中央目录，拒绝 Unix 符号链接条目（mode 高四位为 0xA）。流必须可寻址，结束后复位 Position。</summary>
+    private static void RejectZipSymlinks(Stream stream)
     {
+        var start = stream.Position;
         string? symlink = null;
 
         try
         {
-            using var zip = ZipFile.OpenRead(archivePath);
+            using var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
             foreach (var entry in zip.Entries)
             {
                 var mode = (entry.ExternalAttributes >> 16) & 0xFFFF;
@@ -553,7 +859,10 @@ public static partial class LiveryArchive
         catch (Exception)
         {
             // 不是可读的 zip（7z/rar/tar 等），交给 SharpCompress 解析。
-            return;
+        }
+        finally
+        {
+            try { stream.Position = start; } catch { /* 忽略 */ }
         }
 
         if (symlink is not null)
@@ -686,20 +995,22 @@ public static partial class LiveryArchive
 
     /// <summary>
     /// 统一入口：zip/tar/rar 走 ReaderFactory；7z 需要 ArchiveFactory 随机访问，
-    /// 用 ExtractAllEntries 包装成同样的 IReader。
+    /// 用 ExtractAllEntries 包装成同样的 IReader。失败时复位可寻址流后再回退。
     /// </summary>
-    private static void WithEntries(string path, Action<IReader> action)
+    private static void WithEntries(Stream stream, Action<IReader> action)
     {
+        var start = stream.Position;
         IArchive? archive = null;
         IReader reader;
 
         try
         {
-            reader = ReaderFactory.OpenReader(path, new ReaderOptions());
+            reader = ReaderFactory.OpenReader(stream, new ReaderOptions());
         }
         catch (InvalidFormatException)
         {
-            archive = ArchiveFactory.OpenArchive(path, new ReaderOptions());
+            try { if (stream.CanSeek) stream.Position = start; } catch { /* 忽略 */ }
+            archive = ArchiveFactory.OpenArchive(stream, new ReaderOptions());
             reader = archive.ExtractAllEntries();
         }
 

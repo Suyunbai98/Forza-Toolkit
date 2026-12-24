@@ -162,23 +162,14 @@ internal static class LiveryCommand
             return 1;
         }
 
-        var ok = 0;
-        foreach (var pkg in packages)
-        {
-            try
-            {
-                var result = LiveryArchive.Import(pkg, location);
-                ok++;
-                Console.WriteLine($"导入成功: {result.FolderName}  ({CliSupport.FormatBytes(result.Bytes)})");
-            }
-            catch (Exception ex)
-            {
-                Console.Error.WriteLine($"导入失败: {pkg.FolderName}: {ex.Message}");
-            }
-        }
+        var batch = LiveryArchive.ImportMany(packages, location);
+        foreach (var result in batch.Imported)
+            Console.WriteLine($"导入成功: {result.FolderName}  ({CliSupport.FormatBytes(result.Bytes)})");
+        foreach (var failure in batch.Failed)
+            Console.Error.WriteLine($"导入失败: {failure.FolderName}: {failure.Message}");
 
-        Console.WriteLine($"完成：成功 {ok} / {packages.Count}，读取失败 {failures.Count}");
-        return ok == packages.Count && failures.Count == 0 ? 0 : 1;
+        Console.WriteLine($"完成：成功 {batch.Imported.Count} / {packages.Count}，读取失败 {failures.Count}");
+        return batch.Imported.Count == packages.Count && failures.Count == 0 ? 0 : 1;
     }
 
     public static int Thumb(string[] args)

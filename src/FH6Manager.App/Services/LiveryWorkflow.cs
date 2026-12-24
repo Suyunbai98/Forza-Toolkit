@@ -62,23 +62,9 @@ public sealed class LiveryWorkflow : ILiveryWorkflow
 
         var (ok, failed) = await Task.Run(() =>
         {
-            var ok = 0;
-            var failed = new List<string>();
-
-            foreach (var package in selected)
-            {
-                try
-                {
-                    LiveryArchive.Import(package, profile.Location);
-                    ok++;
-                }
-                catch (Exception ex)
-                {
-                    failed.Add($"{package.FolderName}: {ex.Message}");
-                }
-            }
-
-            return (ok, failed);
+            // 按归档/嵌套链分组只扫描一次，固实合集不再对每个涂装重复解压。
+            var batch = LiveryArchive.ImportMany(selected, profile.Location);
+            return (batch.Imported.Count, batch.Failed.Select(f => $"{f.FolderName}: {f.Message}").ToList());
         });
 
         var message = $"导入完成：成功 {ok} 个";
