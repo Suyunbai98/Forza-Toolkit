@@ -10,7 +10,8 @@ public interface IDialogService
     IReadOnlyList<string>? PickLiveryArchives(Window owner);
 
     IReadOnlyList<LiveryPackage>? ShowImportPreview(
-        Window owner, IReadOnlyList<LiveryPackage> packages, IReadOnlyList<string> errors, CarCatalog catalog);
+        Window owner, IReadOnlyList<LiveryPackage> packages, IReadOnlyList<string> errors, CarCatalog catalog,
+        string containersRoot);
 
     string? PickExportFolder(Window owner);
 

@@ -48,26 +48,42 @@
         </ListBox.ItemContainerStyle>
         <ListBox.ItemTemplate>
           <DataTemplate>
-            <Grid Height="76">
+            <Grid Height="92">
               <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
                 <ColumnDefinition Width="132"/>
                 <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="Auto"/>
               </Grid.ColumnDefinitions>
 
-              <Border Grid.Column="0" CornerRadius="8" Background="{DynamicResource InputBg}" ClipToBounds="True">
+              <CheckBox Grid.Column="0" IsChecked="{Binding IsSelected, Mode=TwoWay}" VerticalAlignment="Center"
+                        Margin="0,0,10,0" ToolTip="勾选要导入的涂装"/>
+
+              <Border Grid.Column="1" CornerRadius="8" Background="{DynamicResource InputBg}" ClipToBounds="True">
                 <Image Source="{Binding Image}" Stretch="UniformToFill"/>
               </Border>
 
-              <StackPanel Grid.Column="1" Margin="14,2,12,0" VerticalAlignment="Center">
+              <StackPanel Grid.Column="2" Margin="14,2,12,0" VerticalAlignment="Center">
                 <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="15" FontWeight="SemiBold"
                            TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding CarName}" Foreground="{DynamicResource Accent}" FontSize="12" Margin="0,4,0,0"
                            TextTrimming="CharacterEllipsis"/>
                 <TextBlock Text="{Binding Author}" Foreground="{DynamicResource TextSubtle}" FontSize="11" Margin="0,2,0,0"/>
+                <TextBlock Text="{Binding SourceText}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,2,0,0"
+                           TextTrimming="CharacterEllipsis" ToolTip="{Binding SourceText}"/>
+                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
+                  <Border Background="{DynamicResource DangerPanel}" CornerRadius="4" Padding="6,1" Margin="0,0,6,0"
+                          Visibility="{Binding WillOverwrite, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="将覆盖已有涂装" Foreground="{DynamicResource Danger}" FontSize="10" FontWeight="SemiBold"/>
+                  </Border>
+                  <Border Background="{DynamicResource CardSelected}" CornerRadius="4" Padding="6,1"
+                          Visibility="{Binding IsDuplicateInBatch, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="同批次重复目录" Foreground="{DynamicResource Accent}" FontSize="10" FontWeight="SemiBold"/>
+                  </Border>
+                </StackPanel>
               </StackPanel>
 
-              <StackPanel Grid.Column="2" VerticalAlignment="Center" HorizontalAlignment="Right">
+              <StackPanel Grid.Column="3" VerticalAlignment="Center" HorizontalAlignment="Right">
                 <TextBlock Text="{Binding CarIdText}" Foreground="{DynamicResource TextSubtle}" FontSize="11" HorizontalAlignment="Right"/>
                 <TextBlock Text="{Binding FolderName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,4,0,0"/>
                 <TextBlock Text="{Binding SizeText}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,2,0,0"
@@ -83,7 +99,7 @@
                    Text="导入会写入当前存档目录；同名涂装将被覆盖。"/>
         <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
           <Button FontSize="13" Content="取消" Width="88" Height="38" Click="OnCancelClick"/>
-          <Button FontSize="13" x:Name="ConfirmButton" Content="导入" Width="128" Height="38" Margin="10,0,0,0"
+          <Button FontSize="13" x:Name="ConfirmButton" Content="导入" MinWidth="128" Width="Auto" Padding="14,0" Height="38" Margin="10,0,0,0"
                   Click="OnConfirmClick" Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
         </StackPanel>
       </Grid>

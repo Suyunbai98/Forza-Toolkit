@@ -20,11 +20,12 @@ public sealed class DialogService : IDialogService
     }
 
     public IReadOnlyList<LiveryPackage>? ShowImportPreview(
-        Window owner, IReadOnlyList<LiveryPackage> packages, IReadOnlyList<string> errors, CarCatalog catalog)
+        Window owner, IReadOnlyList<LiveryPackage> packages, IReadOnlyList<string> errors, CarCatalog catalog,
+        string containersRoot)
     {
-        var preview = new ImportPreviewWindow(packages, errors, catalog) { Owner = owner };
+        var preview = new ImportPreviewWindow(packages, errors, catalog, containersRoot) { Owner = owner };
         if (preview.ShowDialog() != true) return null;
-        return preview.Items.Select(i => i.Package).ToList();
+        return preview.Items.Where(i => i.IsSelected).Select(i => i.Package).ToList();
     }
 
     public string? PickExportFolder(Window owner)

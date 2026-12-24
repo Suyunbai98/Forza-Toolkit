@@ -144,6 +144,22 @@ internal static class LiveryCommand
         foreach (var failure in failures)
             Console.Error.WriteLine("读取失败: " + failure);
 
+        // 同批次同名 FolderName 去重：保留最先出现的来源，后续来源跳过并警告，避免虚报成功数。
+        var uniquePackages = new List<LiveryPackage>(packages.Count);
+        var seenFolders = new Dictionary<string, LiveryPackage>(StringComparer.OrdinalIgnoreCase);
+        foreach (var pkg in packages)
+        {
+            if (seenFolders.TryGetValue(pkg.FolderName, out var kept))
+            {
+                Console.Error.WriteLine(
+                    $"警告: 同批次重复涂装目录 {pkg.FolderName}，保留 {SourceLabel(kept)}，跳过 {SourceLabel(pkg)}");
+                continue;
+            }
+            seenFolders[pkg.FolderName] = pkg;
+            uniquePackages.Add(pkg);
+        }
+        packages = uniquePackages;
+
         if (packages.Count == 0)
         {
             Console.Error.WriteLine("未读取到涂装");
@@ -171,6 +187,11 @@ internal static class LiveryCommand
         Console.WriteLine($"完成：成功 {batch.Imported.Count} / {packages.Count}，读取失败 {failures.Count}");
         return batch.Imported.Count == packages.Count && failures.Count == 0 ? 0 : 1;
     }
+
+    private static string SourceLabel(LiveryPackage package) =>
+        string.Equals(package.EntryPrefix, package.FolderName, StringComparison.OrdinalIgnoreCase)
+            ? package.DisplaySource
+            : $"{package.DisplaySource}（{package.EntryPrefix}）";
 
     public static int Thumb(string[] args)
     {

@@ -181,7 +181,8 @@ public sealed class StartupCoordinator
     {
         var catalog = CarCatalog.LoadDefault();
         var read = LiveryArchive.Read(zip);
-        var window = new ImportPreviewWindow(read.Packages, read.Errors, catalog) { Owner = _window };
+        var window = new ImportPreviewWindow(read.Packages, read.Errors, catalog,
+            _viewModel.SelectedProfile?.Location.ContainersRoot) { Owner = _window };
         window.Show();
         await Task.Delay(900);
         ScreenshotService.CaptureWindow(window, png);

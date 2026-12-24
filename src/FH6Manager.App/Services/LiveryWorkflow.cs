@@ -51,8 +51,22 @@ public sealed class LiveryWorkflow : ILiveryWorkflow
             return null;
         }
 
-        var selected = _dialogs.ShowImportPreview(owner, packages, errors, catalog);
+        var selected = _dialogs.ShowImportPreview(owner, packages, errors, catalog, profile.Location.ContainersRoot);
         if (selected is null) return null;
+        if (selected.Count == 0) return null;
+
+        var duplicateFolders = selected
+            .GroupBy(p => p.FolderName, StringComparer.OrdinalIgnoreCase)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
+        if (duplicateFolders.Count > 0)
+        {
+            _dialogs.Warning(owner,
+                "选中项中存在同批次重复的涂装目录，请取消勾选重复项后再导入：\n" +
+                string.Join("\n", duplicateFolders.Take(6)), "导入");
+            return null;
+        }
 
         if (SaveLocator.IsGameRunning())
         {
@@ -72,7 +86,7 @@ public sealed class LiveryWorkflow : ILiveryWorkflow
         if (errors.Count > 0) message += $"\n\n另有 {errors.Count} 个文件读取失败。";
 
         _dialogs.Info(owner, message, "导入");
-        return new LiveryImportReport(ok, failed.Count, errors.Count, packages.Count);
+        return new LiveryImportReport(ok, failed.Count, errors.Count, selected.Count);
     }
 
     public async Task<string?> ExportManyAsync(Window owner, IReadOnlyList<LiveryItem> items)
