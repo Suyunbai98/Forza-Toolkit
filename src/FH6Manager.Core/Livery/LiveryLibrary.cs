@@ -28,14 +28,24 @@ public static partial class LiveryLibrary
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out createdAt);
     }
 
+    private const long MaxPayloadFileBytes = 65L * 1024 * 1024;
+    private const long MaxHeaderFileBytes = 1L * 1024 * 1024;
+
     public static IReadOnlyList<LiveryItem> Scan(SaveLocation location, CarCatalog catalog, bool computeHash = false)
     {
         var items = new List<LiveryItem>();
         foreach (var dir in Directory.EnumerateDirectories(location.ContainersRoot))
         {
-            var name = Path.GetFileName(dir);
-            if (!TryParseName(name, out _, out _)) continue;
-            if (TryRead(dir, catalog, out var item, out _)) items.Add(item);
+            try
+            {
+                var name = Path.GetFileName(dir);
+                if (!TryParseName(name, out _, out _)) continue;
+                if (TryRead(dir, catalog, out var item, out _)) items.Add(item);
+            }
+            catch (Exception)
+            {
+                // 单个容器被云同步锁住或 I/O 异常不中断整库扫描
+            }
         }
 
         return items.OrderByDescending(i => i.SortTime).ToList();
@@ -57,6 +67,13 @@ public static partial class LiveryLibrary
         if (!File.Exists(payloadPath))
         {
             error = "C_livery not found";
+            return false;
+        }
+
+        var payloadInfo = new FileInfo(payloadPath);
+        if (payloadInfo.Length > MaxPayloadFileBytes)
+        {
+            error = $"C_livery 体积超过上限 ({payloadInfo.Length} bytes)";
             return false;
         }
 
@@ -85,7 +102,19 @@ public static partial class LiveryLibrary
 
         SaveHeader? header = null;
         var headerPath = Path.Combine(dir, "header");
-        if (File.Exists(headerPath)) header = SaveHeader.Parse(File.ReadAllBytes(headerPath));
+        if (File.Exists(headerPath))
+        {
+            try
+            {
+                var headerInfo = new FileInfo(headerPath);
+                if (headerInfo.Length <= MaxHeaderFileBytes)
+                    header = SaveHeader.Parse(File.ReadAllBytes(headerPath));
+            }
+            catch (Exception)
+            {
+                // header 读取异常不影响条目
+            }
+        }
 
         var thumbnail = new[] { "bigThumb.webp", "Thumb.png" }
             .Select(f => new FileInfo(Path.Combine(dir, f)))
@@ -111,7 +140,9 @@ public static partial class LiveryLibrary
             PayloadBytes = envelope.UncompressedLength,
             ThumbnailPath = thumbnail?.FullName,
             ThumbnailFileName = thumbnail?.Name,
-            LiveryToken = header?.LiveryToken is { Length: > 0 } token ? token : null,
+            LiveryTokens = header is not null
+                ? ThumbnailCacheManifest.ExtractLiveryTokens(header.Raw, header.ParsedBytes, carId)
+                : [],
             CarName = car?.Name,
             CarModel = car?.Model,
         };

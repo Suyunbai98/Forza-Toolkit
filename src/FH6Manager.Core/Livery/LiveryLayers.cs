@@ -40,11 +40,16 @@ public static class LiveryLayers
             var count = Math.Min(11, (paint - stats - 4) / 4);
             if (count <= 0) return null;
 
-            var total = 0;
+            long total = 0;
             for (var i = 0; i < count; i++)
-                total += (int)BinaryPrimitives.ReadUInt32LittleEndian(payload[(stats + 4 + i * 4)..]);
+            {
+                var section = BinaryPrimitives.ReadUInt32LittleEndian(payload[(stats + 4 + i * 4)..]);
+                if (section > 50_000) return null;
+                total += section;
+                if (total > 200_000) return null;
+            }
 
-            return total;
+            return (int)total;
         }
         catch (Exception)
         {

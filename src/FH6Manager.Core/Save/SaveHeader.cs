@@ -36,11 +36,14 @@ public sealed record SaveHeader(
             var format = ReadU32(data, ref offset);
             if (format is 0 or > 64) throw new FormatException($"unexpected format {format}");
 
-            var nameChars = (int)Math.Min(ReadU32(data, ref offset), 512u);
-            var name = ReadUtf16(data, ref offset, nameChars);
+            var nameCharsRaw = ReadU32(data, ref offset);
+            if (nameCharsRaw > 512u) throw new FormatException("header string length out of bounds");
+            var name = ReadUtf16(data, ref offset, (int)nameCharsRaw);
 
             // 名称之后是可选描述：u32 字符数（0 = 无），随后 UTF-16LE
-            var descChars = (int)Math.Min(ReadU32(data, ref offset), 512u);
+            var descCharsRaw = ReadU32(data, ref offset);
+            if (descCharsRaw > 2048u) throw new FormatException("header string length out of bounds");
+            var descChars = (int)descCharsRaw;
             string? description = null;
             if (descChars > 0)
             {
@@ -71,16 +74,15 @@ public sealed record SaveHeader(
             var tag = ReadU16(data, ref offset);
             _ = tag;
 
-            var authorChars = (int)Math.Min(ReadU32(data, ref offset), 256u);
-            var author = authorChars > 0 ? ReadUtf16(data, ref offset, authorChars) : null;
+            var authorCharsRaw = ReadU32(data, ref offset);
+            if (authorCharsRaw > 256u) throw new FormatException("header string length out of bounds");
+            var author = authorCharsRaw > 0 ? ReadUtf16(data, ref offset, (int)authorCharsRaw) : null;
 
             string? guid = null;
-            if (raw.Length >= 16 && raw.Length - offset >= 16)
-            {
-                var tail = raw.AsSpan(raw.Length - 16);
-                if (tail.IndexOfAnyExcept((byte)0) >= 0)
-                    guid = new System.Guid(tail).ToString("D").ToUpperInvariant();
-            }
+            if (TrySliceAnchoredGuid(raw, offset, out var anchoredGuid))
+                guid = new System.Guid(anchoredGuid).ToString("D").ToUpperInvariant();
+            else if (raw.Length - offset >= 16 && ThumbnailCacheManifest.TrySliceContentGuid(raw, out var guidSpan))
+                guid = new System.Guid(guidSpan).ToString("D").ToUpperInvariant();
 
             return new SaveHeader(format, name, description, author, created, guid, raw, offset, null);
         }
@@ -88,6 +90,33 @@ public sealed record SaveHeader(
         {
             return new SaveHeader(0, null, null, null, null, null, raw, 0, ex.Message);
         }
+    }
+
+    /// <summary>
+    /// 在 author 之后扫描 01 02 00..00 (9B) + u32 layerCount + u32 carId 结构锚点并提取紧随的 16B 内容 GUID，
+    /// 兼容 0/2/12/14 字节等可变尾部。
+    /// </summary>
+    private static bool TrySliceAnchoredGuid(ReadOnlySpan<byte> raw, int afterAuthorOffset, out ReadOnlySpan<byte> guidSpan)
+    {
+        var start = Math.Clamp(afterAuthorOffset, 0, raw.Length);
+        for (var p = start; p + 33 <= raw.Length; p++)
+        {
+            if (raw[p] != 0x01 || raw[p + 1] != 0x02) continue;
+            if (raw.Slice(p + 2, 7).IndexOfAnyExcept((byte)0) >= 0) continue;
+
+            var carId = BinaryPrimitives.ReadUInt32LittleEndian(raw[(p + 13)..]);
+            if (carId is 0 or >= 100_000) continue;
+
+            var candidate = raw.Slice(p + 17, 16);
+            if (candidate.IndexOfAnyExcept((byte)0) >= 0)
+            {
+                guidSpan = candidate;
+                return true;
+            }
+        }
+
+        guidSpan = default;
+        return false;
     }
 
     private static uint ReadU32(ReadOnlySpan<byte> data, ref int offset)

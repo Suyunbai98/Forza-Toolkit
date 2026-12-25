@@ -25,14 +25,24 @@ public static partial class TuningLibrary
             CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out createdAt);
     }
 
+    private const long MaxTuningDataBytes = 2L * 1024 * 1024;
+    private const long MaxHeaderFileBytes = 1L * 1024 * 1024;
+
     public static IReadOnlyList<TuningItem> Scan(SaveLocation location, CarCatalog catalog)
     {
         var items = new List<TuningItem>();
         foreach (var dir in Directory.EnumerateDirectories(location.ContainersRoot))
         {
-            var name = Path.GetFileName(dir);
-            if (!TryParseName(name, out _, out _)) continue;
-            if (TryRead(dir, catalog, out var item, out _)) items.Add(item);
+            try
+            {
+                var name = Path.GetFileName(dir);
+                if (!TryParseName(name, out _, out _)) continue;
+                if (TryRead(dir, catalog, out var item, out _)) items.Add(item);
+            }
+            catch (Exception)
+            {
+                // 单个容器被云同步锁住或 I/O 异常不中断整库扫描
+            }
         }
 
         return items.OrderByDescending(i => i.SortTime).ToList();
@@ -57,6 +67,13 @@ public static partial class TuningLibrary
             return false;
         }
 
+        var dataInfo = new FileInfo(dataPath);
+        if (dataInfo.Length > MaxTuningDataBytes)
+        {
+            error = $"Tuning Data 体积超过上限 ({dataInfo.Length} bytes)";
+            return false;
+        }
+
         TuningDocument doc;
         try
         {
@@ -74,7 +91,12 @@ public static partial class TuningLibrary
         var headerPath = Path.Combine(dir, "header");
         if (File.Exists(headerPath))
         {
-            try { header = SaveHeader.Parse(File.ReadAllBytes(headerPath)); }
+            try
+            {
+                var headerInfo = new FileInfo(headerPath);
+                if (headerInfo.Length <= MaxHeaderFileBytes)
+                    header = SaveHeader.Parse(File.ReadAllBytes(headerPath));
+            }
             catch (Exception) { /* header 损坏不影响条目 */ }
         }
 

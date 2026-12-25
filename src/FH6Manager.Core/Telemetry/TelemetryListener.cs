@@ -9,6 +9,7 @@ public sealed class TelemetryListener : IDisposable
     private readonly ITelemetryParser _parser;
     private readonly IPAddress _address;
     private readonly int _port;
+    private readonly object _gate = new();
     private UdpClient? _client;
     private CancellationTokenSource? _cts;
     private Task? _loop;
@@ -36,9 +37,17 @@ public sealed class TelemetryListener : IDisposable
 
     public int Port => _port;
 
+    public int ActualPort { get; private set; }
+
     public IPAddress Address => _address;
 
-    public bool IsRunning => _loop is { IsCompleted: false };
+    public bool IsRunning
+    {
+        get
+        {
+            lock (_gate) return _loop is { IsCompleted: false };
+        }
+    }
 
     public string? LastError { get; private set; }
 
@@ -50,21 +59,32 @@ public sealed class TelemetryListener : IDisposable
 
     public void Start()
     {
-        if (IsRunning) return;
-
-        var client = new UdpClient(new IPEndPoint(_address, _port))
+        lock (_gate)
         {
-            Client = { ReceiveBufferSize = 4 * 1024 * 1024 },
-        };
+            if (_loop is { IsCompleted: false }) return;
 
-        _client = client;
-        _cts = new CancellationTokenSource();
-        Hub.Reset();
-        LastError = null;
-        LastParseError = null;
+            UdpClient? client = null;
+            try
+            {
+                client = new UdpClient(new IPEndPoint(_address, _port));
+                client.Client.ReceiveBufferSize = 4 * 1024 * 1024;
+                ActualPort = ((IPEndPoint)client.Client.LocalEndPoint!).Port;
+            }
+            catch
+            {
+                try { client?.Dispose(); } catch { /* 忽略 */ }
+                throw;
+            }
 
-        var token = _cts.Token;
-        _loop = Task.Run(() => ReceiveLoopAsync(client, token), token);
+            _client = client;
+            _cts = new CancellationTokenSource();
+            Hub.Reset();
+            LastError = null;
+            LastParseError = null;
+
+            var token = _cts.Token;
+            _loop = Task.Run(() => ReceiveLoopAsync(client, token), token);
+        }
     }
 
     private async Task ReceiveLoopAsync(UdpClient client, CancellationToken token)
@@ -113,12 +133,19 @@ public sealed class TelemetryListener : IDisposable
 
     public void Stop()
     {
-        var cts = _cts;
-        var client = _client;
-        var loop = _loop;
-        _cts = null;
-        _client = null;
-        _loop = null;
+        CancellationTokenSource? cts;
+        UdpClient? client;
+        Task? loop;
+        lock (_gate)
+        {
+            cts = _cts;
+            client = _client;
+            loop = _loop;
+            _cts = null;
+            _client = null;
+            _loop = null;
+            ActualPort = 0;
+        }
 
         try { cts?.Cancel(); } catch { }
         try { client?.Close(); } catch { }

@@ -53,12 +53,22 @@ public static class SaveLocator
         var gameDir = Path.Combine(local, "ForzaHorizon6");
         if (!Directory.Exists(gameDir)) yield break;
 
-        foreach (var dir in Directory.EnumerateDirectories(gameDir, "SaveFolderMetadata_*"))
+        IEnumerable<string> dirs;
+        try { dirs = Directory.EnumerateDirectories(gameDir, "SaveFolderMetadata_*").ToList(); }
+        catch (Exception) { yield break; }
+
+        foreach (var dir in dirs)
         {
-            var file = Path.Combine(dir, "LastSaveFolderLocation");
-            if (!File.Exists(file)) continue;
-            var text = File.ReadAllText(file).Trim('\0', '\r', '\n', ' ');
-            if (text.Length > 0) yield return text;
+            string? text = null;
+            try
+            {
+                var file = Path.Combine(dir, "LastSaveFolderLocation");
+                if (!File.Exists(file)) continue;
+                text = File.ReadAllText(file).Trim('\0', '\r', '\n', ' ');
+            }
+            catch (Exception) { /* 单条元数据异常跳过 */ }
+
+            if (!string.IsNullOrEmpty(text)) yield return text;
         }
     }
 
@@ -68,10 +78,22 @@ public static class SaveLocator
         {
             var pgs = Path.Combine(root, "XboxGames", "GameSave", "pgs");
             if (!Directory.Exists(pgs)) continue;
-            foreach (var user in Directory.EnumerateDirectories(pgs))
+
+            IEnumerable<string> users;
+            try { users = Directory.EnumerateDirectories(pgs).ToList(); }
+            catch (Exception) { continue; }
+
+            foreach (var user in users)
             {
-                var current = Path.Combine(user, "current");
-                if (Directory.Exists(current)) yield return Path.Combine(current, "ContainersRoot");
+                string? candidate = null;
+                try
+                {
+                    var current = Path.Combine(user, "current");
+                    if (Directory.Exists(current)) candidate = Path.Combine(current, "ContainersRoot");
+                }
+                catch (Exception) { /* 单个目录异常跳过 */ }
+
+                if (candidate is not null) yield return candidate;
             }
         }
     }
@@ -100,11 +122,12 @@ public static class SaveLocator
     {
         try
         {
-            var path = raw.Trim();
+            var path = Path.TrimEndingDirectorySeparator(raw.Trim());
             if (path.Length == 0) return null;
             if (!path.EndsWith("ContainersRoot", StringComparison.OrdinalIgnoreCase))
                 path = Path.Combine(path, "ContainersRoot");
-            return Directory.Exists(path) ? Path.GetFullPath(path) : null;
+            var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+            return Directory.Exists(full) ? full : null;
         }
         catch (Exception)
         {
@@ -187,16 +210,23 @@ public static class SaveLocator
         {
             foreach (var file in Directory.EnumerateFiles(pgsUserRoot, "*.json"))
             {
-                var name = Path.GetFileName(file);
-                if (name.StartsWith("extended", StringComparison.OrdinalIgnoreCase)) continue;
-                using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
-                if (!doc.RootElement.TryGetProperty("Context", out var ctx)) continue;
-                return new ContextInfo(
-                    Str(ctx, "Aumid"),
-                    Num(ctx, "SyncStatus"),
-                    Num(ctx, "UploadVersion"),
-                    Num(ctx, "TotalQuota"),
-                    Num(ctx, "TotalSize"));
+                try
+                {
+                    var name = Path.GetFileName(file);
+                    if (name.StartsWith("extended", StringComparison.OrdinalIgnoreCase)) continue;
+                    using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+                    if (!doc.RootElement.TryGetProperty("Context", out var ctx)) continue;
+                    return new ContextInfo(
+                        Str(ctx, "Aumid"),
+                        Num(ctx, "SyncStatus"),
+                        Num(ctx, "UploadVersion"),
+                        Num(ctx, "TotalQuota"),
+                        Num(ctx, "TotalSize"));
+                }
+                catch (Exception)
+                {
+                    // 单个 JSON 损坏不中断继续扫描其他上下文文件
+                }
             }
         }
         catch (Exception)

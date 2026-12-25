@@ -59,10 +59,17 @@ public static class SaveScanner
 
         foreach (var file in Directory.EnumerateFiles(dir))
         {
-            var info = new FileInfo(file);
-            files.Add(new ContainerFile(info.Name, info.Length, new DateTimeOffset(info.LastWriteTime)));
-            total += info.Length;
-            if (info.LastWriteTimeUtc > modified.UtcDateTime) modified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+            try
+            {
+                var info = new FileInfo(file);
+                files.Add(new ContainerFile(info.Name, info.Length, new DateTimeOffset(info.LastWriteTime)));
+                total += info.Length;
+                if (info.LastWriteTimeUtc > modified.UtcDateTime) modified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+            }
+            catch (Exception)
+            {
+                // 单文件状态异常不中断容器扫描
+            }
         }
 
         var payload = PickPayload(files);
@@ -71,10 +78,17 @@ public static class SaveScanner
 
         SaveHeader? header = null;
         var headerFile = files.FirstOrDefault(f => f.Name.Equals("header", StringComparison.OrdinalIgnoreCase));
-        if (headerFile is not null)
+        if (headerFile is not null && headerFile.Bytes <= 1L * 1024 * 1024)
         {
-            var bytes = File.ReadAllBytes(Path.Combine(dir, headerFile.Name));
-            header = SaveHeader.Parse(bytes);
+            try
+            {
+                var bytes = File.ReadAllBytes(Path.Combine(dir, headerFile.Name));
+                header = SaveHeader.Parse(bytes);
+            }
+            catch (Exception)
+            {
+                // header 读取异常不影响扫描
+            }
         }
 
         string? sha = null;

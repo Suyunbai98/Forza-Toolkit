@@ -37,8 +37,11 @@ public sealed record LiveryItem
     public string? ThumbnailPath { get; init; }
     public string? ThumbnailFileName { get; init; }
 
-    /// <summary>header 末尾 16 字节编码的 26 位涂装 Token（无 header 时为 null）。</summary>
-    public string? LiveryToken { get; init; }
+    /// <summary>header 中提取的全部候选 26 位涂装 Token（分享 GUID #1 与本地内容 GUID #2）。</summary>
+    public IReadOnlyList<string> LiveryTokens { get; init; } = [];
+
+    /// <summary>主涂装 Token（兼容旧访问方；无候选时为 null）。</summary>
+    public string? LiveryToken => LiveryTokens.Count > 0 ? LiveryTokens[0] : null;
 
     public string? CarName { get; init; }
     public string? CarModel { get; init; }

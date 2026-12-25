@@ -30,46 +30,60 @@ public static class BurGTexture
             if (!IsBurG(data)) throw new FormatException("not a burG texture");
             if (data.Length < 44) throw new FormatException("file too short");
 
+            var dataLen = (ulong)data.Length;
             var headerSize = BinaryPrimitives.ReadUInt32LittleEndian(data[8..]);
             var totalSize = BinaryPrimitives.ReadUInt32LittleEndian(data[12..]);
             var blobCount = BinaryPrimitives.ReadUInt32LittleEndian(data[16..]);
             if (blobCount != 1) throw new FormatException($"unexpected blob count {blobCount}");
-            if (totalSize > data.Length) throw new FormatException("truncated file");
+            if (totalSize > dataLen) throw new FormatException("truncated file");
 
             var blobTag = data.Slice(20, 4);
             if (!blobTag.SequenceEqual(MagicTxcbReversed)) throw new FormatException("missing TXCB blob");
 
             var metaCount = BinaryPrimitives.ReadUInt16LittleEndian(data[26..]);
-            var metaOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[28..]);
-            var dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[32..]);
-            var dataSize = BinaryPrimitives.ReadUInt32LittleEndian(data[36..]);
+            ulong metaOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[28..]);
+            ulong dataOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[32..]);
+            ulong dataSize = BinaryPrimitives.ReadUInt32LittleEndian(data[36..]);
             if (metaCount < 1) throw new FormatException("missing TXCH metadata");
-            if ((long)dataOffset + dataSize > data.Length) throw new FormatException("data out of range");
+            if (dataOffset > dataLen || dataSize > dataLen - dataOffset)
+                throw new FormatException("data out of range");
+            if (metaOffset < 44 || metaOffset > dataLen || dataLen - metaOffset < 8)
+                throw new FormatException("metadata out of range");
 
             if (!data.Slice((int)metaOffset, 4).SequenceEqual(MagicTxchReversed))
                 throw new FormatException("metadata is not TXCH");
 
             var packed = BinaryPrimitives.ReadUInt16LittleEndian(data[(int)(metaOffset + 4)..]);
-            var payloadOffset = BinaryPrimitives.ReadUInt16LittleEndian(data[(int)(metaOffset + 6)..]);
-            var txch = (int)(metaOffset + payloadOffset);
+            ulong payloadOffset = BinaryPrimitives.ReadUInt16LittleEndian(data[(int)(metaOffset + 6)..]);
+            var txch = metaOffset + payloadOffset;
+            if (txch < metaOffset || txch > dataLen || dataLen - txch < 0x3C)
+                throw new FormatException("txch header out of range");
 
-            var width = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[(txch + 0x18)..]);
-            var height = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[(txch + 0x1C)..]);
-            var depth = BinaryPrimitives.ReadUInt32LittleEndian(data[(txch + 0x20)..]);
-            var slices = BinaryPrimitives.ReadUInt16LittleEndian(data[(txch + 0x24)..]);
-            var mips = data[txch + 0x26];
-            var colorProfile = BinaryPrimitives.ReadUInt32LittleEndian(data[(txch + 0x30)..]);
+            var widthU = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x18)..]);
+            var heightU = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x1C)..]);
+            var depth = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x20)..]);
+            var slices = BinaryPrimitives.ReadUInt16LittleEndian(data[(int)(txch + 0x24)..]);
+            var mips = data[(int)(txch + 0x26)];
+            var colorProfile = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x30)..]);
 
-            if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
-                throw new FormatException($"bad size {width}x{height}");
+            if (widthU == 0 || heightU == 0 || widthU > 8192 || heightU > 8192)
+                throw new FormatException($"bad size {widthU}x{heightU}");
+            var width = (int)widthU;
+            var height = (int)heightU;
 
-            var sliceListStart = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[(txch + 0x38)..]);
+            ulong sliceListStart = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x38)..]);
             var sliceRecord = txch + sliceListStart;
-            var encoding = BinaryPrimitives.ReadUInt32LittleEndian(data[sliceRecord..]);
-            var mipRecord = txch + (int)BinaryPrimitives.ReadUInt32LittleEndian(data[(sliceRecord + 4)..]);
+            if (sliceRecord < txch || sliceRecord > dataLen || dataLen - sliceRecord < 8)
+                throw new FormatException("slice record out of range");
 
-            var mipSize = BinaryPrimitives.ReadUInt32LittleEndian(data[mipRecord..]);
-            var mipOffset = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[(mipRecord + 4)..]);
+            var encoding = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)sliceRecord..]);
+            ulong mipRecordRel = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(sliceRecord + 4)..]);
+            var mipRecord = txch + mipRecordRel;
+            if (mipRecord < txch || mipRecord > dataLen || dataLen - mipRecord < 8)
+                throw new FormatException("mip record out of range");
+
+            ulong mipSize = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)mipRecord..]);
+            ulong mipOffset = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(mipRecord + 4)..]);
             _ = depth;
             _ = slices;
             _ = mips;
@@ -77,11 +91,18 @@ public static class BurGTexture
             _ = colorProfile;
             _ = headerSize;
 
+            if (mipOffset > dataSize || mipSize > dataSize - mipOffset)
+                throw new FormatException($"mip out of data bounds: offset={mipOffset}, size={mipSize}, dataSize={dataSize}");
+
             var expected = ExpectedSize(encoding, width, height);
-            if (expected is { } need && mipSize < need)
+            if (expected is { } need && mipSize < (ulong)need)
                 throw new FormatException($"mip too small: {mipSize} < {need} (encoding {encoding})");
 
-            var source = data.Slice((int)dataOffset + mipOffset, (int)mipSize);
+            var sliceStart = dataOffset + mipOffset;
+            if (sliceStart > dataLen || mipSize > dataLen - sliceStart || mipSize > int.MaxValue)
+                throw new FormatException("mip slice out of file bounds");
+
+            var source = data.Slice((int)sliceStart, (int)mipSize);
             var decoded = DecodeSlice(source, width, height, encoding)
                           ?? throw new FormatException($"unsupported encoding {encoding}");
 
