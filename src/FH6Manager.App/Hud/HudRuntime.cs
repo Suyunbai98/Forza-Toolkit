@@ -27,10 +27,14 @@ public sealed class HudRuntime : IDisposable
     private ObsFramePusher? _obsGForcePusher;
     private ObsFramePusher? _obsTirePusher;
     private ObsFramePusher? _obsSuspensionPusher;
-    private bool _obsHudActive;
-    private bool _obsGForceActive;
-    private bool _obsTireActive;
-    private bool _obsSuspensionActive;
+    private long _obsHudEpoch;
+    private long _obsGForceEpoch;
+    private long _obsTireEpoch;
+    private long _obsSuspensionEpoch;
+    private bool _obsHudShown;
+    private bool _obsGForceShown;
+    private bool _obsTireShown;
+    private bool _obsSuspensionShown;
 
     private HudFrame _lastFrame;
     private bool _hasFrame;
@@ -109,8 +113,8 @@ public sealed class HudRuntime : IDisposable
     {
         if (Settings.ObsEnabled)
         {
-            EnsureListener();
-            StartLoop();
+            if (EnsureListener())
+                StartLoop();
         }
 
         ApplySettings();
@@ -123,7 +127,6 @@ public sealed class HudRuntime : IDisposable
     {
         if (IsRunning) return false;
 
-        SettingsStore.Load();
         LastError = null;
 
         if (!EnsureListener()) return false;
@@ -434,10 +437,14 @@ public sealed class HudRuntime : IDisposable
         _obsSuspensionPusher = null;
         _obsServer?.Dispose();
         _obsServer = null;
-        _obsHudActive = false;
-        _obsGForceActive = false;
-        _obsTireActive = false;
-        _obsSuspensionActive = false;
+        _obsHudEpoch = 0;
+        _obsGForceEpoch = 0;
+        _obsTireEpoch = 0;
+        _obsSuspensionEpoch = 0;
+        _obsHudShown = false;
+        _obsGForceShown = false;
+        _obsTireShown = false;
+        _obsSuspensionShown = false;
     }
 
     private void UpdateObsPusherFps()
@@ -526,11 +533,14 @@ public sealed class HudRuntime : IDisposable
         var window = _windows.Main;
         var hasWindow = window is { IsVisible: true };
         var obsActive = _obsServer?.HasSubscribers("hud") == true;
-        if (obsActive != _obsHudActive)
+        var obsEpoch = _obsServer?.GetSubscriberEpoch("hud") ?? 0;
+        var newSubscriber = obsEpoch != _obsHudEpoch;
+        if (newSubscriber)
         {
-            _obsHudActive = obsActive;
-            _hasFrame = false; // 新订阅到达：强制补发当前帧
+            _obsHudEpoch = obsEpoch;
+            _hasFrame = false; // 新订阅/刷新/额外客户端到达：强制补发当前帧
         }
+        if (!obsActive) _obsHudShown = false;
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -539,7 +549,17 @@ public sealed class HudRuntime : IDisposable
 
         if (!show)
         {
-            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
+            if (hasWindow)
+            {
+                if (window!.IsEditing) window.SetEditing(false);
+                if (window.Opacity > 0) window.Opacity = 0;
+            }
+            if ((_obsHudShown || newSubscriber) && obsActive)
+            {
+                _obsHudPusher?.SubmitClear();
+                _obsHudShown = false;
+                _hasFrame = false;
+            }
             return 0;
         }
 
@@ -550,6 +570,7 @@ public sealed class HudRuntime : IDisposable
 
         _lastFrame = frame;
         _hasFrame = true;
+        if (obsActive) _obsHudShown = true;
         return _renderer.RenderMain(hasWindow ? window : null, frame, Preset, Settings.Current);
     }
 
@@ -558,11 +579,14 @@ public sealed class HudRuntime : IDisposable
         var window = _windows.GForce;
         var hasWindow = window is { IsVisible: true };
         var obsActive = _obsServer?.HasSubscribers("gforce") == true;
-        if (obsActive != _obsGForceActive)
+        var obsEpoch = _obsServer?.GetSubscriberEpoch("gforce") ?? 0;
+        var newSubscriber = obsEpoch != _obsGForceEpoch;
+        if (newSubscriber)
         {
-            _obsGForceActive = obsActive;
+            _obsGForceEpoch = obsEpoch;
             _gHasFrame = false;
         }
+        if (!obsActive) _obsGForceShown = false;
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -571,7 +595,17 @@ public sealed class HudRuntime : IDisposable
 
         if (!show)
         {
-            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
+            if (hasWindow)
+            {
+                if (window!.IsEditing) window.SetEditing(false);
+                if (window.Opacity > 0) window.Opacity = 0;
+            }
+            if ((_obsGForceShown || newSubscriber) && obsActive)
+            {
+                _obsGForcePusher?.SubmitClear();
+                _obsGForceShown = false;
+                _gHasFrame = false;
+            }
             return 0;
         }
 
@@ -586,6 +620,7 @@ public sealed class HudRuntime : IDisposable
 
         _gLastFrame = frame;
         _gHasFrame = true;
+        if (obsActive) _obsGForceShown = true;
         return _renderer.RenderGForce(hasWindow ? window : null, frame, Settings.GForce);
     }
 
@@ -594,11 +629,14 @@ public sealed class HudRuntime : IDisposable
         var window = _windows.Suspension;
         var hasWindow = window is { IsVisible: true };
         var obsActive = _obsServer?.HasSubscribers("suspension") == true;
-        if (obsActive != _obsSuspensionActive)
+        var obsEpoch = _obsServer?.GetSubscriberEpoch("suspension") ?? 0;
+        var newSubscriber = obsEpoch != _obsSuspensionEpoch;
+        if (newSubscriber)
         {
-            _obsSuspensionActive = obsActive;
+            _obsSuspensionEpoch = obsEpoch;
             _suspensionHasFrame = false;
         }
+        if (!obsActive) _obsSuspensionShown = false;
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -607,7 +645,17 @@ public sealed class HudRuntime : IDisposable
 
         if (!show)
         {
-            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
+            if (hasWindow)
+            {
+                if (window!.IsEditing) window.SetEditing(false);
+                if (window.Opacity > 0) window.Opacity = 0;
+            }
+            if ((_obsSuspensionShown || newSubscriber) && obsActive)
+            {
+                _obsSuspensionPusher?.SubmitClear();
+                _obsSuspensionShown = false;
+                _suspensionHasFrame = false;
+            }
             return 0;
         }
 
@@ -618,6 +666,7 @@ public sealed class HudRuntime : IDisposable
 
         _suspensionLastFrame = frame;
         _suspensionHasFrame = true;
+        if (obsActive) _obsSuspensionShown = true;
         return _renderer.RenderSuspension(hasWindow ? window : null, frame, Settings.Suspension);
     }
 
@@ -626,11 +675,14 @@ public sealed class HudRuntime : IDisposable
         var window = _windows.Tire;
         var hasWindow = window is { IsVisible: true };
         var obsActive = _obsServer?.HasSubscribers("tire") == true;
-        if (obsActive != _obsTireActive)
+        var obsEpoch = _obsServer?.GetSubscriberEpoch("tire") ?? 0;
+        var newSubscriber = obsEpoch != _obsTireEpoch;
+        if (newSubscriber)
         {
-            _obsTireActive = obsActive;
+            _obsTireEpoch = obsEpoch;
             _tireHasFrame = false;
         }
+        if (!obsActive) _obsTireShown = false;
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -639,7 +691,17 @@ public sealed class HudRuntime : IDisposable
 
         if (!show)
         {
-            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
+            if (hasWindow)
+            {
+                if (window!.IsEditing) window.SetEditing(false);
+                if (window.Opacity > 0) window.Opacity = 0;
+            }
+            if ((_obsTireShown || newSubscriber) && obsActive)
+            {
+                _obsTirePusher?.SubmitClear();
+                _obsTireShown = false;
+                _tireHasFrame = false;
+            }
             return 0;
         }
 
@@ -650,6 +712,7 @@ public sealed class HudRuntime : IDisposable
 
         _tireLastFrame = frame;
         _tireHasFrame = true;
+        if (obsActive) _obsTireShown = true;
         return _renderer.RenderTire(hasWindow ? window : null, frame, Settings.Tire);
     }
 

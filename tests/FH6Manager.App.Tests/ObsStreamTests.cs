@@ -122,4 +122,172 @@ public sealed class ObsStreamTests
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
         await WaitUntil(() => server.TotalConnections == 0);
     }
+
+    [Fact]
+    public async Task FramePusherSubmitClearBroadcastsTransparentWebpAndDisposeIsRaceSafe()
+    {
+        using var server = new ObsStreamServer();
+        server.Start(0);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
+        await WaitUntil(() => server.HasSubscribers("hud"));
+
+        var pusher = new ObsFramePusher("hud", server) { TargetFps = 60, WebpQuality = 85 };
+        pusher.SubmitClear();
+
+        var receiveBuffer = new byte[16 * 1024];
+        var received = await ws.ReceiveAsync(receiveBuffer, cts.Token);
+        Assert.Equal(WebSocketMessageType.Binary, received.MessageType);
+        Assert.True(received.Count > 0);
+
+        using var bitmap = SKBitmap.Decode(receiveBuffer.AsSpan(0, received.Count).ToArray());
+        Assert.NotNull(bitmap);
+        Assert.Equal(1, bitmap.Width);
+        Assert.Equal(1, bitmap.Height);
+        Assert.Equal(0, bitmap.GetPixel(0, 0).Alpha);
+
+        // Dispose 与并发 TrySubmit / SubmitClear 竞态不得抛出 ObjectDisposedException
+        var bgra = new byte[4 * 4 * 4];
+        var ptr = Marshal.AllocHGlobal(bgra.Length);
+        try
+        {
+            var submitTask = Task.Run(() =>
+            {
+                for (var i = 0; i < 200; i++)
+                {
+                    pusher.TrySubmit(ptr, 4, 4, 16);
+                    pusher.SubmitClear();
+                }
+            });
+            await Task.Delay(5);
+            pusher.Dispose();
+            await submitTask;
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+        }
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        await WaitUntil(() => server.TotalConnections == 0);
+    }
+
+    private static IntPtr AllocSolidBgra(int width, int height, byte b, byte g, byte r, byte a)
+    {
+        var buf = new byte[width * height * 4];
+        for (var i = 0; i < width * height; i++)
+        {
+            buf[i * 4 + 0] = b;
+            buf[i * 4 + 1] = g;
+            buf[i * 4 + 2] = r;
+            buf[i * 4 + 3] = a;
+        }
+        var ptr = Marshal.AllocHGlobal(buf.Length);
+        Marshal.Copy(buf, 0, ptr, buf.Length);
+        return ptr;
+    }
+
+    [Fact]
+    public async Task FinalStaticFrameAndImmediateClearAreNeverDroppedUnderRateLimit()
+    {
+        using var server = new ObsStreamServer();
+        server.Start(0);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
+        await WaitUntil(() => server.HasSubscribers("hud"));
+
+        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 30, WebpQuality = 90 };
+        var redPtr = AllocSolidBgra(8, 8, b: 0, g: 0, r: 255, a: 255);
+        var bluePtr = AllocSolidBgra(8, 8, b: 255, g: 0, r: 0, a: 255);
+        try
+        {
+            // 模拟 60Hz 连续提交两帧（间隔 10ms）后静止
+            pusher.TrySubmit(redPtr, 8, 8, 32);
+            await Task.Delay(10, cts.Token);
+            pusher.TrySubmit(bluePtr, 8, 8, 32);
+
+            var buf = new byte[64 * 1024];
+            SKColor lastPixel = default;
+            var sawBlue = false;
+            var deadline = Environment.TickCount64 + 3000;
+            while (!sawBlue && Environment.TickCount64 < deadline)
+            {
+                var recv = await ws.ReceiveAsync(buf, cts.Token);
+                using var bmp = SKBitmap.Decode(buf.AsSpan(0, recv.Count).ToArray());
+                Assert.NotNull(bmp);
+                lastPixel = bmp!.GetPixel(0, 0);
+                if (lastPixel.Blue > 200 && lastPixel.Red < 50) sawBlue = true;
+            }
+            Assert.True(sawBlue, $"30Hz 节流下末帧蓝色静止画面被吞掉，最后像素={lastPixel}");
+
+            // 紧随发送普通帧 + SubmitClear()，最终帧必为 1x1 全透明 WebP
+            pusher.TrySubmit(redPtr, 8, 8, 32);
+            pusher.SubmitClear();
+
+            var sawClear = false;
+            deadline = Environment.TickCount64 + 3000;
+            while (!sawClear && Environment.TickCount64 < deadline)
+            {
+                var recv = await ws.ReceiveAsync(buf, cts.Token);
+                using var bmp = SKBitmap.Decode(buf.AsSpan(0, recv.Count).ToArray());
+                Assert.NotNull(bmp);
+                if (bmp!.Width == 1 && bmp.Height == 1 && bmp.GetPixel(0, 0).Alpha == 0)
+                    sawClear = true;
+            }
+            Assert.True(sawClear, "SubmitClear 1x1 透明清屏帧未到达客户端");
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(redPtr);
+            Marshal.FreeHGlobal(bluePtr);
+        }
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        await WaitUntil(() => server.TotalConnections == 0);
+    }
+
+    [Fact]
+    public async Task SecondSubscriberReceivesInitialFrameWhileStatic()
+    {
+        using var server = new ObsStreamServer();
+        server.Start(0);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+
+        // 1) 非法跨域 Origin 必须被拒绝（403）
+        using (var evilWs = new ClientWebSocket())
+        {
+            evilWs.Options.SetRequestHeader("Origin", "https://evil.example");
+            await Assert.ThrowsAnyAsync<WebSocketException>(() =>
+                evilWs.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token));
+        }
+        Assert.Equal(0, server.TotalConnections);
+
+        // 2) 第 1 个客户端接入
+        using var ws1 = new ClientWebSocket();
+        ws1.Options.SetRequestHeader("Origin", $"http://127.0.0.1:{server.Port}");
+        await ws1.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
+        await WaitUntil(() => server.HasSubscribers("hud"));
+        var epoch1 = server.GetSubscriberEpoch("hud");
+        Assert.True(epoch1 >= 1);
+
+        // 3) 在第 1 个客户端在线且静止时，接入第 2 个客户端：Epoch 递增以触发补发首帧
+        using var ws2 = new ClientWebSocket();
+        await ws2.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
+        await WaitUntil(() => server.TotalConnections == 2);
+        var epoch2 = server.GetSubscriberEpoch("hud");
+        Assert.True(epoch2 > epoch1);
+
+        var initialPayload = new byte[] { 0x52, 0x49, 0x46, 0x46, 0x42 };
+        await server.BroadcastAsync("hud", initialPayload, cts.Token);
+
+        var buf = new byte[64];
+        var recv2 = await ws2.ReceiveAsync(buf, cts.Token);
+        Assert.Equal(initialPayload, buf.AsSpan(0, recv2.Count).ToArray());
+
+        await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        await WaitUntil(() => server.TotalConnections == 0);
+    }
 }

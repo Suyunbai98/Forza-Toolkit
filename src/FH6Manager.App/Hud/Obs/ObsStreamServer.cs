@@ -16,7 +16,9 @@ public sealed class ObsStreamServer : IDisposable
 {
     public static readonly string[] Channels = ["hud", "gforce", "tire", "suspension"];
 
-    private const int MaxHeaderBytes = 4096;
+    private const int MaxHeaderBytes = 16384;
+    private const int MaxTotalWebSocketClients = 16;
+    internal int SendTimeoutMs { get; set; } = 1000;
     private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private const string PageHtml = """
 <!doctype html><html>
@@ -34,21 +36,27 @@ const ch = location.pathname.replace(/^\//, '') || 'hud';
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha: true });
 let busy = false;
+let latestBlob = null;
 function connect() {
   const ws = new WebSocket(`ws://${location.host}/ws/${ch}`);
   ws.binaryType = 'blob';
   ws.onmessage = async (e) => {
+    latestBlob = e.data;
     if (busy) return;
     busy = true;
     try {
-      const bmp = await createImageBitmap(e.data);
-      if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
-        canvas.width = bmp.width;
-        canvas.height = bmp.height;
+      while (latestBlob !== null) {
+        const blob = latestBlob;
+        latestBlob = null;
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(bmp, 0, 0);
+        bmp.close();
       }
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-      ctx.drawImage(bmp, 0, 0);
-      bmp.close();
     } catch (err) { console.error(err); }
     finally { busy = false; }
   };
@@ -61,7 +69,68 @@ connect();
 </html>
 """;
 
-    private readonly ConcurrentDictionary<string, ConcurrentDictionary<Guid, WebSocket>> _clients = new(StringComparer.OrdinalIgnoreCase);
+    private sealed class ClientSession
+    {
+        public required WebSocket Socket { get; init; }
+        public SemaphoreSlim SendLock { get; } = new(1, 1);
+    }
+
+    private sealed class ChannelState
+    {
+        public ConcurrentDictionary<Guid, ClientSession> Clients { get; } = new();
+        public long Epoch;
+    }
+
+    private sealed class PrefixedStream(byte[] prefix, Stream inner) : Stream
+    {
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => inner.CanWrite;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken);
+
+        public override int Read(byte[] buffer, int offset, int count)
+        {
+            if (_offset < prefix.Length)
+            {
+                var copy = Math.Min(count, prefix.Length - _offset);
+                Buffer.BlockCopy(prefix, _offset, buffer, offset, copy);
+                _offset += copy;
+                return copy;
+            }
+            return inner.Read(buffer, offset, count);
+        }
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_offset < prefix.Length)
+            {
+                var copy = Math.Min(buffer.Length, prefix.Length - _offset);
+                prefix.AsMemory(_offset, copy).CopyTo(buffer);
+                _offset += copy;
+                return ValueTask.FromResult(copy);
+            }
+            return inner.ReadAsync(buffer, cancellationToken);
+        }
+
+        public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            inner.WriteAsync(buffer, cancellationToken);
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            inner.WriteAsync(buffer, offset, count, cancellationToken);
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+    }
+
+    private readonly ConcurrentDictionary<string, ChannelState> _channels = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
@@ -76,14 +145,18 @@ connect();
         get
         {
             var total = 0;
-            foreach (var channel in _clients.Values) total += channel.Count;
+            foreach (var state in _channels.Values) total += state.Clients.Count;
             return total;
         }
     }
 
     /// <summary>O(1) 判空；渲染线程每个 Tick 最多调用 4 次，不枚举客户端。</summary>
     public bool HasSubscribers(string channel) =>
-        _clients.TryGetValue(channel, out var set) && !set.IsEmpty;
+        _channels.TryGetValue(channel, out var state) && !state.Clients.IsEmpty;
+
+    /// <summary>每当该频道接入新订阅端时原子递增，用于触发静止状态下的首帧/清屏补发。</summary>
+    public long GetSubscriberEpoch(string channel) =>
+        _channels.TryGetValue(channel, out var state) ? Volatile.Read(ref state.Epoch) : 0;
 
     public void Start(int port)
     {
@@ -129,15 +202,15 @@ connect();
         try { cts?.Cancel(); } catch { /* 忽略 */ }
         try { listener?.Stop(); } catch { /* 忽略 */ }
 
-        foreach (var channel in _clients.Values)
+        foreach (var state in _channels.Values)
         {
-            foreach (var pair in channel)
+            foreach (var pair in state.Clients)
             {
-                try { pair.Value.Abort(); } catch { /* 忽略 */ }
-                try { pair.Value.Dispose(); } catch { /* 忽略 */ }
+                try { pair.Value.Socket.Abort(); } catch { /* 忽略 */ }
+                try { pair.Value.Socket.Dispose(); } catch { /* 忽略 */ }
             }
         }
-        _clients.Clear();
+        _channels.Clear();
 
         try { acceptTask?.Wait(500); } catch { /* 退出时忽略超时 */ }
         try { cts?.Dispose(); } catch { /* 忽略 */ }
@@ -145,44 +218,60 @@ connect();
 
     public void Dispose() => Stop();
 
-    /// <summary>向指定频道的在线客户端并发广播一帧 WebP；失败/关闭的客户端自动移除并释放。</summary>
+    /// <summary>向指定频道的在线客户端并发广播一帧 WebP；单连接串行写锁保证线程安全，超时/失败客户端自动剔除。</summary>
     public async Task BroadcastAsync(string channel, ReadOnlyMemory<byte> webpBytes, CancellationToken cancellationToken = default)
     {
-        if (!_clients.TryGetValue(channel, out var set) || set.IsEmpty || webpBytes.IsEmpty)
+        if (!_channels.TryGetValue(channel, out var state) || state.Clients.IsEmpty || webpBytes.IsEmpty)
             return;
 
-        var tasks = new List<Task>(set.Count);
-        foreach (var pair in set)
-            tasks.Add(SendOneAsync(channel, set, pair.Key, pair.Value, webpBytes, cancellationToken));
+        var tasks = new List<Task>(state.Clients.Count);
+        foreach (var pair in state.Clients)
+            tasks.Add(SendOneAsync(state.Clients, pair.Key, pair.Value, webpBytes, cancellationToken));
 
         try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* 单客户端失败已在内部处理 */ }
     }
 
-    private async Task SendOneAsync(string channel, ConcurrentDictionary<Guid, WebSocket> set, Guid id, WebSocket socket,
+    private async Task SendOneAsync(ConcurrentDictionary<Guid, ClientSession> set, Guid id, ClientSession session,
         ReadOnlyMemory<byte> payload, CancellationToken cancellationToken)
     {
+        if (cancellationToken.IsCancellationRequested) return;
+
+        var lockTaken = false;
         try
         {
-            if (socket.State != WebSocketState.Open)
+            var serverToken = _cts?.Token ?? CancellationToken.None;
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+            sendCts.CancelAfter(SendTimeoutMs);
+
+            await session.SendLock.WaitAsync(sendCts.Token).ConfigureAwait(false);
+            lockTaken = true;
+
+            if (cancellationToken.IsCancellationRequested) return;
+            if (session.Socket.State != WebSocketState.Open)
             {
-                RemoveClient(set, id, socket);
+                RemoveClient(set, id, session);
                 return;
             }
 
-            await socket.SendAsync(payload, WebSocketMessageType.Binary, endOfMessage: true, cancellationToken)
+            await session.Socket.SendAsync(payload, WebSocketMessageType.Binary, endOfMessage: true, sendCts.Token)
                 .ConfigureAwait(false);
         }
         catch (Exception)
         {
-            RemoveClient(set, id, socket);
+            RemoveClient(set, id, session);
+        }
+        finally
+        {
+            if (lockTaken)
+                session.SendLock.Release();
         }
     }
 
-    private static void RemoveClient(ConcurrentDictionary<Guid, WebSocket> set, Guid id, WebSocket socket)
+    private static void RemoveClient(ConcurrentDictionary<Guid, ClientSession> set, Guid id, ClientSession session)
     {
         if (!set.TryRemove(id, out var removed)) return;
-        try { removed.Abort(); } catch { /* 忽略 */ }
-        try { removed.Dispose(); } catch { /* 忽略 */ }
+        try { removed.Socket.Abort(); } catch { /* 忽略 */ }
+        try { removed.Socket.Dispose(); } catch { /* 忽略 */ }
     }
 
     private async Task AcceptLoopAsync(TcpListener listener, CancellationToken token)
@@ -230,7 +319,7 @@ connect();
                 var request = await ReadRequestAsync(stream, headerCts.Token).ConfigureAwait(false);
                 if (request is null) return;
 
-                var (method, path, headers) = request.Value;
+                var (method, path, headers, leftover) = request.Value;
                 if (!method.Equals("GET", StringComparison.OrdinalIgnoreCase))
                 {
                     await WriteTextResponseAsync(stream, "405 Method Not Allowed", "text/plain; charset=utf-8",
@@ -242,14 +331,31 @@ connect();
                 {
                     var channel = path[4..];
                     if (Channels.Contains(channel, StringComparer.OrdinalIgnoreCase) &&
+                        headers.TryGetValue("Upgrade", out var upgrade) &&
+                        upgrade.Equals("websocket", StringComparison.OrdinalIgnoreCase) &&
                         headers.TryGetValue("Sec-WebSocket-Key", out var key) &&
                         !string.IsNullOrWhiteSpace(key))
                     {
-                        await HandleWebSocketAsync(stream, channel.ToLowerInvariant(), key.Trim(), token).ConfigureAwait(false);
+                        if (headers.TryGetValue("Origin", out var origin) && !IsAllowedOrigin(origin))
+                        {
+                            await WriteTextResponseAsync(stream, "403 Forbidden", "text/plain; charset=utf-8",
+                                "Forbidden Origin", token).ConfigureAwait(false);
+                            return;
+                        }
+
+                        if (TotalConnections >= MaxTotalWebSocketClients)
+                        {
+                            await WriteTextResponseAsync(stream, "503 Service Unavailable", "text/plain; charset=utf-8",
+                                "Too Many Connections", token).ConfigureAwait(false);
+                            return;
+                        }
+
+                        Stream wsStream = leftover.Length > 0 ? new PrefixedStream(leftover, stream) : stream;
+                        await HandleWebSocketAsync(stream, wsStream, channel.ToLowerInvariant(), key.Trim(), token).ConfigureAwait(false);
                         return;
                     }
                 }
-                else if (Channels.Contains(path[1..], StringComparer.OrdinalIgnoreCase) && path.StartsWith('/'))
+                else if (path.StartsWith('/') && Channels.Contains(path[1..], StringComparer.OrdinalIgnoreCase))
                 {
                     var bytes = Encoding.UTF8.GetBytes(PageHtml);
                     var header = $"HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n" +
@@ -271,20 +377,30 @@ connect();
         catch (Exception) { /* 单个异常连接不影响服务 */ }
     }
 
-    private async Task HandleWebSocketAsync(NetworkStream stream, string channel, string key, CancellationToken token)
+    private bool IsAllowedOrigin(string origin)
+    {
+        var trimmed = origin.Trim();
+        if (trimmed.Equals("null", StringComparison.OrdinalIgnoreCase)) return true;
+        return trimmed.Equals($"http://127.0.0.1:{Port}", StringComparison.OrdinalIgnoreCase) ||
+               trimmed.Equals($"http://localhost:{Port}", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task HandleWebSocketAsync(NetworkStream rawStream, Stream wsStream, string channel, string key, CancellationToken token)
     {
         var accept = Convert.ToBase64String(
             SHA1.HashData(Encoding.UTF8.GetBytes(key + WebSocketGuid)));
         var response = "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n" +
                        $"Sec-WebSocket-Accept: {accept}\r\n\r\n";
-        await stream.WriteAsync(Encoding.ASCII.GetBytes(response), token).ConfigureAwait(false);
-        await stream.FlushAsync(token).ConfigureAwait(false);
+        await rawStream.WriteAsync(Encoding.ASCII.GetBytes(response), token).ConfigureAwait(false);
+        await rawStream.FlushAsync(token).ConfigureAwait(false);
 
-        using var socket = WebSocket.CreateFromStream(stream, isServer: true, subProtocol: null,
+        using var socket = WebSocket.CreateFromStream(wsStream, isServer: true, subProtocol: null,
             keepAliveInterval: TimeSpan.FromSeconds(15));
         var id = Guid.NewGuid();
-        var set = _clients.GetOrAdd(channel, _ => new ConcurrentDictionary<Guid, WebSocket>());
-        set[id] = socket;
+        var session = new ClientSession { Socket = socket };
+        var state = _channels.GetOrAdd(channel, _ => new ChannelState());
+        state.Clients[id] = session;
+        Interlocked.Increment(ref state.Epoch);
 
         try
         {
@@ -294,12 +410,22 @@ connect();
                 var result = await socket.ReceiveAsync(buffer, token).ConfigureAwait(false);
                 if (result.MessageType == WebSocketMessageType.Close)
                 {
+                    state.Clients.TryRemove(id, out _);
+                    var lockTaken = false;
                     try
                     {
-                        await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None)
-                            .ConfigureAwait(false);
+                        lockTaken = await session.SendLock.WaitAsync(SendTimeoutMs, CancellationToken.None).ConfigureAwait(false);
+                        if (lockTaken && socket.State is WebSocketState.Open or WebSocketState.CloseReceived)
+                        {
+                            await socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None)
+                                .ConfigureAwait(false);
+                        }
                     }
                     catch (Exception) { /* 忽略关闭握手失败 */ }
+                    finally
+                    {
+                        if (lockTaken) session.SendLock.Release();
+                    }
                     break;
                 }
             }
@@ -310,12 +436,12 @@ connect();
         catch (Exception) { }
         finally
         {
-            set.TryRemove(id, out _);
+            state.Clients.TryRemove(id, out _);
             try { if (socket.State != WebSocketState.Closed) socket.Abort(); } catch { /* 忽略 */ }
         }
     }
 
-    private static async Task<(string Method, string Path, Dictionary<string, string> Headers)?> ReadRequestAsync(
+    private static async Task<(string Method, string Path, Dictionary<string, string> Headers, byte[] Leftover)?> ReadRequestAsync(
         NetworkStream stream, CancellationToken token)
     {
         var buffer = new byte[1024];
@@ -359,7 +485,9 @@ connect();
                 headers[lines[i][..colon].Trim()] = lines[i][(colon + 1)..].Trim();
             }
 
-            return (requestLine[0], path, headers);
+            var leftoverLen = length - end;
+            var leftover = leftoverLen > 0 ? data.AsSpan(end, leftoverLen).ToArray() : [];
+            return (requestLine[0], path, headers, leftover);
         }
 
         return null;
