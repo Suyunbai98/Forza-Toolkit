@@ -37,6 +37,9 @@ public sealed record LiveryItem
     public string? ThumbnailPath { get; init; }
     public string? ThumbnailFileName { get; init; }
 
+    /// <summary>header 末尾 16 字节编码的 26 位涂装 Token（无 header 时为 null）。</summary>
+    public string? LiveryToken { get; init; }
+
     public string? CarName { get; init; }
     public string? CarModel { get; init; }
 

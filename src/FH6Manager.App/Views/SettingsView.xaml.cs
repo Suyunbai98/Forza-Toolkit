@@ -16,6 +16,14 @@ public partial class SettingsView : UserControl
 {
     private bool _loadingTheme;
     private bool _loadingHud;
+    private bool _loadingInGame;
+
+    private static readonly (int Hold, int Interval, int Wrap, int Turn, int Switch)[] InGamePresets =
+    [
+        (25, 40, 120, 70, 400),
+        (35, 55, 180, 100, 500),
+        (50, 80, 260, 140, 650),
+    ];
 
     public SettingsView()
     {
@@ -36,6 +44,7 @@ public partial class SettingsView : UserControl
         VersionText.Text = "V" + info;
 
         RefreshHud();
+        RefreshInGame();
 
         var catalog = CarCatalog.LoadDefault((DataContext as MainViewModel)?.SelectedProfile?.Location.Game ?? Core.Save.GameTitle.FH6);
         CarTableText.Text = $"{catalog.Count} 条（在线表 + 本地表合并）";
@@ -159,6 +168,114 @@ public partial class SettingsView : UserControl
     private void OnHudSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => ApplyHud();
     private void OnHudSelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyHud();
     private void OnHudChecked(object sender, RoutedEventArgs e) => ApplyHud();
+
+    private void RefreshInGame()
+    {
+        _loadingInGame = true;
+        try
+        {
+            var s = SettingsStore.Current.InGame;
+            InGameRowsBox.SelectedIndex = s.MyDesignsRows >= 3 ? 1 : 0;
+            InGameOffsetBox.Text = s.ServerLiveriesOffset.ToString();
+            InGameHoldBox.Text = s.NavKeyHoldMs.ToString();
+            InGameIntervalBox.Text = s.NavKeyIntervalMs.ToString();
+            InGameWrapBox.Text = s.NavWrapDelayMs.ToString();
+            InGameTurnBox.Text = s.NavTurnDelayMs.ToString();
+            InGameSwitchBox.Text = s.NavSwitchDelayMs.ToString();
+            InGameParkCursorBox.IsChecked = s.NavParkCursor;
+
+            var presetIndex = 3;
+            for (var i = 0; i < InGamePresets.Length; i++)
+            {
+                if (InGamePresets[i] == (s.NavKeyHoldMs, s.NavKeyIntervalMs, s.NavWrapDelayMs, s.NavTurnDelayMs, s.NavSwitchDelayMs))
+                    presetIndex = i;
+            }
+            InGameSpeedBox.SelectedIndex = presetIndex;
+        }
+        finally
+        {
+            _loadingInGame = false;
+        }
+    }
+
+    private void ApplyInGame(bool updateSpeedBox = false)
+    {
+        if (_loadingInGame) return;
+        if (InGameRowsBox is null || InGameOffsetBox is null || InGameHoldBox is null || InGameIntervalBox is null ||
+            InGameWrapBox is null || InGameTurnBox is null || InGameSwitchBox is null || InGameParkCursorBox is null ||
+            InGameSpeedBox is null)
+        {
+            return;
+        }
+
+        var s = SettingsStore.Current.InGame;
+        s.MyDesignsRows = InGameRowsBox.SelectedIndex == 1 ? 3 : 2;
+        s.ServerLiveriesOffset = ParseClamped(InGameOffsetBox.Text, s.ServerLiveriesOffset, 0, 50);
+        s.NavKeyHoldMs = ParseClamped(InGameHoldBox.Text, s.NavKeyHoldMs, 10, 500);
+        s.NavKeyIntervalMs = ParseClamped(InGameIntervalBox.Text, s.NavKeyIntervalMs, 15, 2000);
+        s.NavWrapDelayMs = ParseClamped(InGameWrapBox.Text, s.NavWrapDelayMs, 0, 2000);
+        s.NavTurnDelayMs = ParseClamped(InGameTurnBox.Text, s.NavTurnDelayMs, 0, 2000);
+        s.NavSwitchDelayMs = ParseClamped(InGameSwitchBox.Text, s.NavSwitchDelayMs, 50, 5000);
+        s.NavParkCursor = InGameParkCursorBox.IsChecked == true;
+
+        InGameOffsetBox.Text = s.ServerLiveriesOffset.ToString();
+        InGameHoldBox.Text = s.NavKeyHoldMs.ToString();
+        InGameIntervalBox.Text = s.NavKeyIntervalMs.ToString();
+        InGameWrapBox.Text = s.NavWrapDelayMs.ToString();
+        InGameTurnBox.Text = s.NavTurnDelayMs.ToString();
+        InGameSwitchBox.Text = s.NavSwitchDelayMs.ToString();
+
+        SettingsStore.Save();
+        (DataContext as MainViewModel)?.ApplyInGameLayout();
+
+        if (updateSpeedBox)
+        {
+            var presetIndex = 3;
+            for (var i = 0; i < InGamePresets.Length; i++)
+            {
+                if (InGamePresets[i] == (s.NavKeyHoldMs, s.NavKeyIntervalMs, s.NavWrapDelayMs, s.NavTurnDelayMs, s.NavSwitchDelayMs))
+                    presetIndex = i;
+            }
+
+            _loadingInGame = true;
+            InGameSpeedBox.SelectedIndex = presetIndex;
+            _loadingInGame = false;
+        }
+    }
+
+    private static int ParseClamped(string text, int fallback, int min, int max) =>
+        int.TryParse(text.Trim(), out var value) ? Math.Clamp(value, min, max) : Math.Clamp(fallback, min, max);
+
+    private void OnInGameSelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingInGame) return;
+        if (ReferenceEquals(sender, InGameSpeedBox))
+        {
+            var index = InGameSpeedBox.SelectedIndex;
+            if (index >= 0 && index < InGamePresets.Length)
+            {
+                var preset = InGamePresets[index];
+                InGameHoldBox.Text = preset.Hold.ToString();
+                InGameIntervalBox.Text = preset.Interval.ToString();
+                InGameWrapBox.Text = preset.Wrap.ToString();
+                InGameTurnBox.Text = preset.Turn.ToString();
+                InGameSwitchBox.Text = preset.Switch.ToString();
+                ApplyInGame();
+            }
+            return;
+        }
+
+        ApplyInGame();
+    }
+
+    private void OnInGameTextChanged(object sender, RoutedEventArgs e) => ApplyInGame(updateSpeedBox: true);
+
+    private void OnInGameKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) ApplyInGame(updateSpeedBox: true);
+    }
+
+    private void OnInGameChecked(object sender, RoutedEventArgs e) => ApplyInGame();
 
     private void OnThemeChanged(object sender, SelectionChangedEventArgs e)
     {

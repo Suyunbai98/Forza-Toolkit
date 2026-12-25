@@ -226,6 +226,76 @@
         </StackPanel>
       </Border>
 
+      <!-- 游戏内定位 -->
+      <TextBlock Text="游戏内定位" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
+                 Margin="0,24,0,0"/>
+      <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
+              CornerRadius="12" Padding="18" Margin="0,10,0,0">
+        <StackPanel>
+          <TextBlock Text="只读计算「我的设计」网格位置并发送最短方向键；不注入游戏、不修改存档。定位前请先打开「我的设计」并停在 1行1列。"
+                     Foreground="{DynamicResource TextMuted}" FontSize="11" TextWrapping="Wrap"/>
+
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="网格行数" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="InGameRowsBox" Grid.Column="1" Style="{StaticResource DarkCombo}" Width="140" Height="30"
+                      HorizontalAlignment="Left" SelectionChanged="OnInGameSelectionChanged">
+              <ComboBoxItem Content="2 行（原版）"/>
+              <ComboBoxItem Content="3 行（Mod）"/>
+            </ComboBox>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+              <TextBlock Text="官赠涂装偏移" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"
+                         Margin="0,0,8,0"/>
+              <TextBox x:Name="InGameOffsetBox" Width="60" Height="30" HorizontalContentAlignment="Center"
+                       VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"
+                       ToolTip="官方赠送的服务器端涂装数量（0–50），会整体后移本地涂装位置"/>
+            </StackPanel>
+          </Grid>
+
+          <Grid Margin="0,12,0,0">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="按键速度" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="InGameSpeedBox" Grid.Column="1" Style="{StaticResource DarkCombo}" Width="140" Height="30"
+                      HorizontalAlignment="Left" SelectionChanged="OnInGameSelectionChanged">
+              <ComboBoxItem Content="快"/>
+              <ComboBoxItem Content="标准"/>
+              <ComboBoxItem Content="稳妥"/>
+              <ComboBoxItem Content="自定义"/>
+            </ComboBox>
+            <CheckBox x:Name="InGameParkCursorBox" Grid.Column="2" Content="发键前停靠鼠标"
+                      Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"
+                      ToolTip="将鼠标移到游戏窗口左上安全边缘，避免悬停卡片抢走键盘焦点；发送途中鼠标移动超过 12px 会中止"
+                      Checked="OnInGameChecked" Unchecked="OnInGameChecked"/>
+          </Grid>
+
+          <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+            <TextBlock Text="按住(ms)" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBox x:Name="InGameHoldBox" Width="54" Height="30" Margin="6,0,14,0" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"/>
+            <TextBlock Text="间隔(ms)" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBox x:Name="InGameIntervalBox" Width="54" Height="30" Margin="6,0,14,0" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"/>
+            <TextBlock Text="环绕(ms)" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBox x:Name="InGameWrapBox" Width="54" Height="30" Margin="6,0,14,0" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"/>
+            <TextBlock Text="转向(ms)" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBox x:Name="InGameTurnBox" Width="54" Height="30" Margin="6,0,14,0" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"/>
+            <TextBlock Text="切窗等待(ms)" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+            <TextBox x:Name="InGameSwitchBox" Width="60" Height="30" Margin="6,0,0,0" HorizontalContentAlignment="Center"
+                     VerticalContentAlignment="Center" LostFocus="OnInGameTextChanged" KeyDown="OnInGameKeyDown"/>
+          </StackPanel>
+        </StackPanel>
+      </Border>
+
       <!-- 软件信息 -->
       <TextBlock Text="软件信息" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"
                  Margin="0,24,0,0"/>

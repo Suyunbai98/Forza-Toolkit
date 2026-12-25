@@ -197,6 +197,7 @@
       <Grid Grid.Column="0">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
+          <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -248,7 +249,29 @@
                      Width="40" VerticalAlignment="Center"/>
         </StackPanel>
 
-        <ListBox Grid.Row="1" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="20,4,20,2">
+          <TextBlock Text="喷涂状态" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+          <ComboBox ItemsSource="{Binding AppliedFilterOptions}" SelectedIndex="{Binding SelectedAppliedFilterIndex, Mode=TwoWay}"
+                    IsEnabled="{Binding CanFilterApplied}" Style="{StaticResource DarkCombo}" Width="108" Height="30"
+                    Margin="8,0,0,0"/>
+          <TextBlock Text="{Binding AppliedSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11"
+                     VerticalAlignment="Center" Margin="12,0,0,0"/>
+          <TextBlock Text="待检测：未找到或无法读取游戏缩略图清单 .manifest，已禁用喷涂筛选。" Foreground="{DynamicResource TextFaint}"
+                     FontSize="10" VerticalAlignment="Center" Margin="10,0,0,0">
+            <TextBlock.Style>
+              <Style TargetType="TextBlock">
+                <Setter Property="Visibility" Value="Collapsed"/>
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding CanFilterApplied}" Value="False">
+                    <Setter Property="Visibility" Value="Visible"/>
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </TextBlock.Style>
+          </TextBlock>
+        </StackPanel>
+
+        <ListBox Grid.Row="2" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
                SelectionMode="Extended"
                Background="Transparent" BorderThickness="0" Padding="20,20,4,20"
                ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -289,7 +312,19 @@
             <StackPanel ToolTip="{Binding Tooltip}" Width="250"
                         LayoutTransform="{Binding DataContext.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
               <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
-                <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                <Grid>
+                  <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                  <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
+                          Background="#B3000000" CornerRadius="6" Padding="6,2"
+                          Visibility="{Binding HasGamePosition, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="{Binding GamePositionText}" Foreground="#FFFFFF" FontSize="10" FontWeight="SemiBold"/>
+                  </Border>
+                  <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
+                          Background="#E69F00" CornerRadius="6" Padding="6,2"
+                          Visibility="{Binding ShowAppliedBadge, Converter={StaticResource BoolToVis}}">
+                    <TextBlock Text="已喷涂" Foreground="#1A1A1A" FontSize="10" FontWeight="SemiBold"/>
+                  </Border>
+                </Grid>
               </Border>
               <StackPanel Margin="12,10,12,12">
                 <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
@@ -336,6 +371,9 @@
                 <RowDefinition Height="28"/>
                 <RowDefinition Height="28"/>
                 <RowDefinition Height="28"/>
+                <RowDefinition Height="28"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="28"/>
                 <RowDefinition Height="Auto"/>
               </Grid.RowDefinitions>
 
@@ -357,7 +395,17 @@
               <TextBlock Grid.Row="5" Text="涂装层数" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
               <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
 
-              <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
+              <TextBlock Grid.Row="6" Text="游戏内位置" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding GamePositionDetail}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
+
+              <TextBlock Grid.Row="7" Text="按键路径" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding GamePathDetail}" Foreground="{DynamicResource TextValue}" FontSize="12"
+                         TextWrapping="Wrap" Margin="0,4,0,4"/>
+
+              <TextBlock Grid.Row="8" Text="喷涂状态" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+              <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppliedStateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
+
+              <TextBlock Grid.Row="9" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
                          FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
@@ -374,6 +422,12 @@
 
             <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,16,0,0"
                        TextWrapping="Wrap"/>
+
+            <Button x:Name="NavigateButton" Content="定位到游戏" Height="36" Margin="0,14,0,0"
+                    Click="OnNavigateToGameClick"
+                    ToolTip="自动切换到游戏窗口并发送最短方向键；发送期间按钮变为「取消定位」"/>
+            <TextBlock Text="请先在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
+                       Foreground="{DynamicResource TextFaint}" FontSize="10" TextWrapping="Wrap" Margin="0,6,0,0"/>
 
             <Grid Margin="0,16,0,0">
               <Grid.ColumnDefinitions>
@@ -627,8 +681,12 @@
     <!-- 状态栏 -->
     <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,1,0,0">
       <Grid Margin="24,0">
-        <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"
-                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
+                    Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
+          <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding AppliedSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11"
+                     VerticalAlignment="Center" Margin="14,0,0,0"/>
+        </StackPanel>
         <TextBlock Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"
                    Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}"/>
         <TextBlock Text="{Binding SaveRoot}" Foreground="{DynamicResource TextGhost}" FontSize="10" HorizontalAlignment="Right"

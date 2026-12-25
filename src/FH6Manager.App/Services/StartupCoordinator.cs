@@ -150,6 +150,8 @@ public sealed class StartupCoordinator
         {
             if (FindChild<TelemetryView>(_window) is { } tv && FindChild<ScrollViewer>(tv) is { } sv)
                 sv.ScrollToEnd();
+            if (FindChild<Views.SettingsView>(_window) is { } settings && FindChild<ScrollViewer>(settings) is { } ssv)
+                ssv.ScrollToEnd();
             await Task.Delay(400);
         }
 

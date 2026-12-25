@@ -15,6 +15,8 @@ public partial class MainWindow : Window
     private readonly ILiveryWorkflow _livery;
     private readonly CarTableWorkflow _carTable;
     private bool _isTransferring;
+    private CancellationTokenSource? _navigateCts;
+    private bool _isNavigating;
 
     public MainWindow()
     {
@@ -163,8 +165,80 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
     }
 
+    private async void OnNavigateToGameClick(object sender, RoutedEventArgs e)
+    {
+        if (_navigateCts is not null)
+        {
+            _navigateCts.Cancel(); // 发送期间按钮为「取消定位」
+            return;
+        }
+
+        if (_isNavigating) return;
+        if (_viewModel.Selected is not { } card || _viewModel.SelectedProfile is not { } profile) return;
+        if (!card.HasGamePosition)
+        {
+            _dialogs.Info(this, "当前涂装缺少游戏内位置信息，请刷新涂装库后重试。", "定位到游戏");
+            return;
+        }
+
+        _isNavigating = true;
+        var cts = new CancellationTokenSource();
+        _navigateCts = cts;
+        NavigateButton.Content = "取消定位";
+
+        try
+        {
+            var timing = SettingsStore.Current.InGame.Snapshot();
+            var navigationFinished = false;
+            var progress = new Progress<NavigationProgress>(p =>
+            {
+                if (!navigationFinished && !cts.IsCancellationRequested)
+                    _viewModel.Status = $"正在定位 {p.PositionLabel}（{p.Sent} / {p.Total}）…";
+            });
+
+            var outcome = await InGameNavigator.NavigateAsync(
+                profile.Location.ContainersRoot,
+                card.Item.ContainerName,
+                timing,
+                progress,
+                cts.Token);
+            navigationFinished = true;
+
+            var (message, isFailure) = DescribeNavigationOutcome(outcome, card.GamePositionText);
+            _viewModel.Status = message;
+            if (isFailure) _dialogs.Warning(this, message, "定位到游戏");
+        }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "定位失败：" + ex.Message;
+            _dialogs.Error(this, ex.Message, "定位到游戏");
+        }
+        finally
+        {
+            _isNavigating = false;
+            if (ReferenceEquals(_navigateCts, cts)) _navigateCts = null;
+            cts.Dispose();
+            NavigateButton.Content = "定位到游戏";
+        }
+    }
+
+    private static (string Message, bool IsFailure) DescribeNavigationOutcome(NavigationOutcome outcome, string position) => outcome switch
+    {
+        NavigationOutcome.Completed => ($"定位完成：已发送最短方向键序列到 {position}。", false),
+        NavigationOutcome.AlreadyAtOrigin => ("已在 1行1列，无需按键。", false),
+        NavigationOutcome.GameNotFound => ("未检测到运行中的 Forza Horizon 6 游戏窗口，请先启动游戏并打开「我的设计」。", true),
+        NavigationOutcome.GameElevated => ("游戏以管理员权限运行，而工具箱为普通权限；请以管理员身份重新启动工具箱后再试。", true),
+        NavigationOutcome.ActivationFailed => ("无法切换到游戏窗口，请手动点击一下游戏窗口后重试。", true),
+        NavigationOutcome.FocusLost => ("发送途中游戏失去焦点，已安全中止。", true),
+        NavigationOutcome.MouseMoved => ("检测到鼠标移动，已安全中止。可关闭「发键前停靠鼠标」后重试。", true),
+        NavigationOutcome.CancelledByUser => ("已取消定位。", false),
+        NavigationOutcome.LiveryNotInSave => ("实时重扫发现该涂装已不在当前存档目录中，请刷新涂装库后重试。", true),
+        _ => ("定位未完成。", true),
+    };
+
     protected override void OnClosed(EventArgs e)
     {
+        _navigateCts?.Cancel();
         HudService.Instance.Stop();
         base.OnClosed(e);
     }

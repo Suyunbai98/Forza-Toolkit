@@ -30,13 +30,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             new SortOption("下载时间（旧→新）", nameof(LiveryCard.DownloadedAt), ListSortDirection.Ascending),
             new SortOption("标题", nameof(LiveryCard.Title), ListSortDirection.Ascending),
             new SortOption("作者", nameof(LiveryCard.Author), ListSortDirection.Ascending),
+            new SortOption("游戏内顺序", nameof(LiveryCard.GameOrderIndex), ListSortDirection.Ascending),
         ];
         _selectedSort = SortOptions[0];
         _selectedNav = NavItems[0];
 
         Items = new ObservableCollection<LiveryCard>();
         View = CollectionViewSource.GetDefaultView(Items);
-        View.Filter = o => o is LiveryCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
+        View.Filter = o => o is LiveryCard card && MatchesFilter(card);
         ApplySort();
     }
 
@@ -104,6 +105,154 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ObservableCollection<LiveryCard> Items { get; }
     public ObservableCollection<SaveProfile> Profiles { get; } = [];
     public ICollectionView View { get; }
+
+    // ---- 游戏内网格位置 ----
+    public InGameLiveryLayout? GameLayout { get; private set; }
+
+    /// <summary>按当前设置重建每张卡片的游戏内位置/最短路径，并刷新"游戏内顺序"排序与位置角标。</summary>
+    public void ApplyInGameLayout()
+    {
+        var timing = SettingsStore.Current.InGame.Snapshot();
+        var layout = InGameLiveryLayout.Build(Items.Select(c => c.Item), timing.Rows, timing.ServerLiveriesOffset);
+        GameLayout = layout;
+        foreach (var card in Items)
+        {
+            if (layout.TryGetSlot(card.Item.ContainerName, out var slot))
+                card.SetGameSlot(slot);
+        }
+
+        View.Refresh();
+    }
+
+    // ---- 已喷涂检测（.manifest 三态）----
+    public IReadOnlyList<string> AppliedFilterOptions { get; } = ["全部", "仅已喷涂", "仅未喷涂"];
+
+    private int _selectedAppliedFilterIndex;
+    public int SelectedAppliedFilterIndex
+    {
+        get => _selectedAppliedFilterIndex;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 2);
+            if (!CanFilterApplied && clamped != 0) clamped = 0;
+            if (Set(ref _selectedAppliedFilterIndex, clamped)) View.Refresh();
+        }
+    }
+
+    private bool _canFilterApplied;
+    public bool CanFilterApplied
+    {
+        get => _canFilterApplied;
+        private set => Set(ref _canFilterApplied, value);
+    }
+
+    private string _appliedSummary = "喷涂状态：待检测";
+    public string AppliedSummary
+    {
+        get => _appliedSummary;
+        private set => Set(ref _appliedSummary, value);
+    }
+
+    private System.Windows.Threading.DispatcherTimer? _manifestTimer;
+    private bool _appliedRefreshing;
+    private string? _manifestPath;
+    private (long Length, long Ticks)? _manifestSignature;
+    private bool _manifestAvailable;
+
+    private sealed record AppliedSnapshot(
+        bool Available, HashSet<string> Tokens, string? Path, (long Length, long Ticks)? Signature);
+
+    private static (string? Path, (long Length, long Ticks)? Signature) ProbeManifest()
+    {
+        var path = ThumbnailCacheManifest.FindManifestPath();
+        if (path is null) return (null, null);
+        try
+        {
+            var info = new FileInfo(path);
+            return (path, (info.Length, info.LastWriteTimeUtc.Ticks));
+        }
+        catch (Exception)
+        {
+            return (path, null);
+        }
+    }
+
+    /// <summary>读取 .manifest 并按三态更新卡片（成功命中 true / 未命中 false / 不可用 null）。</summary>
+    public async Task RefreshAppliedStateAsync(bool force = false)
+    {
+        if (_appliedRefreshing) return;
+        _appliedRefreshing = true;
+
+        try
+        {
+            // 先只读 (Length, LastWriteTimeUtc) 轻量签名；未变化时不重读/重解析整个 manifest。
+            var probe = await Task.Run(ProbeManifest);
+            if (!force && probe.Path == _manifestPath && probe.Signature == _manifestSignature)
+                return;
+
+            AppliedSnapshot snapshot;
+            if (probe.Path is null)
+            {
+                snapshot = new AppliedSnapshot(false, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null, probe.Signature);
+            }
+            else
+            {
+                var result = await Task.Run(() => ThumbnailCacheManifest.LoadApplied(probe.Path));
+                snapshot = new AppliedSnapshot(
+                    result.Available,
+                    new HashSet<string>(result.AppliedTokens, StringComparer.OrdinalIgnoreCase),
+                    probe.Path,
+                    probe.Signature);
+            }
+
+            _manifestPath = snapshot.Path;
+            _manifestSignature = snapshot.Signature;
+            _manifestAvailable = snapshot.Available;
+
+            if (snapshot.Available)
+            {
+                foreach (var card in Items)
+                {
+                    var token = card.Item.LiveryToken;
+                    card.IsApplied = token is { Length: > 0 } ? snapshot.Tokens.Contains(token) : null;
+                }
+            }
+            else
+            {
+                foreach (var card in Items) card.IsApplied = null;
+            }
+
+            CanFilterApplied = snapshot.Available;
+            if (!snapshot.Available) SelectedAppliedFilterIndex = 0; // 待检测时绝不筛选“未喷涂”
+            AppliedSummary = snapshot.Available
+                ? $"已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
+                : "喷涂状态：待检测";
+            View.Refresh();
+        }
+        catch (Exception)
+        {
+            // 任何异常都保持三态 null（待检测），不误判为未喷涂
+        }
+        finally
+        {
+            _appliedRefreshing = false;
+        }
+    }
+
+    private void EnsureManifestTimer()
+    {
+        if (_manifestTimer is not null) return;
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null) return;
+
+        _manifestTimer = new System.Windows.Threading.DispatcherTimer(
+            System.Windows.Threading.DispatcherPriority.Background, dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(2.5),
+        };
+        _manifestTimer.Tick += async (_, _) => await RefreshAppliedStateAsync();
+        _manifestTimer.Start();
+    }
 
     public string SearchText
     {
@@ -319,6 +468,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         foreach (var item in result.Liveries)
             Items.Add(new LiveryCard(item));
 
+        ApplyInGameLayout();
+
         var mismatched = Items.Count(i => i.Mismatch);
         Status = $"{profile.DisplayName} · 涂装 {Items.Count} 个 · 车表 {CarCatalogCount} 条" +
                  (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
@@ -326,6 +477,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Selected = Items.FirstOrDefault();
         Busy = false;
         RebuildCarFilters();
+
+        _manifestSignature = null;
+        _manifestPath = null;
+        await RefreshAppliedStateAsync(force: true);
+        EnsureManifestTimer();
 
         _thumbnailCts?.Cancel();
         _thumbnailCts = new CancellationTokenSource();
@@ -375,9 +531,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!IsLiveryMode && SelectedProfile is not null) await Tuning.LoadAsync(SelectedProfile);
     }
 
-    private bool MatchesFilter(int carId, string searchBlob) =>
-        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == carId) &&
-        (string.IsNullOrWhiteSpace(SearchText) || searchBlob.Contains(SearchText.ToLowerInvariant()));
+    private bool MatchesFilter(LiveryCard card) =>
+        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == card.Item.CarId) &&
+        (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant())) &&
+        MatchesAppliedFilter(card);
+
+    private bool MatchesAppliedFilter(LiveryCard card) => MatchesAppliedFilter(SelectedAppliedFilterIndex, card.IsApplied);
+
+    /// <summary>0=全部；1=仅已喷涂；2=仅未喷涂（null 待检测永不计入未喷涂）。</summary>
+    public static bool MatchesAppliedFilter(int filterIndex, bool? isApplied) => filterIndex switch
+    {
+        1 => isApplied == true,
+        2 => isApplied == false,
+        _ => true,
+    };
 
     private void RebuildCarFilters()
     {

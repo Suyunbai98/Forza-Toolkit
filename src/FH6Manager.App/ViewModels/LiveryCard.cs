@@ -8,6 +8,12 @@ namespace FH6Manager.App.ViewModels;
 public sealed class LiveryCard : INotifyPropertyChanged
 {
     private ImageSource? _thumbnail;
+    private bool? _isApplied;
+    private int _gameOrderIndex = int.MaxValue;
+    private string _gamePositionText = string.Empty;
+    private string _navigationPathText = string.Empty;
+    private string _gamePositionDetail = string.Empty;
+    private string _gamePathDetail = string.Empty;
 
     public LiveryCard(LiveryItem item) => Item = item;
 
@@ -49,7 +55,54 @@ public sealed class LiveryCard : INotifyPropertyChanged
 
     public string SearchBlob => Item.SearchText;
 
-    public string Tooltip => $"{Item.ContainerName}\n{Item.CarLabel}";
+    /// <summary>null = 待检测（.manifest 不可用或缺少 Token），false = 未喷涂，true = 已喷涂在车上。</summary>
+    public bool? IsApplied
+    {
+        get => _isApplied;
+        set
+        {
+            if (_isApplied == value) return;
+            _isApplied = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsApplied)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowAppliedBadge)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AppliedStateText)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
+        }
+    }
+
+    public bool ShowAppliedBadge => IsApplied == true;
+    public string AppliedStateText => IsApplied switch { true => "已喷涂在车上", false => "未喷涂", _ => "待检测" };
+
+    public int GameOrderIndex => _gameOrderIndex;
+    public string GamePositionText => _gamePositionText;
+    public string NavigationPathText => _navigationPathText;
+    public string GamePositionDetail => _gamePositionDetail;
+    public string GamePathDetail => _gamePathDetail;
+    public bool HasGamePosition => _gamePositionText.Length > 0;
+
+    public void SetGameSlot(InGameLiverySlot slot)
+    {
+        var plan = InGameLiveryLayout.PlanFromOrigin(slot);
+        _gameOrderIndex = slot.Index;
+        _gamePositionText = slot.PositionLabel;
+        _navigationPathText = plan.FormatPath();
+        _gamePositionDetail = $"{slot.PositionLabel}（共 {slot.TotalColumns} 列）";
+        _gamePathDetail = _navigationPathText;
+
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GameOrderIndex)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GamePositionText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(NavigationPathText)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GamePositionDetail)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GamePathDetail)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasGamePosition)));
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
+    }
+
+    public string Tooltip => $"{Item.ContainerName}\n{Item.CarLabel}" +
+                             (HasGamePosition
+                                 ? $"\n游戏内位置：{_gamePositionDetail}\n按键路径：{_navigationPathText}"
+                                 : string.Empty) +
+                             $"\n喷涂状态：{AppliedStateText}";
 
     public event PropertyChangedEventHandler? PropertyChanged;
 }

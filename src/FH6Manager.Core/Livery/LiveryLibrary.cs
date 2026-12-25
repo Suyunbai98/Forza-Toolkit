@@ -111,6 +111,7 @@ public static partial class LiveryLibrary
             PayloadBytes = envelope.UncompressedLength,
             ThumbnailPath = thumbnail?.FullName,
             ThumbnailFileName = thumbnail?.Name,
+            LiveryToken = header?.LiveryToken is { Length: > 0 } token ? token : null,
             CarName = car?.Name,
             CarModel = car?.Model,
         };

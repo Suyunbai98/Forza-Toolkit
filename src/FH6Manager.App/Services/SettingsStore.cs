@@ -7,7 +7,41 @@ public sealed class AppSettings
 {
     public string Theme { get; set; } = "Dark";
     public HudSettings Hud { get; set; } = new();
+    public InGameNavigationSettings InGame { get; set; } = new();
 }
+
+/// <summary>游戏内涂装定位的参数（行数/官赠偏移/发键节奏），默认值见 V1.0.8 方案。</summary>
+public sealed class InGameNavigationSettings
+{
+    public int MyDesignsRows { get; set; } = 2;
+    public int ServerLiveriesOffset { get; set; }
+    public int NavSwitchDelayMs { get; set; } = 500;
+    public int NavKeyHoldMs { get; set; } = 35;
+    public int NavKeyIntervalMs { get; set; } = 55;
+    public int NavWrapDelayMs { get; set; } = 180;
+    public int NavTurnDelayMs { get; set; } = 100;
+    public bool NavParkCursor { get; set; } = true;
+
+    public InGameNavigationTiming Snapshot() => new(
+        Math.Clamp(MyDesignsRows, 1, 3),
+        Math.Clamp(ServerLiveriesOffset, 0, 50),
+        Math.Clamp(NavSwitchDelayMs, 50, 5000),
+        Math.Clamp(NavKeyHoldMs, 10, 500),
+        Math.Clamp(NavKeyIntervalMs, 15, 2000),
+        Math.Clamp(NavWrapDelayMs, 0, 2000),
+        Math.Clamp(NavTurnDelayMs, 0, 2000),
+        NavParkCursor);
+}
+
+public readonly record struct InGameNavigationTiming(
+    int Rows,
+    int ServerLiveriesOffset,
+    int SwitchDelayMs,
+    int KeyHoldMs,
+    int KeyIntervalMs,
+    int WrapDelayMs,
+    int TurnDelayMs,
+    bool ParkCursor);
 
 /// <summary>
 /// 用户设置的全局入口：文件放在软件自身目录（与 FH6Manager.exe 同目录的 settings.json），

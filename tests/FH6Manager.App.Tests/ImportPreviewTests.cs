@@ -72,6 +72,20 @@ public sealed class ImportPreviewTests : IDisposable
         Assert.Contains(nameof(ImportPreviewItem.IsSelected), changed);
     }
 
+    [Fact]
+    public void AppliedFilterNeverTreatsUnknownAsUnapplied()
+    {
+        Assert.True(MainViewModel.MatchesAppliedFilter(0, null));
+        Assert.False(MainViewModel.MatchesAppliedFilter(1, null));
+        Assert.False(MainViewModel.MatchesAppliedFilter(2, null));
+
+        Assert.True(MainViewModel.MatchesAppliedFilter(1, true));
+        Assert.False(MainViewModel.MatchesAppliedFilter(2, true));
+
+        Assert.True(MainViewModel.MatchesAppliedFilter(2, false));
+        Assert.False(MainViewModel.MatchesAppliedFilter(1, false));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

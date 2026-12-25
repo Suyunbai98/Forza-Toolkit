@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using FH6Manager.Core.Livery;
 
 namespace FH6Manager.Core.Save;
 
@@ -22,6 +23,9 @@ public sealed record SaveHeader(
 {
     public int LeftoverBytes => Raw.Length - ParsedBytes;
     public bool IsParsed => ParseError is null && DisplayName is not null;
+
+    /// <summary>header 末尾 16 字节换算出的 26 位涂装 Token（用于 .manifest 已喷涂检测）。</summary>
+    public string LiveryToken => ThumbnailCacheManifest.EncodeLiveryToken(Raw);
 
     public static SaveHeader Parse(ReadOnlySpan<byte> data)
     {
