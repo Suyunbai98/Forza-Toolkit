@@ -144,27 +144,6 @@
           </StackPanel>
         </Border>
 
-        <Border x:Name="PresetAeroCard" Width="242" Background="{DynamicResource Card}"
-                BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="12"
-                Margin="0,0,8,16" Cursor="Hand" MouseLeftButtonUp="OnPresetAeroClick">
-          <StackPanel>
-            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="180" Visibility="Collapsed">
-              <Image x:Name="PresetAeroImage" Stretch="Uniform"/>
-            </Border>
-            <Grid Margin="0,10,0,0">
-              <StackPanel>
-                <TextBlock Text="流光弧影" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
-                <TextBlock Text="曲面玻璃 · 挡位 · 3位车速 · 弧轨转速" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                           Margin="0,3,0,0"/>
-              </StackPanel>
-              <Border x:Name="PresetAeroBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
-                      Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
-                <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
-              </Border>
-            </Grid>
-          </StackPanel>
-        </Border>
-
       </WrapPanel>
 
       <!-- 副 HUD -->

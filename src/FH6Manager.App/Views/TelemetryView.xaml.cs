@@ -694,7 +694,6 @@ public partial class TelemetryView : UserControl
 
         Mark(PresetDetailedCard, PresetDetailedBadge, currentId == "detailed-info");
         Mark(PresetF1Card, PresetF1Badge, currentId == "f1-classic");
-        Mark(PresetAeroCard, PresetAeroBadge, currentId == "aero-curve");
     }
 
     private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -714,13 +713,6 @@ public partial class TelemetryView : UserControl
     private void OnPresetF1Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         HudService.Instance.SetPreset("f1-classic");
-        RefreshAll();
-        UpdateStatus();
-    }
-
-    private void OnPresetAeroClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
-    {
-        HudService.Instance.SetPreset("aero-curve");
         RefreshAll();
         UpdateStatus();
     }

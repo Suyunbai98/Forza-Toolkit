@@ -11,15 +11,17 @@ public sealed class AeroCurveRendererTests
         new(speed, rpm, ratio, gear, 0.5f, 0.2f, 0, 0, 120f, "kW", 300f, 1.2f, true, "KM/H", redline, false, stale, blink, true, false);
 
     [Fact]
-    public void RegisteredAsPreset04WithExpectedIdNameAndSize()
+    public void Preset04IsDetachedFromFrontendAndRendererRemainsIntact()
     {
-        var preset = Assert.Single(HudPreset.All, p => p.Id == "aero-curve");
-        Assert.Equal("流光弧影", preset.Name);
-        Assert.Same(preset, HudPreset.Get("aero-curve"));
-        Assert.Equal(580f, preset.DesignSize.Width);
-        Assert.Equal(136f, preset.DesignSize.Height);
-        Assert.Equal(4, HudPreset.All.Count);
-        Assert.Equal(4, HudPreset.All.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+        Assert.DoesNotContain(HudPreset.All, p => p.Id == "aero-curve");
+        Assert.Same(HudPreset.Default, HudPreset.Get("aero-curve"));
+        Assert.Equal(3, HudPreset.All.Count);
+        Assert.Equal(3, HudPreset.All.Select(p => p.Id).Distinct(StringComparer.OrdinalIgnoreCase).Count());
+
+        using var renderer = new AeroCurveRenderer();
+        Assert.Equal("流光弧影", renderer.Name);
+        Assert.Equal(580f, renderer.DesignSize.Width);
+        Assert.Equal(136f, renderer.DesignSize.Height);
     }
 
     [Theory]

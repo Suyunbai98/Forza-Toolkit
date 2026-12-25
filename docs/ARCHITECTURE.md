@@ -29,8 +29,8 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（178 项） |
-| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图/OBS/导入预览测试（50 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（192 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图/OBS/导入预览/并发测试（56 项） |
 
 ### 2.2 依赖方向
 
@@ -307,7 +307,7 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | racing-classic | 竞速经典 | 450×140 | RacingStripRenderer |
 | detailed-info | 详实信息 | 580×210 | DetailedInfoRenderer |
 | f1-classic | 现代F1 | 520×520 | F1ClassicRenderer |
-| aero-curve | 流光弧影 | 580×136 | AeroCurveRenderer |
+| aero-curve（前端入口暂已切断，待重构） | 流光弧影 | 580×136 | AeroCurveRenderer |
 
 - HudPreset 是注册表，HudPresetSettings 保存每预设独立的位置/缩放/透明度/底板。
 - HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One。
@@ -441,9 +441,9 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.8"
 ~~~
 
-- 测试：178/178（Core）+ 50/50（App）。
+- 测试：192/192（Core）+ 56/56（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.8（代码已升级；发行包 / 标签待实机测试后决定）。
+- 版本：1.0.8（正式发行版）。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
