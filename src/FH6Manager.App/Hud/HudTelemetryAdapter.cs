@@ -124,20 +124,22 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         }
 
         var mph = settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase);
-        var speed = hasData ? packet.Speed * (mph ? 2.2369363f : 3.6f) : 0f;
+        var speed = hasData && float.IsFinite(packet.Speed) ? packet.Speed * (mph ? 2.2369363f : 3.6f) : 0f;
 
-        var powerKw = hasData ? Math.Max(0f, packet.Power / 1000f) : 0f;
-        var (powerValue, powerUnit) = settings.PowerUnit.ToUpperInvariant() switch
+        var rawPower = hasData && float.IsFinite(packet.Power) ? Math.Max(0f, packet.Power / 1000f) : 0f;
+        var (rawPowerValue, powerUnit) = settings.PowerUnit.ToUpperInvariant() switch
         {
-            "PS" => (powerKw * 1.35962f, "PS"),
-            "HP" => (powerKw * 1.34102f, "HP"),
-            _ => (powerKw, "kW"),
+            "PS" => (rawPower * 1.35962f, "PS"),
+            "HP" => (rawPower * 1.34102f, "HP"),
+            _ => (rawPower, "kW"),
         };
+        var powerValue = Quantize(rawPowerValue, 1f);
 
-        var torque = hasData ? Math.Max(0f, packet.Torque) : 0f;
-        var boostBar = hasData ? Math.Max(0f, packet.Boost * 0.0689476f) : 0f;
+        var torque = Quantize(hasData && float.IsFinite(packet.Torque) ? Math.Max(0f, packet.Torque) : 0f, 1f);
+        var boostBar = Quantize(hasData && float.IsFinite(packet.Boost) ? Math.Max(0f, packet.Boost * 0.0689476f) : 0f, 0.01f);
         var clutch = hasData ? packet.Clutch / 255f : 0f;
         var handbrake = hasData ? packet.Handbrake / 255f : 0f;
+        var rpm = hasData && float.IsFinite(packet.CurrentEngineRpm) ? (int)MathF.Round(packet.CurrentEngineRpm) : 0;
 
         var redline = _smoothedRpm >= 0.95f;
         var now = DateTime.UtcNow;
@@ -153,8 +155,8 @@ public sealed class HudTelemetryAdapter : IHudTelemetryAdapter
         var brake = Quantize(_smoothedBrake, 1f / 200f);
 
         return new HudFrame(
-            MathF.Round(speed),
-            hasData ? (int)MathF.Round(packet.CurrentEngineRpm) : 0,
+            float.IsFinite(speed) ? MathF.Round(speed) : 0f,
+            rpm,
             rpmRatio,
             _gear,
             throttle,

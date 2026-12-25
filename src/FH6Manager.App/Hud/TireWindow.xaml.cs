@@ -21,7 +21,6 @@ public partial class TireWindow : Window
 
     private readonly TireSettings _settings;
     private IntPtr _hwnd;
-    private HwndSource? _source;
 
     public event Action? PositionChanged;
 
@@ -37,9 +36,7 @@ public partial class TireWindow : Window
         Opacity = settings.ClampedOpacity;
 
         SourceInitialized += OnSourceInitialized;
-        Closed += OnClosed;
         MouseLeftButtonDown += OnMouseLeftButtonDown;
-        MouseLeftButtonUp += OnMouseLeftButtonUp;
     }
 
     public void SetFrame(System.Windows.Media.ImageSource image)
@@ -82,18 +79,16 @@ public partial class TireWindow : Window
     private void OnSourceInitialized(object? sender, EventArgs e)
     {
         _hwnd = new WindowInteropHelper(this).Handle;
-        _source = HwndSource.FromHwnd(_hwnd);
-        _source?.AddHook(WndProc);
 
         ApplyExtendedStyle();
         PositionFromSettings();
         EnsureTopmost();
     }
 
-    private void OnClosed(object? sender, EventArgs e)
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
     {
-        _source?.RemoveHook(WndProc);
-        _source = null;
+        base.OnDpiChanged(oldDpi, newDpi);
+        HudService.Instance.InvalidateFrames();
     }
 
     private void ApplyExtendedStyle()
@@ -146,14 +141,8 @@ public partial class TireWindow : Window
     {
         if (!IsEditing) return;
         try { DragMove(); } catch (InvalidOperationException) { }
+        PositionChanged?.Invoke();
     }
-
-    private void OnMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
-    {
-        if (IsEditing) PositionChanged?.Invoke();
-    }
-
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled) => IntPtr.Zero;
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetWindowLongPtr(IntPtr hWnd, int nIndex);

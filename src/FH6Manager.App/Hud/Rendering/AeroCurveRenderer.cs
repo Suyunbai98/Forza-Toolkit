@@ -47,10 +47,13 @@ public sealed class AeroCurveRenderer : IHudRenderer
     private static readonly SKColor TextShadow = new(0, 0, 0, 115);
     private static readonly SKColor RedlineGear = SKColor.Parse("#FF3040");
 
-    private const float GearX = 48f;
-    private const float DividerX = 101f;
-    private const float DigitsLeft = 116f;
-    private const float UnitX = 240f;
+    private static readonly string[] Digits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    private const float GlowPad = 14f;
+
+    private const float GearX = 175f;
+    private const float DividerX = 228f;
+    private const float DigitsLeft = 243f;
+    private const float UnitX = 367f;
     private const float GearBaseline = 87f;
     private const float DigitBaseline = 87f;
     private const float UnitBaseline = 68f;
@@ -77,8 +80,6 @@ public sealed class AeroCurveRenderer : IHudRenderer
         StrokeWidth = 1.2f,
         Color = new SKColor(12, 16, 22, 235),
     };
-    private readonly SKPaint _brightDigitPaint = new() { IsAntialias = true, Color = TextBright };
-    private readonly SKPaint _dimDigitPaint = new() { IsAntialias = true, Color = TextDim };
     private readonly SKPaint _subTextPaint = new() { IsAntialias = true, Color = TextSub };
     private readonly SKPaint _shadowTextPaint = new() { IsAntialias = true, Color = TextShadow };
     private readonly SKPaint _dividerPaint = new() { IsAntialias = true, StrokeWidth = 2.0f, Color = new SKColor(190, 200, 215, 160) };
@@ -167,18 +168,27 @@ public sealed class AeroCurveRenderer : IHudRenderer
         // 斜竖分隔线
         canvas.DrawLine(DividerX, 39f, DividerX, 88f, _dividerPaint);
 
-        // 3 位固定等宽车速槽位；超 999 按实际位数左扩（右对齐到槽位终点）。
-        var digits = speed.ToString();
-        var slots = Math.Max(3, digits.Length);
+        // 3 位固定等宽车速槽位；超 999 按实际位数左扩（右对齐到槽位终点），零堆分配。
+        Span<int> digitBuf = stackalloc int[10];
+        var digitCount = 0;
+        var remaining = speed;
+        do
+        {
+            digitBuf[digitCount++] = remaining % 10;
+            remaining /= 10;
+        }
+        while (remaining > 0);
+
+        var slots = Math.Max(3, digitCount);
         var slotsLeft = DigitsLeft + 3 * _digitSlotWidth - slots * _digitSlotWidth;
         for (var i = 0; i < slots; i++)
         {
-            var padded = digits.PadLeft(slots, '0');
-            var ch = padded[i];
-            var isLeadingZero = i < slots - digits.Length || digits == "0";
-            var dim = stale || (isLeadingZero && speed > 0) || speed == 0;
+            var fromRight = slots - 1 - i;
+            var d = fromRight < digitCount ? digitBuf[fromRight] : 0;
+            var isLeadingZero = fromRight >= digitCount || speed == 0;
+            var dim = stale || isLeadingZero;
             var color = dim ? TextDim : TextBright;
-            DrawTextShadowed(canvas, ch.ToString(), slotsLeft + i * _digitSlotWidth, DigitBaseline,
+            DrawTextShadowed(canvas, Digits[d], slotsLeft + i * _digitSlotWidth, DigitBaseline,
                 _digitFont, color);
         }
 
@@ -220,6 +230,7 @@ public sealed class AeroCurveRenderer : IHudRenderer
         var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
         var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
         using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null) return;
         var c = surface.Canvas;
         c.Clear(SKColors.Transparent);
         c.Scale(sx, sy);
@@ -326,18 +337,18 @@ public sealed class AeroCurveRenderer : IHudRenderer
 
         // 6) 主数字下方蓝光横线（中心青白，两侧电光蓝 → 透明，2px 核心 + 6px 柔光）。
         using (var glowShader = SKShader.CreateLinearGradient(
-                   new SKPoint(36, 97), new SKPoint(230, 97),
+                   new SKPoint(163, 97), new SKPoint(357, 97),
                    [new SKColor(30, 144, 255, 0), new SKColor(30, 144, 255, 85), new SKColor(124, 232, 255, 120), new SKColor(30, 144, 255, 85), new SKColor(30, 144, 255, 0)],
                    [0f, 0.22f, 0.5f, 0.78f, 1f], SKShaderTileMode.Clamp))
         using (var glowPaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 6f, Shader = glowShader })
-            canvas.DrawLine(36, 97, 230, 97, glowPaint);
+            canvas.DrawLine(163, 97, 357, 97, glowPaint);
 
         using (var coreShader = SKShader.CreateLinearGradient(
-                   new SKPoint(36, 97), new SKPoint(230, 97),
+                   new SKPoint(163, 97), new SKPoint(357, 97),
                    [new SKColor(30, 144, 255, 0), new SKColor(30, 144, 255, 235), new SKColor(124, 232, 255, 255), new SKColor(30, 144, 255, 235), new SKColor(30, 144, 255, 0)],
                    [0f, 0.22f, 0.5f, 0.78f, 1f], SKShaderTileMode.Clamp))
         using (var corePaint = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = 1.8f, Shader = coreShader })
-            canvas.DrawLine(36, 97, 230, 97, corePaint);
+            canvas.DrawLine(163, 97, 357, 97, corePaint);
 
         // 7) 32 格未点亮底槽（红线区暗红阶梯预警带）。
         for (var i = 0; i < SegmentCount; i++)
@@ -410,6 +421,7 @@ public sealed class AeroCurveRenderer : IHudRenderer
 
         var innerRx = ArcOuterRx - ArcThickness;
         var innerRy = ArcOuterRy - ArcThickness;
+        var arcEndAngles = new float[weights.Length];
         var pos = 0f;
         for (var k = 0; k < weights.Length; k++)
         {
@@ -420,23 +432,90 @@ public sealed class AeroCurveRenderer : IHudRenderer
 
             var a0 = AngleAtLength(startLen, angles, cumulative) * MathF.PI / 180f;
             var a1 = AngleAtLength(endLen, angles, cumulative) * MathF.PI / 180f;
-            var outer0 = new SKPoint(ArcCenterX + ArcOuterRx * MathF.Cos(a0), ArcCenterY + ArcOuterRy * MathF.Sin(a0));
-            var outer1 = new SKPoint(ArcCenterX + ArcOuterRx * MathF.Cos(a1), ArcCenterY + ArcOuterRy * MathF.Sin(a1));
-            var inner1 = new SKPoint(ArcCenterX + innerRx * MathF.Cos(a1), ArcCenterY + innerRy * MathF.Sin(a1));
-            var inner0 = new SKPoint(ArcCenterX + innerRx * MathF.Cos(a0), ArcCenterY + innerRy * MathF.Sin(a0));
+            arcEndAngles[k] = a1;
+            var outer0 = EllipsePoint(ArcOuterRx, ArcOuterRy, a0);
+            var outer1 = EllipsePoint(ArcOuterRx, ArcOuterRy, a1);
+            var inner1 = EllipsePoint(innerRx, innerRy, a1);
+            var inner0 = EllipsePoint(innerRx, innerRy, a0);
             _segments[StraightCount + k] = BuildPolygon([outer0, outer1, inner1, inner0]);
         }
 
-        // 预计算 33 个裁剪路径（0 为空，n 为 0..n-1 格并集）。
+        // 预计算 33 个外扩裁剪路径：沿轨道法线内外各外扩 14px，左侧起点同步外扩 14px，右侧止于当前活动梯形边缘；
+        // 满格（n == SegmentCount）覆盖全画布，确保顶部红线末端外发光晕不被硬边缘切除。
         _glowClips[0] = new SKPath();
-        for (var n = 1; n <= SegmentCount; n++)
+        for (var n = 1; n < SegmentCount; n++)
         {
-            var clip = new SKPath { FillType = SKPathFillType.Winding };
-            for (var i = 0; i < n; i++)
-                clip.AddPath(_segments[i]);
-            _glowClips[n] = clip;
+            _glowClips[n] = BuildGlowClip(n, innerRx, innerRy, arcEndAngles);
         }
+
+        var fullClip = new SKPath { FillType = SKPathFillType.Winding };
+        fullClip.AddRect(new SKRect(0f, 0f, DesignWidth, DesignHeight));
+        _glowClips[SegmentCount] = fullClip;
     }
+
+    private static SKPath BuildGlowClip(int activeCount, float innerRx, float innerRy, float[] arcEndAngles)
+    {
+        var leftBot = new SKPoint(StraightStartX - GlowPad, StraightBottomY + GlowPad);
+        var leftTop = new SKPoint(StraightStartX + StraightTopShift - GlowPad, StraightTopY - GlowPad);
+
+        if (activeCount <= StraightCount)
+        {
+            var xEnd = StraightStartX + (activeCount - 1) * StraightStep + StraightWidth;
+            var rightBot = new SKPoint(xEnd - StraightTopShift, StraightBottomY + GlowPad);
+            var rightTop = new SKPoint(xEnd + 2f * StraightTopShift, StraightTopY - GlowPad);
+            return BuildPolygon([leftBot, rightBot, rightTop, leftTop]);
+        }
+
+        var k = activeCount - 1 - StraightCount;
+        var startRad = ArcStartDeg * MathF.PI / 180f;
+        var endRad = arcEndAngles[k];
+        var steps = Math.Max(4, (k + 1) * 4);
+
+        var pts = new List<SKPoint>(steps * 2 + 8)
+        {
+            leftBot,
+            new(ArcCenterX, StraightBottomY + GlowPad),
+        };
+
+        for (var s = 1; s <= steps; s++)
+        {
+            var rad = startRad + (endRad - startRad) * s / steps;
+            var outer = EllipsePoint(ArcOuterRx, ArcOuterRy, rad);
+            var normal = EllipseOutwardNormal(ArcOuterRx, ArcOuterRy, rad);
+            pts.Add(OffsetPoint(outer, normal, GlowPad));
+        }
+
+        // 右侧严格止于当前活动弧格的梯形边缘（外扩端 → 外缘 → 内缘 → 内扩端）。
+        pts.Add(EllipsePoint(ArcOuterRx, ArcOuterRy, endRad));
+        pts.Add(EllipsePoint(innerRx, innerRy, endRad));
+        pts.Add(OffsetPoint(EllipsePoint(innerRx, innerRy, endRad), EllipseOutwardNormal(innerRx, innerRy, endRad), -GlowPad));
+
+        for (var s = steps - 1; s >= 1; s--)
+        {
+            var rad = startRad + (endRad - startRad) * s / steps;
+            var inner = EllipsePoint(innerRx, innerRy, rad);
+            var normal = EllipseOutwardNormal(innerRx, innerRy, rad);
+            pts.Add(OffsetPoint(inner, normal, -GlowPad));
+        }
+
+        pts.Add(new SKPoint(ArcCenterX, StraightTopY - GlowPad));
+        pts.Add(leftTop);
+        return BuildPolygon(pts.ToArray());
+    }
+
+    private static SKPoint EllipsePoint(float rx, float ry, float rad) =>
+        new(ArcCenterX + rx * MathF.Cos(rad), ArcCenterY + ry * MathF.Sin(rad));
+
+    private static SKPoint EllipseOutwardNormal(float rx, float ry, float rad)
+    {
+        var nx = ry * MathF.Cos(rad);
+        var ny = rx * MathF.Sin(rad);
+        var len = MathF.Sqrt(nx * nx + ny * ny);
+        return len > 1e-5f ? new SKPoint(nx / len, ny / len) : new SKPoint(0f, 1f);
+    }
+
+    private static SKPoint OffsetPoint(SKPoint pt, SKPoint dir, float dist) =>
+        new(pt.X + dir.X * dist, pt.Y + dir.Y * dist);
 
     private static SKPath BuildPolygon(SKPoint[] points)
     {
@@ -511,18 +590,20 @@ public sealed class AeroCurveRenderer : IHudRenderer
         return Palette[^1].Color;
     }
 
-    private SKImage BakeLitGlowLayer()
+    private SKImage? BakeLitGlowLayer()
     {
         using var surface = SKSurface.Create(new SKImageInfo((int)DesignWidth, (int)DesignHeight,
             SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null) return null;
         var c = surface.Canvas;
         c.Clear(SKColors.Transparent);
 
+        using var blurFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 5.5f);
         using var glowPaint = new SKPaint
         {
             IsAntialias = true,
             Style = SKPaintStyle.Fill,
-            MaskFilter = SKMaskFilter.CreateBlur(SKBlurStyle.Normal, 5.5f),
+            MaskFilter = blurFilter,
         };
         for (var i = 0; i < SegmentCount; i++)
         {
@@ -564,8 +645,6 @@ public sealed class AeroCurveRenderer : IHudRenderer
         foreach (var p in _glowClips) p?.Dispose();
         _fillPaint.Dispose();
         _strokePaint.Dispose();
-        _brightDigitPaint.Dispose();
-        _dimDigitPaint.Dispose();
         _subTextPaint.Dispose();
         _shadowTextPaint.Dispose();
         _dividerPaint.Dispose();

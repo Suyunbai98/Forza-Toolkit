@@ -96,12 +96,12 @@ public sealed class HudTelemetryAdapterTests
 
         settings.PowerUnit = "PS";
         var ps = Create(settings).BuildFrame(new TelemetryPacket { Power = 100_000 }, true, false);
-        Assert.Equal(135.96f, ps.PowerValue, 1);
+        Assert.Equal(136f, ps.PowerValue);
         Assert.Equal("PS", ps.PowerUnit);
 
         settings.PowerUnit = "HP";
         var hp = Create(settings).BuildFrame(new TelemetryPacket { Power = 100_000 }, true, false);
-        Assert.Equal(134.10f, hp.PowerValue, 1);
+        Assert.Equal(134f, hp.PowerValue);
         Assert.Equal("HP", hp.PowerUnit);
     }
 
@@ -273,9 +273,15 @@ public sealed class HudTelemetryAdapterTests
         var bad = adapter.BuildFrame(new TelemetryPacket
         {
             IsRaceOn = 1, CurrentEngineRpm = float.NaN, EngineMaxRpm = float.NaN, Throttle = 255,
+            Speed = float.NaN, Power = float.PositiveInfinity, Torque = float.NaN, Boost = float.NegativeInfinity,
         }, true, false);
         Assert.True(float.IsFinite(bad.RpmRatio));
         Assert.True(float.IsFinite(bad.Throttle));
+        Assert.Equal(0, bad.Rpm);
+        Assert.Equal(0f, bad.SpeedKmh);
+        Assert.Equal(0f, bad.PowerValue);
+        Assert.Equal(0f, bad.TorqueValue);
+        Assert.Equal(0f, bad.BoostBar);
 
         // 随后的有效帧应能继续平滑（0.5 → 0.75），而不是卡死。
         tick += Step60;

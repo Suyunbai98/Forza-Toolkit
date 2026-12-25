@@ -65,4 +65,30 @@ public sealed class AeroCurveRendererTests
         disposable.Dispose();
         disposable.Dispose();
     }
+
+    [Fact]
+    public void OuterGlowBleedsOutsideActiveSegmentsIncludingRedlineTopTip()
+    {
+        using var renderer = new AeroCurveRenderer();
+
+        using var idle = new SKBitmap(new SKImageInfo(580, 136, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(idle))
+            renderer.Render(canvas, Frame(0, 0, 0f, "N"), 0.5f);
+
+        using var full = new SKBitmap(new SKImageInfo(580, 136, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(full))
+            renderer.Render(canvas, Frame(1024, 9000, 1.0f, "6", redline: true), 0.5f);
+
+        // 1) 直轨下方外发光区（StraightBottomY = 116，取 y = 122 处于底槽之外）
+        var idleBelow = idle.GetPixel(220, 122);
+        var fullBelow = full.GetPixel(220, 122);
+        Assert.True(fullBelow.Alpha > idleBelow.Alpha || fullBelow.Blue > idleBelow.Blue,
+            $"直轨外发光未溢出: idle={idleBelow}, full={fullBelow}");
+
+        // 2) 红线弧轨顶端上方外发光区（a1=10° 时顶端约在 (540, 60)，取 (540, 52) 处于弧格之外）
+        var idleTop = idle.GetPixel(540, 52);
+        var fullTop = full.GetPixel(540, 52);
+        Assert.True(fullTop.Red > idleTop.Red + 10,
+            $"红线顶端外发光被裁剪: idle={idleTop}, full={fullTop}");
+    }
 }

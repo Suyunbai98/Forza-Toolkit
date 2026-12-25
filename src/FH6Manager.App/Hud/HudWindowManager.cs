@@ -51,6 +51,7 @@ public sealed class HudWindowManager : IHudWindowManager
     private readonly Action _save;
     private readonly Action _resetGForcePeak;
     private DispatcherTimer? _topmostTimer;
+    private bool _userHidden;
 
     public HudWindowManager(Func<HudSettings> settings, Action save, Action resetGForcePeak)
     {
@@ -77,6 +78,7 @@ public sealed class HudWindowManager : IHudWindowManager
     {
         if (Main is not null) return;
 
+        _userHidden = false;
         var window = new HudWindow(Settings);
         window.ToggleHotkeyPressed += ToggleMainVisibility;
         window.EditHotkeyPressed += ToggleMainEditing;
@@ -112,8 +114,11 @@ public sealed class HudWindowManager : IHudWindowManager
         window.PositionChanged += SaveGForcePosition;
 
         GForce = window;
-        window.Show();
-        window.EnsureTopmost();
+        if (!_userHidden)
+        {
+            window.Show();
+            window.EnsureTopmost();
+        }
         StateChanged?.Invoke();
     }
 
@@ -135,8 +140,11 @@ public sealed class HudWindowManager : IHudWindowManager
         window.PositionChanged += SaveTirePosition;
 
         Tire = window;
-        window.Show();
-        window.EnsureTopmost();
+        if (!_userHidden)
+        {
+            window.Show();
+            window.EnsureTopmost();
+        }
         StateChanged?.Invoke();
     }
 
@@ -158,8 +166,11 @@ public sealed class HudWindowManager : IHudWindowManager
         window.PositionChanged += SaveSuspensionPosition;
 
         Suspension = window;
-        window.Show();
-        window.EnsureTopmost();
+        if (!_userHidden)
+        {
+            window.Show();
+            window.EnsureTopmost();
+        }
         StateChanged?.Invoke();
     }
 
@@ -175,6 +186,7 @@ public sealed class HudWindowManager : IHudWindowManager
 
     public void CloseAll()
     {
+        _userHidden = false;
         CloseMain();
         CloseGForce();
         CloseTire();
@@ -185,7 +197,6 @@ public sealed class HudWindowManager : IHudWindowManager
     {
         Main?.ApplySettings();
         Main?.RebindHotkeys();
-        Main?.EnsureTopmost();
 
         if (Main is not null)
         {
@@ -200,17 +211,18 @@ public sealed class HudWindowManager : IHudWindowManager
         }
 
         GForce?.ApplySettings();
-        GForce?.EnsureTopmost();
         Tire?.ApplySettings();
-        Tire?.EnsureTopmost();
         Suspension?.ApplySettings();
-        Suspension?.EnsureTopmost();
+        EnsureTopmost();
     }
 
     public void EnsureTopmost()
     {
+        if (_userHidden) return;
         Main?.EnsureTopmost();
         GForce?.EnsureTopmost();
+        Tire?.EnsureTopmost();
+        Suspension?.EnsureTopmost();
     }
 
     public void StartTopmostWatch()
@@ -232,25 +244,36 @@ public sealed class HudWindowManager : IHudWindowManager
     {
         if (Main is null) return;
 
-        if (Main.IsVisible)
+        if (!_userHidden)
         {
+            _userHidden = true;
+            if (Main.IsEditing) Main.SetEditing(false);
             Main.Hide();
+            GForce?.Hide();
+            Tire?.Hide();
+            Suspension?.Hide();
         }
         else
         {
+            _userHidden = false;
             Main.Show();
-            Main.EnsureTopmost();
+            GForce?.Show();
+            Tire?.Show();
+            Suspension?.Show();
+            EnsureTopmost();
         }
     }
 
     public void ToggleMainEditing()
     {
-        if (Main is not null) Main.SetEditing(!Main.IsEditing);
+        if (Main is null || !Main.IsVisible || Main.Opacity <= 0.01) return;
+        Main.SetEditing(!Main.IsEditing);
     }
 
     public void ToggleGForceEditing()
     {
-        GForce?.SetEditing(!GForce.IsEditing);
+        if (GForce is null || !GForce.IsVisible || GForce.Opacity <= 0.01) return;
+        GForce.SetEditing(!GForce.IsEditing);
     }
 
     public void SetSecondaryEditing(bool editing)

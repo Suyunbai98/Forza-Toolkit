@@ -217,6 +217,12 @@ public partial class HudWindow : Window
         _source = null;
     }
 
+    protected override void OnDpiChanged(DpiScale oldDpi, DpiScale newDpi)
+    {
+        base.OnDpiChanged(oldDpi, newDpi);
+        HudService.Instance.InvalidateFrames();
+    }
+
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
         if (msg == WmHotkey)
@@ -225,6 +231,12 @@ public partial class HudWindow : Window
             if (id == 1) ToggleHotkeyPressed?.Invoke();
             else if (id == 2)
             {
+                if (!IsVisible || Opacity <= 0.01)
+                {
+                    handled = true;
+                    return IntPtr.Zero;
+                }
+
                 if (_settings.EditModeTrigger.Equals("Toggle", StringComparison.OrdinalIgnoreCase))
                     EditHotkeyPressed?.Invoke();
                 else
@@ -260,8 +272,9 @@ public partial class HudWindow : Window
 
     private void WatchHold()
     {
-        if (_editVk == 0)
+        if (_editVk == 0 || !IsVisible || Opacity <= 0.01)
         {
+            if (IsEditing) SetEditing(false);
             _holdWatch?.Stop();
             return;
         }

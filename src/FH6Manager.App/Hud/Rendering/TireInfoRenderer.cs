@@ -19,13 +19,10 @@ public sealed class TireInfoRenderer : IDisposable
     private readonly SKPaint _fill = new() { IsAntialias = true, Style = SKPaintStyle.Fill };
     private readonly SKPaint _stroke = new() { IsAntialias = true, Style = SKPaintStyle.Stroke };
 
-    private readonly SKTypeface _labelTypeface = SKTypeface.FromFamilyName("Microsoft YaHei UI", SKFontStyleWeight.Normal, SKFontStyleWidth.Normal, SKFontStyleSlant.Upright);
-    private readonly SKFont _labelFont;
+    private readonly SKFont _labelFont = new(HudFonts.YaHei, 11f);
     private readonly SKFont _tempFont = new(HudFonts.SemiBold, 23f);
     private readonly SKFont _unitFont = new(HudFonts.Medium, 10f);
     private readonly SKFont _percentFont = new(HudFonts.SemiBold, 14f);
-
-    public TireInfoRenderer() => _labelFont = new SKFont(_labelTypeface, 11f);
 
     public SKSize DesignSize => new(DesignWidth, DesignHeight);
 
@@ -38,7 +35,6 @@ public sealed class TireInfoRenderer : IDisposable
         _tempFont.Dispose();
         _unitFont.Dispose();
         _percentFont.Dispose();
-        _labelTypeface.Dispose();
     }
 
     public void Render(SKCanvas canvas, float fl, float fr, float rl, float rr,
@@ -49,6 +45,7 @@ public sealed class TireInfoRenderer : IDisposable
         {
             _fill.Color = new SKColor(7, 9, 14, alpha);
             canvas.DrawRoundRect(new SKRect(0, 0, DesignWidth, DesignHeight), 14, 14, _fill);
+            _stroke.Style = SKPaintStyle.Stroke;
             _stroke.Color = new SKColor(255, 255, 255, 22);
             _stroke.StrokeWidth = 1f;
             canvas.DrawRoundRect(new SKRect(0.5f, 0.5f, DesignWidth - 0.5f, DesignHeight - 0.5f), 14, 14, _stroke);
@@ -116,8 +113,6 @@ public sealed class TireInfoRenderer : IDisposable
             var yy = y + i * (h / 7f);
             canvas.DrawLine(x + 5, yy, x + w - 5, yy, _stroke);
         }
-
-        _stroke.Style = SKPaintStyle.Fill;
     }
 
     private void DrawText(SKCanvas canvas, string text, float x, float baseline, SKFont font, SKColor color)

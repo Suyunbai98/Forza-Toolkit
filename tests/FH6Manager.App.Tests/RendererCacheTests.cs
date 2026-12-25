@@ -81,4 +81,29 @@ public sealed class RendererCacheTests
         Assert.True(g.HasActiveGForceTrail);
         Assert.True(bmp.GetPixel(110, 110).Alpha > 0);
     }
+
+    [Fact]
+    public void TireInfoRendererPreservesThinBorderAcrossFrames()
+    {
+        using var renderer = new TireInfoRenderer();
+
+        using var frame1 = new SKBitmap(new SKImageInfo(220, 230, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(frame1))
+        {
+            canvas.Clear(SKColors.Transparent);
+            renderer.Render(canvas, 82, 86, 74, 105, 0.42f, 0.42f, 0.39f, 0.39f, "C", 0.5f);
+        }
+
+        using var frame2 = new SKBitmap(new SKImageInfo(220, 230, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(frame2))
+        {
+            canvas.Clear(SKColors.Transparent);
+            renderer.Render(canvas, 82, 86, 74, 105, 0.42f, 0.42f, 0.39f, 0.39f, "C", 0.5f);
+        }
+
+        // 中心背景区域像素在第 1 帧与第 2 帧必须完全一致（不得被 _stroke=Fill 白雾覆盖）
+        Assert.Equal(frame1.GetPixel(110, 115), frame2.GetPixel(110, 115));
+        Assert.Equal(frame1.GetPixel(100, 115), frame2.GetPixel(100, 115));
+        Assert.Equal(frame1.GetPixel(110, 5), frame2.GetPixel(110, 5));
+    }
 }

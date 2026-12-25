@@ -59,6 +59,7 @@ internal sealed class HudSurface : IDisposable
         {
             var info = new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
             using var surface = SKSurface.Create(info, _bitmap.BackBuffer, _bitmap.BackBufferStride);
+            if (surface is null) return _bitmap;
             var canvas = surface.Canvas;
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(w / designWidth, h / designHeight);

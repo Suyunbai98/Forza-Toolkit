@@ -141,6 +141,7 @@ public sealed class DetailedInfoRenderer : IHudRenderer
         var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
         var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
         using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
+        if (surface is null) return;
         var c = surface.Canvas;
         c.Clear(SKColors.Transparent);
         c.Scale(sx, sy);

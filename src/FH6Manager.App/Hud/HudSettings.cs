@@ -41,9 +41,12 @@ public sealed class HudSettings
     public int ClampedObsPort => Math.Clamp(ObsPort, 1024, 65535);
     public int ClampedObsFps => ObsFps == 60 ? 60 : 30;
 
-    public double ClampedThrottleEma => Math.Clamp(ThrottleEma, 0.0, 1.0);
-    public double ClampedRpmEma => Math.Clamp(RpmEma, 0.0, 1.0);
-    public double ClampedGForceEma => Math.Clamp(GForceEma, 0.0, 1.0);
+    public double ClampedThrottleEma => ClampFinite(ThrottleEma, 0.0, 1.0, 0.5);
+    public double ClampedRpmEma => ClampFinite(RpmEma, 0.0, 1.0, 0.65);
+    public double ClampedGForceEma => ClampFinite(GForceEma, 0.0, 1.0, 0.35);
+
+    internal static double ClampFinite(double value, double min, double max, double fallback) =>
+        double.IsFinite(value) ? Math.Clamp(value, min, max) : fallback;
 
     public HudPresetSettings Current => For(PresetId);
 
