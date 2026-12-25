@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Net;
+using FH6Manager.App.Hud.Obs;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Save;
@@ -20,6 +21,16 @@ public sealed class HudRuntime : IDisposable
     private readonly HudFrameRenderer _renderer = new();
 
     private TelemetryListener? _listener;
+
+    private ObsStreamServer? _obsServer;
+    private ObsFramePusher? _obsHudPusher;
+    private ObsFramePusher? _obsGForcePusher;
+    private ObsFramePusher? _obsTirePusher;
+    private ObsFramePusher? _obsSuspensionPusher;
+    private bool _obsHudActive;
+    private bool _obsGForceActive;
+    private bool _obsTireActive;
+    private bool _obsSuspensionActive;
 
     private HudFrame _lastFrame;
     private bool _hasFrame;
@@ -75,9 +86,37 @@ public sealed class HudRuntime : IDisposable
 
     public double LastRenderMs { get; private set; }
 
+    public bool IsObsRunning => _obsServer is { IsRunning: true };
+    public int ObsTotalConnections => _obsServer?.TotalConnections ?? 0;
+    public string? ObsError { get; private set; }
+
     public void AutoStart()
     {
         if (Settings.Enabled) Start();
+        if (Settings.ObsEnabled) ApplyObsSettings();
+    }
+
+    /// <summary>TelemetryView 的 OBS 开关：可脱离桌面 HUD 独立启动回环服务、遥测监听与离屏渲染循环。</summary>
+    public void SetObsEnabled(bool enabled)
+    {
+        Settings.ObsEnabled = enabled;
+        SettingsStore.Save();
+        ApplyObsSettings();
+    }
+
+    /// <summary>OBS 开关/端口/帧率变更后调用：确保服务与基础设施运行，再统一应用设置。</summary>
+    public void ApplyObsSettings()
+    {
+        if (Settings.ObsEnabled)
+        {
+            EnsureListener();
+            StartLoop();
+        }
+
+        ApplySettings();
+
+        if (!Settings.ObsEnabled && !IsAnyRunning) StopInfrastructureIfIdle();
+        StateChanged?.Invoke();
     }
 
     public bool Start()
@@ -96,6 +135,7 @@ public sealed class HudRuntime : IDisposable
         if (Settings.Tire.Enabled) ShowTireWindow();
         if (Settings.Suspension.Enabled) ShowSuspensionWindow();
 
+        SyncObsServer();
         SyncSurfaces();
         StateChanged?.Invoke();
         return true;
@@ -207,7 +247,7 @@ public sealed class HudRuntime : IDisposable
 
     public void ApplySettings()
     {
-        if (!IsAnyRunning) return;
+        if (!IsAnyRunning && !Settings.ObsEnabled && _obsServer is null) return;
 
         var addressChanged = _listener is not null &&
                              (!_listener.Address.Equals(ParseAddress()) || _listener.Port != Settings.Port);
@@ -227,6 +267,7 @@ public sealed class HudRuntime : IDisposable
             }
         }
 
+        SyncObsServer();
         _loop.UpdateInterval(FrameIntervalMs());
 
         var hadGForce = _windows.GForce is not null;
@@ -325,7 +366,7 @@ public sealed class HudRuntime : IDisposable
 
     private void StopInfrastructureIfIdle()
     {
-        if (IsAnyRunning) return;
+        if (IsAnyRunning || Settings.ObsEnabled || _obsServer is not null) return;
 
         _loop.Stop();
         _windows.StopTopmostWatch();
@@ -334,7 +375,79 @@ public sealed class HudRuntime : IDisposable
         _listener = null;
     }
 
-    private int FrameIntervalMs() => (int)Math.Round(1000.0 / Settings.ClampedFps);
+    private int FrameIntervalMs()
+    {
+        var interval = 1000.0 / Settings.ClampedFps;
+        // OBS 可在桌面 HUD 仅 30Hz 时独立以 60Hz 驱动离屏渲染；编码/发送仍由各频道 Pusher 节流。
+        if (Settings.ObsEnabled) interval = Math.Min(interval, 1000.0 / Settings.ClampedObsFps);
+        return (int)Math.Round(interval);
+    }
+
+    private void SyncObsServer()
+    {
+        if (!Settings.ObsEnabled)
+        {
+            StopObsServer();
+            ObsError = null;
+            return;
+        }
+
+        var port = Settings.ClampedObsPort;
+        if (_obsServer is { IsRunning: true } && _obsServer.Port == port)
+        {
+            UpdateObsPusherFps();
+            return;
+        }
+
+        StopObsServer();
+        ObsStreamServer? server = null;
+        try
+        {
+            server = new ObsStreamServer();
+            server.Start(port);
+            _obsServer = server;
+            _obsHudPusher = new ObsFramePusher("hud", server) { TargetFps = Settings.ClampedObsFps };
+            _obsGForcePusher = new ObsFramePusher("gforce", server) { TargetFps = Settings.ClampedObsFps };
+            _obsTirePusher = new ObsFramePusher("tire", server) { TargetFps = Settings.ClampedObsFps };
+            _obsSuspensionPusher = new ObsFramePusher("suspension", server) { TargetFps = Settings.ClampedObsFps };
+            _renderer.SetObsPushers(_obsHudPusher, _obsGForcePusher, _obsTirePusher, _obsSuspensionPusher);
+            ObsError = null;
+        }
+        catch (Exception ex)
+        {
+            try { server?.Dispose(); } catch { /* 忽略 */ }
+            _obsServer = null;
+            ObsError = $"OBS 浏览器源端口 {port} 启动失败（可能被占用）：{ex.Message}";
+        }
+    }
+
+    private void StopObsServer()
+    {
+        _renderer.SetObsPushers(null, null, null, null);
+        _obsHudPusher?.Dispose();
+        _obsHudPusher = null;
+        _obsGForcePusher?.Dispose();
+        _obsGForcePusher = null;
+        _obsTirePusher?.Dispose();
+        _obsTirePusher = null;
+        _obsSuspensionPusher?.Dispose();
+        _obsSuspensionPusher = null;
+        _obsServer?.Dispose();
+        _obsServer = null;
+        _obsHudActive = false;
+        _obsGForceActive = false;
+        _obsTireActive = false;
+        _obsSuspensionActive = false;
+    }
+
+    private void UpdateObsPusherFps()
+    {
+        var fps = Settings.ClampedObsFps;
+        if (_obsHudPusher is not null) _obsHudPusher.TargetFps = fps;
+        if (_obsGForcePusher is not null) _obsGForcePusher.TargetFps = fps;
+        if (_obsTirePusher is not null) _obsTirePusher.TargetFps = fps;
+        if (_obsSuspensionPusher is not null) _obsSuspensionPusher.TargetFps = fps;
+    }
 
     private static CarCatalog? TryLoadCatalog()
     {
@@ -411,42 +524,58 @@ public sealed class HudRuntime : IDisposable
     private double Tick(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Main;
-        if (window is null || !window.IsVisible) return 0;
+        var hasWindow = window is { IsVisible: true };
+        var obsActive = _obsServer?.HasSubscribers("hud") == true;
+        if (obsActive != _obsHudActive)
+        {
+            _obsHudActive = obsActive;
+            _hasFrame = false; // 新订阅到达：强制补发当前帧
+        }
+
+        if (!hasWindow && !obsActive) return 0;
 
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
-            if (window.Opacity > 0) window.Opacity = 0;
+            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
             return 0;
         }
 
-        if (window.Opacity <= 0) window.Opacity = Settings.Current.ClampedOpacity;
+        if (hasWindow && window!.Opacity <= 0) window.Opacity = Settings.Current.ClampedOpacity;
 
         var frame = _adapter.BuildFrame(packet, hasData, stale);
         if (_hasFrame && frame.Equals(_lastFrame)) return 0;
 
         _lastFrame = frame;
         _hasFrame = true;
-        return _renderer.RenderMain(window, frame, Preset, Settings.Current);
+        return _renderer.RenderMain(hasWindow ? window : null, frame, Preset, Settings.Current);
     }
 
     private double TickGForce(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.GForce;
-        if (window is null || !window.IsVisible) return 0;
+        var hasWindow = window is { IsVisible: true };
+        var obsActive = _obsServer?.HasSubscribers("gforce") == true;
+        if (obsActive != _obsGForceActive)
+        {
+            _obsGForceActive = obsActive;
+            _gHasFrame = false;
+        }
+
+        if (!hasWindow && !obsActive) return 0;
 
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
-            if (window.Opacity > 0) window.Opacity = 0;
+            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
             return 0;
         }
 
-        if (window.Opacity <= 0) window.Opacity = Settings.GForce.ClampedOpacity;
+        if (hasWindow && window!.Opacity <= 0) window.Opacity = Settings.GForce.ClampedOpacity;
 
         var frame = _adapter.BuildGForceFrame(packet, hasData);
 
@@ -457,55 +586,71 @@ public sealed class HudRuntime : IDisposable
 
         _gLastFrame = frame;
         _gHasFrame = true;
-        return _renderer.RenderGForce(window, frame, Settings.GForce);
+        return _renderer.RenderGForce(hasWindow ? window : null, frame, Settings.GForce);
     }
 
     private double TickSuspension(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Suspension;
-        if (window is null || !window.IsVisible) return 0;
+        var hasWindow = window is { IsVisible: true };
+        var obsActive = _obsServer?.HasSubscribers("suspension") == true;
+        if (obsActive != _obsSuspensionActive)
+        {
+            _obsSuspensionActive = obsActive;
+            _suspensionHasFrame = false;
+        }
+
+        if (!hasWindow && !obsActive) return 0;
 
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
-            if (window.Opacity > 0) window.Opacity = 0;
+            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
             return 0;
         }
 
-        if (window.Opacity <= 0) window.Opacity = Settings.Suspension.ClampedOpacity;
+        if (hasWindow && window!.Opacity <= 0) window.Opacity = Settings.Suspension.ClampedOpacity;
 
         var frame = _adapter.BuildSuspensionFrame(packet, hasData);
         if (_suspensionHasFrame && frame.Equals(_suspensionLastFrame)) return 0;
 
         _suspensionLastFrame = frame;
         _suspensionHasFrame = true;
-        return _renderer.RenderSuspension(window, frame, Settings.Suspension);
+        return _renderer.RenderSuspension(hasWindow ? window : null, frame, Settings.Suspension);
     }
 
     private double TickTire(in TelemetryPacket packet, bool hasData, bool stale)
     {
         var window = _windows.Tire;
-        if (window is null || !window.IsVisible) return 0;
+        var hasWindow = window is { IsVisible: true };
+        var obsActive = _obsServer?.HasSubscribers("tire") == true;
+        if (obsActive != _obsTireActive)
+        {
+            _obsTireActive = obsActive;
+            _tireHasFrame = false;
+        }
+
+        if (!hasWindow && !obsActive) return 0;
 
         var racing = hasData && packet.IsRaceOn != 0;
         var show = IsPreviewMode || (!stale && (racing || Settings.ShowWhenNotRacing));
 
         if (!show)
         {
-            if (window.Opacity > 0) window.Opacity = 0;
+            if (hasWindow && window!.Opacity > 0) window.Opacity = 0;
             return 0;
         }
 
-        if (window.Opacity <= 0) window.Opacity = Settings.Tire.ClampedOpacity;
+        if (hasWindow && window!.Opacity <= 0) window.Opacity = Settings.Tire.ClampedOpacity;
 
         var frame = _adapter.BuildTireFrame(packet, hasData);
         if (_tireHasFrame && frame.Equals(_tireLastFrame)) return 0;
 
         _tireLastFrame = frame;
         _tireHasFrame = true;
-        return _renderer.RenderTire(window, frame, Settings.Tire);
+        return _renderer.RenderTire(hasWindow ? window : null, frame, Settings.Tire);
     }
 
     private void SyncSurfaces()
@@ -549,6 +694,7 @@ public sealed class HudRuntime : IDisposable
     {
         // 必须先切断 CompositionTarget.Rendering 驱动源，防止退出瞬间回调访问已释放的 Skia 资源。
         try { Stop(); } catch { /* 忽略退出时的停止异常 */ }
+        try { StopObsServer(); } catch { /* 忽略 OBS 清理异常 */ }
         try { _loop.Stop(); } catch { /* 忽略 */ }
         try { _listener?.Dispose(); } catch { /* 忽略 */ }
         _listener = null;

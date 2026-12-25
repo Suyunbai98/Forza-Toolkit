@@ -64,6 +64,16 @@ public sealed class HudService : IDisposable
 
     public double LastRenderMs => _runtime.LastRenderMs;
 
+    public bool IsObsRunning => _runtime.IsObsRunning;
+
+    public int ObsTotalConnections => _runtime.ObsTotalConnections;
+
+    public string? ObsError => _runtime.ObsError;
+
+    public void SetObsEnabled(bool enabled) => _runtime.SetObsEnabled(enabled);
+
+    public void ApplyObsSettings() => _runtime.ApplyObsSettings();
+
     public void AutoStart() => _runtime.AutoStart();
 
     public bool Start() => _runtime.Start();

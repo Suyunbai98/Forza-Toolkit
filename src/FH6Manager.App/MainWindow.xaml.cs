@@ -159,12 +159,6 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OnCopyNameClick(object sender, RoutedEventArgs e)
-    {
-        var name = _viewModel.Selected?.ContainerName;
-        if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
-    }
-
     private async void OnNavigateToGameClick(object sender, RoutedEventArgs e)
     {
         if (_navigateCts is not null)

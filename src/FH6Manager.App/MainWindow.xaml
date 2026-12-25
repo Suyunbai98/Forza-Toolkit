@@ -423,12 +423,6 @@
             <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,16,0,0"
                        TextWrapping="Wrap"/>
 
-            <Button x:Name="NavigateButton" Content="定位到游戏" Height="36" Margin="0,14,0,0"
-                    Click="OnNavigateToGameClick"
-                    ToolTip="自动切换到游戏窗口并发送最短方向键；发送期间按钮变为「取消定位」"/>
-            <TextBlock Text="请先在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
-                       Foreground="{DynamicResource TextFaint}" FontSize="10" TextWrapping="Wrap" Margin="0,6,0,0"/>
-
             <Grid Margin="0,16,0,0">
               <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*"/>
@@ -441,10 +435,14 @@
 
               <Button Grid.Row="0" Grid.Column="0" Content="查看大图" Click="OnViewLargeClick" Margin="0,0,4,4"/>
               <Button Grid.Row="0" Grid.Column="1" Content="打开文件夹" Click="OnOpenFolderClick" Margin="4,0,0,4"/>
-              <Button Grid.Row="1" Grid.Column="0" Content="复制名称" Click="OnCopyNameClick" Margin="0,4,4,0"/>
+              <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="0" Content="定位到游戏" Click="OnNavigateToGameClick"
+                      Margin="0,4,4,0"
+                      ToolTip="请在游戏内打开「我的设计」并停在 1行1列；发送期间按钮变为「取消定位」"/>
               <Button Grid.Row="1" Grid.Column="1" Content="导出涂装包" Click="OnExportClick" Margin="4,4,0,0"
                       Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
             </Grid>
+            <TextBlock Text="定位请在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
+                       Foreground="{DynamicResource TextFaint}" FontSize="10" TextWrapping="Wrap" Margin="0,8,0,0"/>
           </StackPanel>
         </ScrollViewer>
       </Border>

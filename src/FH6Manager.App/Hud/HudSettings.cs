@@ -18,6 +18,11 @@ public sealed class HudSettings
     public double GForceEma { get; set; } = 0.35;
     public string PresetId { get; set; } = "racing-classic";
 
+    // OBS 浏览器源（默认关闭，零后台端口占用）
+    public bool ObsEnabled { get; set; }
+    public int ObsPort { get; set; } = 18560;
+    public int ObsFps { get; set; } = 30;
+
     /// <summary>按预设 ID 保存的显示设置。</summary>
     public Dictionary<string, HudPresetSettings> Presets { get; set; } = new();
 
@@ -33,6 +38,8 @@ public sealed class HudSettings
     public double BackdropOpacity { get; set; } = 0.5;
 
     public int ClampedFps => Fps == 30 ? 30 : 60;
+    public int ClampedObsPort => Math.Clamp(ObsPort, 1024, 65535);
+    public int ClampedObsFps => ObsFps == 60 ? 60 : 30;
 
     public double ClampedThrottleEma => Math.Clamp(ThrottleEma, 0.0, 1.0);
     public double ClampedRpmEma => Math.Clamp(RpmEma, 0.0, 1.0);

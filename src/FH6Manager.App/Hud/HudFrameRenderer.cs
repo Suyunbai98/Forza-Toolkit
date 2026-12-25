@@ -1,6 +1,7 @@
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using FH6Manager.App.Hud.Obs;
 using FH6Manager.App.Hud.Rendering;
 using SkiaSharp;
 
@@ -21,9 +22,43 @@ public sealed class HudFrameRenderer : IDisposable
     private readonly HudSurface _tireSurface = new();
     private readonly HudSurface _suspensionSurface = new();
 
+    private ObsFramePusher? _obsMainPusher;
+    private ObsFramePusher? _obsGForcePusher;
+    private ObsFramePusher? _obsTirePusher;
+    private ObsFramePusher? _obsSuspensionPusher;
+
     private bool _disposed;
 
-    public double RenderMain(HudWindow window, in HudFrame frame, HudPreset preset, HudPresetSettings settings)
+    public HudFrameRenderer()
+    {
+        _mainSurface.PixelsRendered = OnMainPixels;
+        _gForceSurface.PixelsRendered = OnGForcePixels;
+        _tireSurface.PixelsRendered = OnTirePixels;
+        _suspensionSurface.PixelsRendered = OnSuspensionPixels;
+    }
+
+    /// <summary>绑定/解绑 OBS 帧推送器；null 表示该频道不推流。</summary>
+    internal void SetObsPushers(ObsFramePusher? main, ObsFramePusher? gforce, ObsFramePusher? tire, ObsFramePusher? suspension)
+    {
+        _obsMainPusher = main;
+        _obsGForcePusher = gforce;
+        _obsTirePusher = tire;
+        _obsSuspensionPusher = suspension;
+    }
+
+    private void OnMainPixels(IntPtr pixels, int width, int height, int rowBytes) =>
+        _obsMainPusher?.TrySubmit(pixels, width, height, rowBytes);
+
+    private void OnGForcePixels(IntPtr pixels, int width, int height, int rowBytes) =>
+        _obsGForcePusher?.TrySubmit(pixels, width, height, rowBytes);
+
+    private void OnTirePixels(IntPtr pixels, int width, int height, int rowBytes) =>
+        _obsTirePusher?.TrySubmit(pixels, width, height, rowBytes);
+
+    private void OnSuspensionPixels(IntPtr pixels, int width, int height, int rowBytes) =>
+        _obsSuspensionPusher?.TrySubmit(pixels, width, height, rowBytes);
+
+    public double RenderMain(HudWindow? window, in HudFrame frame, HudPreset preset, HudPresetSettings settings)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -33,12 +68,12 @@ public sealed class HudFrameRenderer : IDisposable
         var state = (Frame: localFrame, Preset: preset, Backdrop: backdrop);
         var writeable = _mainSurface.Render(window, design.Width, design.Height, settings.ClampedScale, in state,
             static (canvas, s) => s.Preset.Renderer.Render(canvas, s.Frame, s.Backdrop));
-        window.SetFrame(writeable);
+        window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderGForce(GForceWindow window, in GForceFrame frame, GForceSettings settings)
+    public double RenderGForce(GForceWindow? window, in GForceFrame frame, GForceSettings settings)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -53,12 +88,12 @@ public sealed class HudFrameRenderer : IDisposable
             settings.ClampedScale, in state,
             static (canvas, s) => s.Renderer.Render(canvas, s.Frame.Lateral, s.Frame.Longitudinal,
                 s.Frame.CurrentG, s.Frame.MaxG, s.Color, s.TrailEnabled, s.TrailSeconds, s.Backdrop));
-        window.SetFrame(writeable);
+        window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderTire(TireWindow window, in TireFrame frame, TireSettings settings)
+    public double RenderTire(TireWindow? window, in TireFrame frame, TireSettings settings)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -71,12 +106,12 @@ public sealed class HudFrameRenderer : IDisposable
                 s.Frame.RearLeft, s.Frame.RearRight,
                 s.Frame.SlipFrontLeft, s.Frame.SlipFrontRight, s.Frame.SlipRearLeft, s.Frame.SlipRearRight,
                 s.Frame.Unit, s.Backdrop));
-        window.SetFrame(writeable);
+        window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderSuspension(SuspensionWindow window, in SuspensionFrame frame, SuspensionSettings settings)
+    public double RenderSuspension(SuspensionWindow? window, in SuspensionFrame frame, SuspensionSettings settings)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -87,7 +122,7 @@ public sealed class HudFrameRenderer : IDisposable
             settings.ClampedScale, in state,
             static (canvas, s) => s.Renderer.Render(canvas, s.Frame.FrontLeft, s.Frame.FrontRight,
                 s.Frame.RearLeft, s.Frame.RearRight, s.Backdrop));
-        window.SetFrame(writeable);
+        window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }

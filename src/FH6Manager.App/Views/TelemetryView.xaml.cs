@@ -21,16 +21,26 @@ public partial class TelemetryView : UserControl
     private bool _gLoading;
     private bool _tLoading;
     private bool _sLoading;
+    private bool _obsLoading;
 
     public TelemetryView()
     {
         InitializeComponent();
 
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
-        _statusTimer.Tick += (_, _) => UpdateStatus();
+        _statusTimer.Tick += (_, _) =>
+        {
+            UpdateStatus();
+            UpdateObsStatus();
+            UpdateObsUrls();
+        };
         _statusTimer.Start();
 
-        Loaded += (_, _) => RefreshAll();
+        Loaded += (_, _) =>
+        {
+            _statusTimer.Start();
+            RefreshAll();
+        };
         Unloaded += (_, _) => _statusTimer.Stop();
 
         IsVisibleChanged += (_, e) =>
@@ -47,7 +57,125 @@ public partial class TelemetryView : UserControl
         RefreshGForce();
         RefreshTire();
         RefreshSuspension();
+        RefreshObs();
         UpdateStatus();
+    }
+
+    private void RefreshObs()
+    {
+        _obsLoading = true;
+        try
+        {
+            var s = HudService.Instance.Settings;
+            ObsEnabledBox.IsChecked = s.ObsEnabled;
+            ObsPortBox.Text = s.ClampedObsPort.ToString();
+            ObsFpsBox.SelectedIndex = s.ClampedObsFps == 60 ? 1 : 0;
+        }
+        finally
+        {
+            _obsLoading = false;
+        }
+
+        UpdateObsUrls();
+        UpdateObsStatus();
+    }
+
+    private void UpdateObsUrls()
+    {
+        if (ObsHudUrlText is null) return;
+
+        var port = HudService.Instance.Settings.ClampedObsPort;
+        var baseUrl = $"http://127.0.0.1:{port}";
+        ObsHudUrlText.Text = baseUrl + "/hud";
+        ObsGForceUrlText.Text = baseUrl + "/gforce";
+        ObsTireUrlText.Text = baseUrl + "/tire";
+        ObsSuspensionUrlText.Text = baseUrl + "/suspension";
+
+        var service = HudService.Instance;
+        var settings = service.Settings;
+        SetObsSize(ObsHudSizeText, service.Preset.DesignSize.Width, service.Preset.DesignSize.Height,
+            settings.Current.ClampedScale);
+        SetObsSize(ObsGForceSizeText, GForceRenderer.DesignWidth, GForceRenderer.DesignHeight, settings.GForce.ClampedScale);
+        SetObsSize(ObsTireSizeText, TireInfoRenderer.DesignWidth, TireInfoRenderer.DesignHeight, settings.Tire.ClampedScale);
+        SetObsSize(ObsSuspensionSizeText, SuspensionRenderer.DesignWidth, SuspensionRenderer.DesignHeight,
+            settings.Suspension.ClampedScale);
+    }
+
+    private static void SetObsSize(TextBlock target, float width, float height, double scale) =>
+        target.Text = $"推荐 {(int)Math.Round(width * scale)} × {(int)Math.Round(height * scale)}";
+
+    private void UpdateObsStatus()
+    {
+        if (ObsStatusText is null || ObsEnabledBox is null || ObsErrorText is null) return;
+
+        var service = HudService.Instance;
+        if (!service.Settings.ObsEnabled)
+        {
+            ObsStatusText.Text = "未开启（不占用端口）";
+            ObsErrorText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (service.IsObsRunning)
+        {
+            ObsStatusText.Text = $"运行中 · 已连接 {service.ObsTotalConnections} 个源";
+            ObsErrorText.Visibility = Visibility.Collapsed;
+        }
+        else
+        {
+            ObsStatusText.Text = "服务未运行";
+            ObsErrorText.Text = service.ObsError ?? "OBS 浏览器源启动失败";
+            ObsErrorText.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void OnObsEnabledChanged(object sender, RoutedEventArgs e)
+    {
+        if (_obsLoading || ObsEnabledBox is null) return;
+        HudService.Instance.SetObsEnabled(ObsEnabledBox.IsChecked == true);
+        UpdateObsUrls();
+        UpdateObsStatus();
+    }
+
+    private void OnObsSettingsChanged(object sender, RoutedEventArgs e)
+    {
+        if (_obsLoading || ObsPortBox is null || ObsFpsBox is null) return;
+
+        if (!int.TryParse(ObsPortBox.Text.Trim(), out var port) || port is < 1024 or > 65535)
+        {
+            ObsPortBox.Text = HudService.Instance.Settings.ClampedObsPort.ToString();
+            UpdateObsStatus();
+            return;
+        }
+
+        var settings = HudService.Instance.Settings;
+        settings.ObsPort = port;
+        settings.ObsFps = ObsFpsBox.SelectedIndex == 1 ? 60 : 30;
+        SettingsStore.Save();
+        HudService.Instance.ApplyObsSettings();
+
+        ObsPortBox.Text = settings.ClampedObsPort.ToString();
+        UpdateObsUrls();
+        UpdateObsStatus();
+    }
+
+    private void OnObsKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter) OnObsSettingsChanged(sender, e);
+    }
+
+    private void OnCopyObsLinkClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: string channel }) return;
+        var port = HudService.Instance.Settings.ClampedObsPort;
+        try
+        {
+            Clipboard.SetText($"http://127.0.0.1:{port}/{channel}");
+        }
+        catch (Exception)
+        {
+            // 剪贴板被占用时忽略
+        }
     }
 
     private void RefreshScale()

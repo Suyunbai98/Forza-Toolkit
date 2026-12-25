@@ -6,6 +6,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>FH6Manager</AssemblyName>
     <RootNamespace>FH6Manager.App</RootNamespace>
     <Version>1.0.7</Version>
@@ -17,6 +18,9 @@
     <InformationalVersion>V1.0.7</InformationalVersion>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FH6Manager.App.Tests" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../FH6Manager.Core/FH6Manager.Core.csproj" />
     <PackageReference Include="SkiaSharp" />
