@@ -82,18 +82,23 @@ public static class BoundedStreamCopier
         }
     }
 
-    /// <summary>把 input 全部读入内存（最多 maxBytes），并负责释放 input。</summary>
+    /// <summary>把 input 全部读入内存（最多 maxBytes）；leaveOpen 为 false 时负责释放 input。</summary>
     public static byte[] ReadAll(
         Stream input,
         long maxBytes,
         string? description = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool leaveOpen = false)
     {
-        using (input)
-        using (var output = new MemoryStream())
+        try
         {
+            using var output = new MemoryStream();
             Copy(input, output, maxBytes, description, cancellationToken);
             return output.ToArray();
+        }
+        finally
+        {
+            if (!leaveOpen) input.Dispose();
         }
     }
 }

@@ -8,8 +8,8 @@ namespace FH6Manager.Core.Codecs;
 /// <summary>涂装文件外层信封（u32 压缩长度 + u32 解压长度 + zlib）。</summary>
 public sealed record LiveryEnvelope(uint CompressedLength, uint UncompressedLength, byte[] Payload);
 
-/// <summary>载荷中出现的 4 字符小写标签（section tag）。</summary>
-public sealed record LiveryTag(string Tag, int Offset, uint Value, int GapToNext);
+/// <summary>载荷中出现的 4 字符小写标签（section tag，值类型消除对象头开销）。</summary>
+public readonly record struct LiveryTag(string Tag, int Offset, uint Value, int GapToNext);
 
 /// <summary>载荷头部 26 字节（实测，所有涂装一致）。</summary>
 public sealed record LiveryHeader(
@@ -42,6 +42,9 @@ public static class LiveryCodec
 
     /// <summary>zlib 解压载荷的硬上限（32 MB）。</summary>
     public const uint MaxPayloadBytes = 32u * 1024 * 1024;
+
+    /// <summary>单载荷扫描标签数的硬上限（防连续小写字母触发内存放大）。</summary>
+    public const int MaxSectionTags = 16_384;
 
     public static bool TryDecodeEnvelope(ReadOnlySpan<byte> file, out LiveryEnvelope? envelope, out string? error)
     {
@@ -109,14 +112,15 @@ public static class LiveryCodec
         return file;
     }
 
-    public static LiveryDocument Parse(ReadOnlySpan<byte> payload)
+    /// <summary>零标签分配地解析 26 字节 vlrc 头部。</summary>
+    public static LiveryHeader ParseHeader(ReadOnlySpan<byte> payload)
     {
         if (payload.Length < LiveryHeader.Size)
             throw new FormatException($"payload too short ({payload.Length})");
 
-        var magic = Encoding.ASCII.GetString(payload[..4]);
-        if (magic != Magic)
-            throw new FormatException($"bad magic '{magic}'");
+        if (payload[0] != (byte)'v' || payload[1] != (byte)'l' ||
+            payload[2] != (byte)'r' || payload[3] != (byte)'c')
+            throw new FormatException($"bad magic '{Encoding.ASCII.GetString(payload[..4])}'");
 
         var version = BinaryPrimitives.ReadUInt32LittleEndian(payload[4..]);
         var flags1 = BinaryPrimitives.ReadUInt32LittleEndian(payload[8..]);
@@ -124,12 +128,26 @@ public static class LiveryCodec
         var car = BinaryPrimitives.ReadInt32LittleEndian(payload[16..]);
         var count = BinaryPrimitives.ReadUInt32LittleEndian(payload[20..]);
 
-        var header = new LiveryHeader(version, flags1, flags2, car is > 0 and < 100_000 ? car : null, count);
+        return new LiveryHeader(version, flags1, flags2, car is > 0 and < 100_000 ? car : null, count);
+    }
 
-        // 标签索引：位置 + 其后 u32 + 到下一个标签的间距（用于后续推断 record 语义）
+    public static LiveryDocument Parse(ReadOnlySpan<byte> payload)
+    {
+        var header = ParseHeader(payload);
+
+        // 标签索引：位置 + 其后 u32 + 到下一个标签的间距（受 MaxSectionTags 硬上限保护）
+        var truncated = false;
         var positions = new List<int>();
         for (var i = LiveryHeader.Size; i + 8 <= payload.Length; i++)
-            if (IsTag(payload.Slice(i, 4))) positions.Add(i);
+        {
+            if (!IsTag(payload.Slice(i, 4))) continue;
+            if (positions.Count >= MaxSectionTags)
+            {
+                truncated = true;
+                break;
+            }
+            positions.Add(i);
+        }
 
         var tags = new List<LiveryTag>(positions.Count);
         for (var i = 0; i < positions.Count; i++)
@@ -144,8 +162,9 @@ public static class LiveryCodec
         }
 
         var warnings = new List<string>();
-        if (version is 0 or > 16) warnings.Add($"unexpected vlrc version {version}");
+        if (header.Version is 0 or > 16) warnings.Add($"unexpected vlrc version {header.Version}");
         if (tags.Count == 0) warnings.Add("no section tags found");
+        if (truncated) warnings.Add($"section tag count exceeded limit ({MaxSectionTags}), truncated");
 
         return new LiveryDocument(header, tags, payload.ToArray(), warnings);
     }

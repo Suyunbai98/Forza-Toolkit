@@ -77,9 +77,21 @@ public static partial class LiveryArchive
 
     private static readonly HashSet<string> ReservedEntryNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+    };
+
+    private static readonly HashSet<string> BlockedContainerExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".exe", ".dll", ".bat", ".cmd", ".ps1", ".vbs", ".lnk",
+    };
+
+    private static readonly EnumerationOptions SafeRecurseOptions = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = false,
     };
 
     [GeneratedRegex(@"^Livery_(\d{4})_(\d{14})$", RegexOptions.CultureInvariant)]
@@ -135,6 +147,7 @@ public static partial class LiveryArchive
         var limits = ctx.Limits;
         var display = DisplaySource(archivePath, chain);
         var filesByPrefix = new Dictionary<string, List<LiveryPackageFile>>(StringComparer.OrdinalIgnoreCase);
+        var seenRelativesByPrefix = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var folderByPrefix = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var blobs = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var childPackages = new List<LiveryPackage>();
@@ -174,6 +187,13 @@ public static partial class LiveryArchive
                     var folder = parts[folderIdx];
                     var relative = string.Join('/', parts[(folderIdx + 1)..]);
                     if (relative.Length == 0) continue;
+
+                    ValidateContainerRelativeFile(relative);
+
+                    if (!seenRelativesByPrefix.TryGetValue(entryPrefix, out var seenRelatives))
+                        seenRelativesByPrefix[entryPrefix] = seenRelatives = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    if (!seenRelatives.Add(relative))
+                        throw new InvalidDataException($"涂装目录 {entryPrefix} 包含大小写重复条目：{relative}");
 
                     var shouldRead =
                         relative.Equals(PayloadName, StringComparison.OrdinalIgnoreCase) ||
@@ -301,8 +321,8 @@ public static partial class LiveryArchive
         if (!LiveryCodec.TryDecodeEnvelope(payloadBytes, out var envelope, out var decodeError) || envelope is null)
             throw new FormatException("C_livery 解包失败：" + decodeError);
 
-        var doc = LiveryCodec.Parse(envelope.Payload);
-        var carId = doc.Header.CarOrdinal ?? throw new FormatException("涂装文件内没有车号");
+        var headerInfo = LiveryCodec.ParseHeader(envelope.Payload);
+        var carId = headerInfo.CarOrdinal ?? throw new FormatException("涂装文件内没有车号");
 
         blobs.TryGetValue(entryPrefix + "/" + HeaderName, out var headerBytes);
         var header = headerBytes is null ? null : SaveHeader.Parse(headerBytes);
@@ -361,6 +381,7 @@ public static partial class LiveryArchive
         public required List<LiveryImportFailure> Failed;
         public HashSet<ImportRequest> FailedRequests { get; } = new();
         public HashSet<ImportRequest> Succeeded { get; } = new();
+        public long TotalBytesWritten;
         public long NestedArchiveBytes;
     }
 
@@ -504,10 +525,13 @@ public static partial class LiveryArchive
         RejectZipSymlinks(stream);
 
         var byPrefix = new Dictionary<string, ImportRequest>(StringComparer.OrdinalIgnoreCase);
+        var seenRelativesByPrefix = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         foreach (var request in node.Requests)
         {
             if (ctx.FailedRequests.Contains(request)) continue;
-            byPrefix[Normalize(request.Package.EntryPrefix).Trim('/')] = request;
+            var key = Normalize(request.Package.EntryPrefix).Trim('/');
+            byPrefix[key] = request;
+            seenRelativesByPrefix[key] = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         }
 
         WithEntries(stream, reader =>
@@ -542,10 +566,14 @@ public static partial class LiveryArchive
 
                     try
                     {
+                        ValidateContainerRelativeFile(relative);
+                        if (!seenRelativesByPrefix[prefix].Add(relative))
+                            throw new InvalidDataException($"涂装目录 {prefix} 包含大小写重复条目：{relative}");
+
                         var destination = ResolveUnder(request.TempDirectory, relative);
                         Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
-                        var remainingTotal = ctx.Limits.MaxTotalBytes - request.BytesWritten;
+                        var remainingTotal = ctx.Limits.MaxTotalBytes - (ctx.TotalBytesWritten + ctx.NestedArchiveBytes);
                         if (remainingTotal <= 0)
                             throw new InvalidDataException($"累计解压大小超过上限 {ctx.Limits.MaxTotalBytes} 字节");
 
@@ -554,6 +582,7 @@ public static partial class LiveryArchive
                         {
                             var written = BoundedStreamCopier.Copy(
                                 input, output, Math.Min(ctx.Limits.MaxEntryBytes, remainingTotal), relative);
+                            ctx.TotalBytesWritten += written;
                             request.BytesWritten += written;
                             request.FilesWritten++;
                         }
@@ -572,7 +601,7 @@ public static partial class LiveryArchive
 
                 try
                 {
-                    var remaining = ctx.Limits.MaxTotalBytes - ctx.NestedArchiveBytes;
+                    var remaining = ctx.Limits.MaxTotalBytes - (ctx.TotalBytesWritten + ctx.NestedArchiveBytes);
                     if (remaining <= 0)
                         throw new InvalidDataException($"累计读取大小超过上限 {ctx.Limits.MaxTotalBytes} 字节");
 
@@ -604,8 +633,8 @@ public static partial class LiveryArchive
                 if (!File.Exists(payloadPath)) throw new InvalidDataException("压缩包缺少 C_livery");
                 if (!LiveryCodec.TryDecodeEnvelope(File.ReadAllBytes(payloadPath), out var envelope, out var decodeError))
                     throw new InvalidDataException("C_livery 校验失败：" + decodeError);
-                var doc = LiveryCodec.Parse(envelope!.Payload);
-                if (doc.Header.CarOrdinal != request.Package.CarId)
+                var headerInfo = LiveryCodec.ParseHeader(envelope!.Payload);
+                if (headerInfo.CarOrdinal != request.Package.CarId)
                     throw new InvalidDataException("导入后车号与预览不一致");
 
                 if (!ctx.AllowWhileGameRunning && ctx.GameRunningProbe())
@@ -913,7 +942,17 @@ public static partial class LiveryArchive
         }
     }
 
-    /// <summary>导出为 zip：只含一个 Livery 目录及其文件。</summary>
+    private static void ValidateContainerRelativeFile(string relative)
+    {
+        if (relative.Contains('/'))
+            throw new InvalidDataException("Xbox 涂装容器不允许嵌套子目录：" + relative);
+
+        var ext = Path.GetExtension(relative);
+        if (!string.IsNullOrEmpty(ext) && BlockedContainerExtensions.Contains(ext))
+            throw new InvalidDataException("禁止向存档容器写入可执行文件：" + relative);
+    }
+
+    /// <summary>导出为 zip：只含一个 Livery 目录及其文件（跳过 NTFS 重解析点）。</summary>
     public static string Export(LiveryItem item, string destinationZip)
     {
         var full = Path.GetFullPath(destinationZip);
@@ -925,7 +964,7 @@ public static partial class LiveryArchive
         {
             using (var zip = ZipFile.Open(temp, ZipArchiveMode.Create))
             {
-                foreach (var file in Directory.EnumerateFiles(item.DirectoryPath, "*", SearchOption.AllDirectories))
+                foreach (var file in Directory.EnumerateFiles(item.DirectoryPath, "*", SafeRecurseOptions))
                 {
                     var relative = Path.GetRelativePath(item.DirectoryPath, file).Replace('\\', '/');
                     var entry = zip.CreateEntry($"{item.ContainerName}/{relative}", CompressionLevel.Optimal);

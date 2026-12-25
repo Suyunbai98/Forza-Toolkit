@@ -16,9 +16,11 @@ public static class BackupValidation
     // 显式列出 Windows 非法字符，避免依赖运行平台（Path.GetInvalidFileNameChars 在非 Windows 上不同）。
     private static readonly char[] InvalidPathChars = ['<', '>', ':', '"', '|', '?', '*'];
 
+    private const long MaxManifestTotalBytes = 64L * 1024 * 1024 * 1024;
+
     private static readonly HashSet<string> ReservedNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
     };
@@ -73,10 +75,21 @@ public static class BackupValidation
 
             if (!seen.Add(path))
                 errors.Add($"文件路径重复：{path}");
-            if (file.Bytes < 0)
+            if (file.Bytes < 0 || file.Bytes > MaxManifestTotalBytes)
                 errors.Add($"文件大小非法：{path}");
             else
-                total += file.Bytes;
+            {
+                try
+                {
+                    total = checked(total + file.Bytes);
+                    if (total > MaxManifestTotalBytes)
+                        errors.Add($"清单累计总大小超过上限：{path}");
+                }
+                catch (OverflowException)
+                {
+                    errors.Add($"清单累计总大小溢出：{path}");
+                }
+            }
             if (!IsHex(file.Sha256, 64))
                 errors.Add($"SHA-256 格式非法：{path}");
         }

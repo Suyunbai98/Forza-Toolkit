@@ -384,6 +384,37 @@ public sealed class LiveryImportTests : IDisposable
         Assert.True(File.Exists(Path.Combine(root, name, "C_livery")));
     }
 
+    [Fact]
+    public void ImportManyEnforcesGlobalMaxTotalBytesAcrossPackages()
+    {
+        Directory.CreateDirectory(_root);
+        var zip = Path.Combine(_root, "multi.zip");
+        var folderA = "Livery_0101_20260102030405";
+        var folderB = "Livery_0102_20260102030406";
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            Add(archive, folderA + "/C_livery", LiveryCodec.EncodeEnvelope(BuildPayload(101)));
+            Add(archive, folderA + "/header", BuildHeader("A", "Tester"));
+            Add(archive, folderA + "/bigThumb.webp", new byte[600]);
+            Add(archive, folderB + "/C_livery", LiveryCodec.EncodeEnvelope(BuildPayload(102)));
+            Add(archive, folderB + "/header", BuildHeader("B", "Tester"));
+            Add(archive, folderB + "/bigThumb.webp", new byte[600]);
+        }
+
+        var packages = LiveryArchive.Read(zip).Packages;
+        Assert.Equal(2, packages.Count);
+
+        var root = Path.Combine(_root, "save");
+        Directory.CreateDirectory(root);
+
+        // 单个包均低于 1000 字节，但两包合计超过 1000 字节
+        var batch = LiveryArchive.ImportMany(packages, Location(root),
+            limits: new LiveryArchiveLimits(MaxEntryBytes: 1000, MaxTotalBytes: 1000));
+
+        Assert.NotEmpty(batch.Failed);
+        Assert.Contains(batch.Failed, f => f.Message.Contains("超过", StringComparison.Ordinal));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

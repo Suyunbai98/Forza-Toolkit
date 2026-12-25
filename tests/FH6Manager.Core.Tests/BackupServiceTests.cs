@@ -298,6 +298,90 @@ public sealed class BackupServiceTests : IDisposable
         Assert.True(File.Exists(Path.Combine(rollback, "deleted", "rescue.bin")));
     }
 
+    [Fact]
+    public void RestoreHandlesTrailingSlashInContainersRoot()
+    {
+        _service.Create(_profile);
+        var withSlash = _profile with
+        {
+            Location = _profile.Location with
+            {
+                ContainersRoot = _save + Path.DirectorySeparatorChar,
+            },
+        };
+
+        File.WriteAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data"), [0, 0, 0, 0]);
+
+        var result = _service.Restore(withSlash);
+
+        Assert.Equal(RestoreOutcome.Success, result.Outcome);
+        Assert.Equal(new byte[] { 1, 2, 3, 4 },
+            File.ReadAllBytes(Path.Combine(_save, "Tuning_0001_20260101000000", "Data")));
+        Assert.Empty(Directory.GetDirectories(_save, ".fh6restore-*"));
+        Assert.Empty(Directory.GetDirectories(_root, ".fh6restore-*"));
+    }
+
+    [Fact]
+    public void RestoreDoesNotTraverseDirectoryJunction()
+    {
+        _service.Create(_profile);
+
+        var externalDir = Path.Combine(_root, "external_secret");
+        Directory.CreateDirectory(externalDir);
+        var sentinel = Path.Combine(externalDir, "sentinel.txt");
+        File.WriteAllText(sentinel, "DO_NOT_DELETE");
+
+        var junctionPath = Path.Combine(_save, "LinkedFolder");
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionPath}\" \"{externalDir}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+        };
+        using (var proc = System.Diagnostics.Process.Start(psi)!)
+        {
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
+
+        try
+        {
+            // Create 不打包外部哨兵文件
+            var secondBackup = _service.Create(_profile with { Key = "u_junction_check" });
+            Assert.DoesNotContain(secondBackup.Manifest.Files, f => f.Path.Contains("sentinel.txt", StringComparison.OrdinalIgnoreCase));
+
+            // Restore 检测到 Junction 时安全拒绝/回滚，绝不删除或移走外部哨兵文件
+            var result = _service.Restore(_profile);
+            Assert.NotEqual(RestoreOutcome.Success, result.Outcome);
+            Assert.True(File.Exists(sentinel));
+            Assert.Equal("DO_NOT_DELETE", File.ReadAllText(sentinel));
+        }
+        finally
+        {
+            try { Directory.Delete(junctionPath); } catch { }
+        }
+    }
+
+    [Fact]
+    public void SecondRestoreAfterRollbackFailedPreservesOriginalPreRestore()
+    {
+        _service.Create(_profile);
+
+        var origPreRestorePath = _service.ArchivePath("u_test.prerestore");
+        File.WriteAllBytes(origPreRestorePath, [0x50, 0x4B, 0xAA, 0xBB]);
+        var originalBytes = File.ReadAllBytes(origPreRestorePath);
+
+        // 模拟前一次恢复回滚失败遗留的 .rollback 救援目录
+        var leftoverRollback = Path.Combine(_root, ".fh6restore-deadbeef.rollback");
+        Directory.CreateDirectory(leftoverRollback);
+
+        var result = _service.Restore(_profile);
+
+        Assert.Equal(RestoreOutcome.Success, result.Outcome);
+        Assert.Equal(originalBytes, File.ReadAllBytes(origPreRestorePath));
+        Assert.NotEqual(origPreRestorePath, result.PreRestoreArchive);
+        Assert.True(File.Exists(result.PreRestoreArchive));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

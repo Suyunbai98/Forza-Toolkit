@@ -81,4 +81,25 @@ public class LiveryCodecTests
         payload[0] = (byte)'x';
         Assert.Throws<FormatException>(() => LiveryCodec.Parse(payload));
     }
+
+    [Fact]
+    public void ParseCapsSectionTagsOnRepeatedLowercasePayload()
+    {
+        var payload = new byte[LiveryHeader.Size + 200_000];
+        Encoding.ASCII.GetBytes("vlrc").CopyTo(payload, 0);
+        BinaryPrimitives.WriteUInt32LittleEndian(payload.AsSpan(4), 2u);
+        BinaryPrimitives.WriteInt32LittleEndian(payload.AsSpan(16), 295);
+        payload.AsSpan(LiveryHeader.Size).Fill((byte)'a');
+
+        var header = LiveryCodec.ParseHeader(payload);
+        Assert.Equal(295, header.CarOrdinal);
+
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var doc = LiveryCodec.Parse(payload);
+        sw.Stop();
+
+        Assert.Equal(LiveryCodec.MaxSectionTags, doc.Tags.Count);
+        Assert.Contains(doc.Warnings, w => w.Contains("exceeded limit", StringComparison.OrdinalIgnoreCase));
+        Assert.True(sw.ElapsedMilliseconds < 500, $"Parse took {sw.ElapsedMilliseconds}ms");
+    }
 }

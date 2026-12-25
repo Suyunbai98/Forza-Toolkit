@@ -26,6 +26,13 @@ public sealed class BackupService
     public const string PlatformPrefix = "platform/";
     public const string RestoreReadmeName = "恢复说明.txt";
 
+    private static readonly EnumerationOptions SafeRecurseOptions = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = false,
+    };
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
@@ -56,15 +63,62 @@ public sealed class BackupService
         {
             var custom = Environment.GetEnvironmentVariable("FH6_BACKUP_ROOT");
             if (!string.IsNullOrWhiteSpace(custom)) return custom;
-            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FH6Manager", "Backups");
+            return Path.Combine(ResolveAppRoot(), "备份");
         }
     }
 
+    private static string ResolveAppRoot()
+    {
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppContext.BaseDirectory));
+        if (string.Equals(Path.GetFileName(baseDir), "程序", StringComparison.OrdinalIgnoreCase))
+        {
+            var parent = Path.GetDirectoryName(baseDir);
+            if (!string.IsNullOrEmpty(parent) &&
+                (File.Exists(Path.Combine(parent, "启动 FH6 工具箱.exe")) ||
+                 Directory.Exists(Path.Combine(parent, "数据"))))
+            {
+                return parent;
+            }
+        }
+
+        return baseDir;
+    }
+
+    private static string LegacyBackupRoot =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FH6Manager", "Backups");
+
     public string ArchivePath(string profileKey) => Path.Combine(Root, Sanitize(profileKey) + ".zip");
+
+    /// <summary>解析已存在备份路径：若软件目录 备份/ 尚无该槽位而旧目录 Documents\FH6Manager\Backups 存在，支持自动迁移或回退读取。</summary>
+    private string ResolveExistingArchivePath(string profileKey)
+    {
+        var primary = ArchivePath(profileKey);
+        if (File.Exists(primary)) return primary;
+
+        if (!string.Equals(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(Root)),
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(DefaultRoot)),
+                StringComparison.OrdinalIgnoreCase))
+            return primary;
+
+        var legacy = Path.Combine(LegacyBackupRoot, Sanitize(profileKey) + ".zip");
+        if (!File.Exists(legacy)) return primary;
+
+        try
+        {
+            Directory.CreateDirectory(Root);
+            File.Copy(legacy, primary, overwrite: false);
+            return primary;
+        }
+        catch (Exception)
+        {
+            return legacy;
+        }
+    }
 
     public BackupSummary? Get(string profileKey)
     {
-        var path = ArchivePath(profileKey);
+        var path = ResolveExistingArchivePath(profileKey);
         if (!File.Exists(path)) return null;
 
         try
@@ -232,7 +286,7 @@ public sealed class BackupService
 
     public BackupVerification Verify(string profileKey)
     {
-        var path = ArchivePath(profileKey);
+        var path = ResolveExistingArchivePath(profileKey);
         if (!File.Exists(path)) return new BackupVerification(false, 0, 0, 0, ["备份不存在"]);
 
         try
@@ -259,7 +313,7 @@ public sealed class BackupService
         // profile.GameRunning 只是枚举配置时的快照，不能作为是否安全的依据；入口先实时检测。
         EnsureGameNotRunning();
 
-        var archive = ArchivePath(profile.Key);
+        var archive = ResolveExistingArchivePath(profile.Key);
         if (!File.Exists(archive)) throw new InvalidOperationException("没有可用的备份");
 
         BackupManifest manifest;
@@ -273,20 +327,48 @@ public sealed class BackupService
                 throw new InvalidDataException("备份校验未通过，已阻止恢复：" + string.Join("；", errors));
         }
 
+        // 实时复核 current 软链接当前指向的版本目录未在运行期发生云同步切换。
+        if (!string.IsNullOrWhiteSpace(profile.Location.CurrentLink) && Directory.Exists(profile.Location.CurrentLink))
+        {
+            FileSystemInfo? resolved = null;
+            try { resolved = new DirectoryInfo(profile.Location.CurrentLink).ResolveLinkTarget(returnFinalTarget: true); }
+            catch (Exception) { /* 非链接或无权限时交由后续路径检查处理 */ }
+
+            if (resolved is not null)
+            {
+                var activeVersion = Path.GetFileName(Path.TrimEndingDirectorySeparator(resolved.FullName));
+                if (!string.Equals(activeVersion, profile.Location.VersionFolder, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidOperationException(
+                        $"存档当前版本目录已变更（期望 {profile.Location.VersionFolder}，当前 {activeVersion}），请刷新后重试。");
+            }
+        }
+
         // 创建快照前再实时复核一次：校验备份可能耗时，期间游戏可能被启动。
         EnsureGameNotRunning();
 
-        // 恢复前快照当前状态（即使后续回滚失败，也有整包可人工恢复）
-        progress?.Invoke("保存当前状态快照…");
-        var preRestore = Create(profile with { Key = profile.Key + ".prerestore" }, progress).ArchivePath;
-
-        var target = Path.GetFullPath(profile.Location.ContainersRoot);
+        var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.Location.ContainersRoot));
         var parent = Path.GetDirectoryName(target)
             ?? throw new InvalidOperationException("无法确定存档目录的上级路径");
+
+        // 保护唯一 .prerestore.zip 快照：若存在未解决的 .rollback 救援目录且原快照已存在，改写带时间戳快照绝不覆盖。
+        var preRestoreKey = profile.Key + ".prerestore";
+        var hasUnresolvedRollback = Directory.Exists(parent) &&
+            Directory.EnumerateDirectories(parent, ".fh6restore-*.rollback").Any();
+        if (hasUnresolvedRollback && File.Exists(ArchivePath(preRestoreKey)))
+            preRestoreKey = $"{profile.Key}.prerestore-{DateTime.Now:yyyyMMddHHmmss}";
+
+        // 恢复前快照当前状态（即使后续回滚失败，也有整包可人工恢复）
+        progress?.Invoke("保存当前状态快照…");
+        var preRestore = Create(profile with { Key = preRestoreKey }, progress).ArchivePath;
 
         var token = Guid.NewGuid().ToString("N")[..8];
         var staging = Path.Combine(parent, ".fh6restore-" + token + ".staging");
         var rollback = Path.Combine(parent, ".fh6restore-" + token + ".rollback");
+
+        var targetPrefix = target + Path.DirectorySeparatorChar;
+        if (staging.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase) ||
+            rollback.StartsWith(targetPrefix, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("内部保护触发：暂存/回滚目录不得位于存档目录内部。");
 
         CleanupStaleRestoreArtifacts(parent);
 
@@ -299,7 +381,7 @@ public sealed class BackupService
             {
                 ExtractToStaging(archive, manifest, staging, progress);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
             {
                 // 还没动正式目录：明确告知存档未被修改，并给出快照位置。
                 throw new InvalidDataException(
@@ -310,6 +392,11 @@ public sealed class BackupService
             EnsureGameNotRunning();
 
             var applied = new List<AppliedChange>();
+            var existingDirs = Directory.Exists(target)
+                ? new HashSet<string>(
+                    Directory.EnumerateDirectories(target, "*", SafeRecurseOptions),
+                    StringComparer.OrdinalIgnoreCase)
+                : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
             try
             {
@@ -327,6 +414,7 @@ public sealed class BackupService
             {
                 progress?.Invoke("恢复失败，正在回滚…");
                 var rollbackErrors = RollbackChanges(applied);
+                RemoveCreatedEmptyDirectories(target, existingDirs);
 
                 if (rollbackErrors.Count == 0)
                 {
@@ -399,6 +487,9 @@ public sealed class BackupService
         Directory.CreateDirectory(target);
         Directory.CreateDirectory(rollback);
 
+        // 绝不穿透存档目录内用户或外部工具放入的符号链接/目录联接（ReparsePoint）。
+        EnsureNoReparsePointSubdirectories(target);
+
         var wanted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var file in manifest.Files)
         {
@@ -411,6 +502,8 @@ public sealed class BackupService
         foreach (var existing in EnumerateRelativeFiles(target).ToList())
         {
             var relative = existing.Replace('\\', '/');
+            if (relative.Split('/').Any(seg => seg.StartsWith(".fh6restore-", StringComparison.OrdinalIgnoreCase)))
+                continue;
             if (wanted.Contains(relative)) continue;
 
             var from = Path.Combine(target, existing);
@@ -430,6 +523,7 @@ public sealed class BackupService
             if (!File.Exists(staged)) throw new InvalidDataException("暂存目录缺少文件：" + relative);
 
             var destination = BackupValidation.ResolveTarget(target, relative);
+            EnsureParentChainHasNoReparsePoints(target, destination);
             Directory.CreateDirectory(Path.GetDirectoryName(destination)!);
 
             if (File.Exists(destination))
@@ -554,7 +648,7 @@ public sealed class BackupService
     /// <summary>把备份压缩包复制到指定目录（网盘/移动硬盘）。</summary>
     public string Export(string profileKey, string destinationFile)
     {
-        var source = ArchivePath(profileKey);
+        var source = ResolveExistingArchivePath(profileKey);
         if (!File.Exists(source)) throw new InvalidOperationException("没有可导出的备份");
 
         var full = Path.GetFullPath(destinationFile);
@@ -593,7 +687,13 @@ public sealed class BackupService
             try
             {
                 using var stream = zipEntry.Open();
-                var hash = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+                if (!TryHashBounded(stream, entry.Bytes, out var hash))
+                {
+                    mismatched++;
+                    if (errors.Count < 10) errors.Add("大小越界或不一致: " + entry.Path);
+                    continue;
+                }
+
                 if (!string.Equals(hash, entry.Sha256, StringComparison.OrdinalIgnoreCase))
                 {
                     mismatched++;
@@ -610,14 +710,39 @@ public sealed class BackupService
         return new BackupVerification(missing == 0 && mismatched == 0, manifest.Files.Count, missing, mismatched, errors);
     }
 
+    private static bool TryHashBounded(Stream stream, long expectedBytes, out string hashHex)
+    {
+        hashHex = string.Empty;
+        using var hasher = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        var buffer = ArrayPool<byte>.Shared.Rent(BoundedStreamCopier.BufferSize);
+        long total = 0;
+        try
+        {
+            while (true)
+            {
+                var read = stream.Read(buffer, 0, buffer.Length);
+                if (read <= 0) break;
+                total += read;
+                if (total > expectedBytes) return false;
+                hasher.AppendData(buffer, 0, read);
+            }
+
+            if (total != expectedBytes) return false;
+            hashHex = Convert.ToHexString(hasher.GetHashAndReset()).ToLowerInvariant();
+            return true;
+        }
+        finally
+        {
+            ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
     private static BackupManifest? ReadManifest(ZipArchive zip)
     {
         var entry = zip.GetEntry(ManifestEntry);
         if (entry is null) return null;
-        using var stream = entry.Open();
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return JsonSerializer.Deserialize<BackupManifest>(buffer.ToArray(), Json);
+        var bytes = BoundedStreamCopier.ReadAll(entry.Open(), 32L * 1024 * 1024, ManifestEntry);
+        return JsonSerializer.Deserialize<BackupManifest>(bytes, Json);
     }
 
     private static void WriteEntry(ZipArchive zip, string name, byte[] content)
@@ -629,8 +754,60 @@ public sealed class BackupService
 
     private static IEnumerable<string> EnumerateRelativeFiles(string root)
     {
-        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(root, "*", SafeRecurseOptions))
             yield return Path.GetRelativePath(root, file);
+    }
+
+    private static void EnsureNoReparsePointSubdirectories(string root)
+    {
+        var pending = new Stack<string>();
+        pending.Push(root);
+        while (pending.Count > 0)
+        {
+            var current = pending.Pop();
+            foreach (var dir in Directory.EnumerateDirectories(current, "*", SearchOption.TopDirectoryOnly))
+            {
+                var name = Path.GetFileName(dir);
+                if (name.StartsWith(".fh6restore-", StringComparison.OrdinalIgnoreCase)) continue;
+                var attrs = File.GetAttributes(dir);
+                if ((attrs & FileAttributes.ReparsePoint) != 0)
+                    throw new InvalidOperationException(
+                        $"存档目录内检测到符号链接或目录联接（ReparsePoint），已拒绝恢复；请先手动移除后再试：{dir}");
+                pending.Push(dir);
+            }
+        }
+    }
+
+    private static void EnsureParentChainHasNoReparsePoints(string root, string destination)
+    {
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+        var dir = Path.GetDirectoryName(Path.GetFullPath(destination));
+        while (!string.IsNullOrEmpty(dir) &&
+               dir.Length > normalizedRoot.Length &&
+               dir.StartsWith(normalizedRoot, StringComparison.OrdinalIgnoreCase))
+        {
+            if (Directory.Exists(dir) && (File.GetAttributes(dir) & FileAttributes.ReparsePoint) != 0)
+                throw new InvalidOperationException($"目标父目录包含重解析点，已拒绝写入：{dir}");
+            dir = Path.GetDirectoryName(dir);
+        }
+    }
+
+    private static void RemoveCreatedEmptyDirectories(string root, HashSet<string> existingDirs)
+    {
+        if (!Directory.Exists(root)) return;
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SafeRecurseOptions)
+                     .OrderByDescending(d => d.Length))
+        {
+            if (existingDirs.Contains(dir)) continue;
+            try
+            {
+                if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
+            }
+            catch (Exception)
+            {
+                // 忽略
+            }
+        }
     }
 
     /// <summary>
@@ -684,7 +861,7 @@ public sealed class BackupService
 
     private static void RemoveEmptyDirectories(string root)
     {
-        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.AllDirectories)
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SafeRecurseOptions)
                      .OrderByDescending(d => d.Length))
         {
             try
