@@ -9,7 +9,7 @@ internal static class DumpCommand
 {
     public static int Run(string[] args)
     {
-        var selector = args.FirstOrDefault(a => !a.StartsWith("--"));
+        var selector = CliSupport.CollectPositionals(args, ["--root"]).FirstOrDefault();
         if (string.IsNullOrWhiteSpace(selector))
         {
             Console.Error.WriteLine("用法: dump <容器名或类型前缀>");

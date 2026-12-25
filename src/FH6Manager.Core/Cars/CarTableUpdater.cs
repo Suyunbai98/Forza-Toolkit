@@ -1,6 +1,7 @@
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using FH6Manager.Core.IO;
 
 namespace FH6Manager.Core.Cars;
@@ -44,6 +45,12 @@ public static class CarTableUpdater
                 .ConfigureAwait(false);
             response.EnsureSuccessStatusCode();
 
+            if (!string.Equals(response.RequestMessage?.RequestUri?.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return new CarTableUpdateResult(false, 0, SourceUrl,
+                    "车型表请求被降级为非 HTTPS 连接，已拒绝更新", null);
+            }
+
             var declaredLength = response.Content.Headers.ContentLength;
             if (declaredLength is > MaxResponseBytes)
             {
@@ -68,9 +75,17 @@ public static class CarTableUpdater
                 return new CarTableUpdateResult(false, 0, SourceUrl, error, null);
             }
 
-            // 写到用户目录，避免程序安装在 Program Files 等只读目录时写入失败。
-            var path = Path.Combine(CarCatalog.UserDataDirectory, "cars-gitee.json");
-            await WriteAtomicAsync(path, json, cancellationToken).ConfigureAwait(false);
+            // 统一写回软件自身 数据/ 目录（绝不写 C 盘 %LocalAppData%）。
+            var path = Path.Combine(CarCatalog.ResolveWritableDataDirectory(), "cars-gitee.json");
+            try
+            {
+                await WriteAtomicAsync(path, json, cancellationToken).ConfigureAwait(false);
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return new CarTableUpdateResult(false, 0, SourceUrl,
+                    "当前软件所在目录无写入权限，请将 FH6 工具箱移动到非系统保护目录（如 D 盘或桌面文件夹）后再更新车型表", null);
+            }
 
             return new CarTableUpdateResult(true, count, SourceUrl, null, path);
         }
@@ -118,19 +133,14 @@ public static class CarTableUpdater
         json = string.Empty;
         error = null;
 
-        var marker = html.IndexOf("const DATA", StringComparison.Ordinal);
-        if (marker < 0)
+        var match = Regex.Match(html, @"\bconst\s+DATA\s*=\s*\{", RegexOptions.CultureInvariant);
+        if (!match.Success)
         {
             error = "页面中未找到车辆数据";
             return false;
         }
 
-        var start = html.IndexOf('{', marker);
-        if (start < 0)
-        {
-            error = "车辆数据格式无效";
-            return false;
-        }
+        var start = match.Index + match.Length - 1;
 
         var depth = 0;
         var inString = false;

@@ -30,10 +30,21 @@ internal static class BackupCommand
 
         var target = CliSupport.GetOption(rest, "--target");
         if (!string.IsNullOrWhiteSpace(target))
+        {
+            if (action != "restore")
+            {
+                Console.Error.WriteLine("--target 参数仅允许在 backup restore 时使用，防止误用空目录覆盖真实备份槽位。");
+                return 1;
+            }
+
             profile = profile with
             {
-                Location = profile.Location with { ContainersRoot = Path.GetFullPath(target) },
+                Location = profile.Location with
+                {
+                    ContainersRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(target)),
+                },
             };
+        }
 
         var service = new BackupService();
         try

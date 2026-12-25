@@ -34,18 +34,28 @@ public partial class TelemetryView : UserControl
             UpdateObsStatus();
             UpdateObsUrls();
         };
-        _statusTimer.Start();
 
         Loaded += (_, _) =>
         {
-            _statusTimer.Start();
-            RefreshAll();
+            if (IsVisible)
+            {
+                _statusTimer.Start();
+                RefreshAll();
+            }
         };
         Unloaded += (_, _) => _statusTimer.Stop();
 
         IsVisibleChanged += (_, e) =>
         {
-            if (e.NewValue is true) RefreshAll();
+            if (e.NewValue is true)
+            {
+                _statusTimer.Start();
+                RefreshAll();
+            }
+            else
+            {
+                _statusTimer.Stop();
+            }
         };
     }
 
@@ -268,7 +278,7 @@ public partial class TelemetryView : UserControl
 
         _gLoading = false;
 
-        if (GForcePreviewImage is not null)
+        if (GForcePreviewImage is { IsVisible: true })
             GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
@@ -313,7 +323,7 @@ public partial class TelemetryView : UserControl
 
         _tLoading = false;
 
-        if (TirePreviewImage is not null)
+        if (TirePreviewImage is { IsVisible: true })
             TirePreviewImage.Source = RenderTirePreview(settings);
     }
 
@@ -355,7 +365,7 @@ public partial class TelemetryView : UserControl
 
         _sLoading = false;
 
-        if (SuspensionPreviewImage is not null)
+        if (SuspensionPreviewImage is { IsVisible: true })
             SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
     }
 
@@ -393,9 +403,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Suspension;
         settings.Scale = SuspensionScaleSlider.Value;
         SuspensionScaleText.Text = $"{settings.ClampedScale * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
+        if (SuspensionPreviewImage is { IsVisible: true })
+            SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
     }
 
     private void OnSuspensionBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -405,9 +416,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Suspension;
         settings.BackdropOpacity = SuspensionBackdropSlider.Value;
         SuspensionBackdropText.Text = $"{settings.ClampedBackdrop * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
+        if (SuspensionPreviewImage is { IsVisible: true })
+            SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
     }
 
     private void OnSuspensionOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -417,7 +429,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Suspension;
         settings.Opacity = SuspensionOpacitySlider.Value;
         SuspensionOpacityText.Text = $"{settings.ClampedOpacity * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
     }
 
@@ -473,9 +485,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Tire;
         settings.Scale = TireScaleSlider.Value;
         TireScaleText.Text = $"{settings.ClampedScale * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        TirePreviewImage.Source = RenderTirePreview(settings);
+        if (TirePreviewImage is { IsVisible: true })
+            TirePreviewImage.Source = RenderTirePreview(settings);
     }
 
     private void OnTireBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -485,9 +498,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Tire;
         settings.BackdropOpacity = TireBackdropSlider.Value;
         TireBackdropText.Text = $"{settings.ClampedBackdrop * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        TirePreviewImage.Source = RenderTirePreview(settings);
+        if (TirePreviewImage is { IsVisible: true })
+            TirePreviewImage.Source = RenderTirePreview(settings);
     }
 
     private void OnTireOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -497,7 +511,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.Tire;
         settings.Opacity = TireOpacitySlider.Value;
         TireOpacityText.Text = $"{settings.ClampedOpacity * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
     }
 
@@ -560,7 +574,8 @@ public partial class TelemetryView : UserControl
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
         GForceColorHex.Text = hex;
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceColorHexKeyDown(object sender, KeyEventArgs e)
@@ -587,7 +602,8 @@ public partial class TelemetryView : UserControl
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
         GForceColorHex.Text = hex;
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceTrailChanged(object sender, RoutedEventArgs e)
@@ -598,7 +614,8 @@ public partial class TelemetryView : UserControl
         settings.TrailEnabled = GForceTrailBox.IsChecked == true;
         SettingsStore.Save();
         HudService.Instance.ApplySettings();
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceTrailSecondsChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -608,9 +625,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.GForce;
         settings.TrailSeconds = GForceTrailSlider.Value;
         GForceTrailText.Text = $"{settings.ClampedTrailSeconds:0.0} s";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceScaleChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -620,9 +638,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.GForce;
         settings.Scale = GForceScaleSlider.Value;
         GForceScaleText.Text = $"{settings.ClampedScale * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -632,9 +651,10 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.GForce;
         settings.BackdropOpacity = GForceBackdropSlider.Value;
         GForceBackdropText.Text = $"{settings.ClampedBackdrop * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
-        GForcePreviewImage.Source = RenderGForcePreview(settings);
+        if (GForcePreviewImage is { IsVisible: true })
+            GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
 
     private void OnGForceOpacityChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
@@ -644,7 +664,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings.GForce;
         settings.Opacity = GForceOpacitySlider.Value;
         GForceOpacityText.Text = $"{settings.ClampedOpacity * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
     }
 
@@ -657,32 +677,24 @@ public partial class TelemetryView : UserControl
     private void UpdatePresetSelection()
     {
         var currentId = HudService.Instance.Preset.Id;
-        var accent = (Brush)FindResource("Accent");
-        var border = (Brush)FindResource("CardBorder");
+
+        void Mark(Border card, UIElement badge, bool selected)
+        {
+            card.SetResourceReference(Border.BorderBrushProperty, selected ? "Accent" : "CardBorder");
+            card.BorderThickness = new Thickness(selected ? 1.5 : 1);
+            badge.Visibility = selected ? Visibility.Visible : Visibility.Collapsed;
+        }
 
         var classicSelected = currentId == "racing-classic";
-        PresetClassicCard.BorderBrush = classicSelected ? accent : border;
-        PresetClassicCard.BorderThickness = new Thickness(classicSelected ? 1.5 : 1);
-        PresetClassicBadge.Visibility = classicSelected ? Visibility.Visible : Visibility.Collapsed;
+        Mark(PresetClassicCard, PresetClassicBadge, classicSelected);
 
         // 竞速经典为无底板设计：隐藏底板透明度滑块，避免误以为调节无效。
         BackdropRow.Visibility = classicSelected ? Visibility.Collapsed : Visibility.Visible;
         BackdropHint.Visibility = classicSelected ? Visibility.Visible : Visibility.Collapsed;
 
-        var detailedSelected = currentId == "detailed-info";
-        PresetDetailedCard.BorderBrush = detailedSelected ? accent : border;
-        PresetDetailedCard.BorderThickness = new Thickness(detailedSelected ? 1.5 : 1);
-        PresetDetailedBadge.Visibility = detailedSelected ? Visibility.Visible : Visibility.Collapsed;
-
-        var f1Selected = currentId == "f1-classic";
-        PresetF1Card.BorderBrush = f1Selected ? accent : border;
-        PresetF1Card.BorderThickness = new Thickness(f1Selected ? 1.5 : 1);
-        PresetF1Badge.Visibility = f1Selected ? Visibility.Visible : Visibility.Collapsed;
-
-        var aeroSelected = currentId == "aero-curve";
-        PresetAeroCard.BorderBrush = aeroSelected ? accent : border;
-        PresetAeroCard.BorderThickness = new Thickness(aeroSelected ? 1.5 : 1);
-        PresetAeroBadge.Visibility = aeroSelected ? Visibility.Visible : Visibility.Collapsed;
+        Mark(PresetDetailedCard, PresetDetailedBadge, currentId == "detailed-info");
+        Mark(PresetF1Card, PresetF1Badge, currentId == "f1-classic");
+        Mark(PresetAeroCard, PresetAeroBadge, currentId == "aero-curve");
     }
 
     private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -757,7 +769,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings;
         settings.Current.Scale = ScaleSlider.Value;
         ScaleText.Text = $"{settings.Current.ClampedScale * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
         RefreshPreviews();
     }
@@ -769,7 +781,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings;
         settings.Current.BackdropOpacity = BackdropSlider.Value;
         BackdropText.Text = $"{settings.Current.BackdropOpacity * 100:0}%";
-        SettingsStore.Save();
+        SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
         RefreshPreviews();
     }
@@ -782,11 +794,22 @@ public partial class TelemetryView : UserControl
         ToggleButton.Content = running ? "停止仪表盘" : "启动仪表盘";
         PreviewButton.Content = service.IsPreviewMode ? "退出预览" : "预览模式";
         StatusText.Text = service.IsPreviewMode ? "预览中 · 拖动定位请按 F9" : (running ? "运行中" : "未启动");
-        StatusDot.Fill = running ? (Brush)FindResource("Accent") : (Brush)FindResource("TextGhost");
+        StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, running ? "Accent" : "TextGhost");
 
         var settings = service.Settings;
         EndpointText.Text = $"监听 {settings.ListenAddress}:{settings.Port} · {settings.ClampedFps} Hz · " +
                             $"预设 {service.Preset.Name} · 缩放 {settings.Current.ClampedScale * 100:0}%";
+
+        var hotkeyError = service.Window?.HotkeyError;
+        if (!string.IsNullOrWhiteSpace(hotkeyError))
+        {
+            HotkeyErrorText.Text = hotkeyError;
+            HotkeyErrorText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            HotkeyErrorText.Visibility = Visibility.Collapsed;
+        }
 
         if (!running || service.Hub is null)
         {

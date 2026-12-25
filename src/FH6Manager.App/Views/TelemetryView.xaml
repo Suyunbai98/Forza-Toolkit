@@ -24,6 +24,8 @@
                          Margin="14,0,0,0" VerticalAlignment="Center"/>
             </StackPanel>
             <TextBlock x:Name="EndpointText" Foreground="{DynamicResource TextFaint}" FontSize="11" Margin="0,6,0,0"/>
+            <TextBlock x:Name="HotkeyErrorText" Foreground="{DynamicResource Warn}" FontSize="11" Margin="0,4,0,0"
+                       Visibility="Collapsed" TextWrapping="Wrap"/>
           </StackPanel>
           <StackPanel Grid.Column="1" Orientation="Horizontal">
             <Button x:Name="PreviewButton" Content="预览模式" Width="108" Height="34" Margin="0,0,10,0"
@@ -201,7 +203,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Text="颜色" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
               <ComboBox x:Name="GForceColorBox" Grid.Column="1" Margin="10,0,0,0" Height="28"
-                        SelectionChanged="OnGForceColorChanged">
+                        Style="{StaticResource DarkCombo}" SelectionChanged="OnGForceColorChanged">
                 <ComboBoxItem Content="绿色" Tag="#34D399"/>
                 <ComboBoxItem Content="青色" Tag="#22D3EE"/>
                 <ComboBoxItem Content="琥珀" Tag="#FFB020"/>
@@ -316,7 +318,7 @@
               </Grid.ColumnDefinitions>
               <TextBlock Text="单位" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
               <ComboBox x:Name="TireUnitBox" Grid.Column="1" Margin="10,0,0,0" Height="28"
-                        SelectionChanged="OnTireUnitChanged">
+                        Style="{StaticResource DarkCombo}" SelectionChanged="OnTireUnitChanged">
                 <ComboBoxItem Content="°C"/>
                 <ComboBoxItem Content="°F"/>
               </ComboBox>

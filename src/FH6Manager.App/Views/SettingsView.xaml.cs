@@ -95,7 +95,7 @@ public partial class SettingsView : UserControl
         }
     }
 
-    private void ApplyHud()
+    private void ApplyHud(bool debounced = false)
     {
         if (_loadingHud) return;
         if (HudIpBox is null || HudPortBox is null || HudFpsBox is null || HudPowerBox is null ||
@@ -143,7 +143,8 @@ public partial class SettingsView : UserControl
         var reset = HudGForceResetKeyBox.Text.Trim();
         if (reset.Length > 0) s.GForceResetHotkey = reset;
 
-        SettingsStore.Save();
+        if (debounced) SettingsStore.SaveDebounced();
+        else SettingsStore.Save();
         HudService.Instance.ApplySettings();
     }
 
@@ -165,7 +166,7 @@ public partial class SettingsView : UserControl
     }
 
     private void OnHudTextChanged(object sender, RoutedEventArgs e) => ApplyHud();
-    private void OnHudSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => ApplyHud();
+    private void OnHudSliderChanged(object sender, RoutedPropertyChangedEventArgs<double> e) => ApplyHud(debounced: true);
     private void OnHudSelectionChanged(object sender, SelectionChangedEventArgs e) => ApplyHud();
     private void OnHudChecked(object sender, RoutedEventArgs e) => ApplyHud();
 
@@ -289,20 +290,12 @@ public partial class SettingsView : UserControl
         UpdateCarsButton.IsEnabled = false;
         try
         {
-            var result = await CarTableUpdater.UpdateAsync();
-            if (!result.Ok)
+            var workflow = new CarTableWorkflow(new DialogService());
+            await workflow.UpdateAsync(Window.GetWindow(this)!, async () =>
             {
-                MessageBox.Show(Window.GetWindow(this)!, "更新失败：" + result.Error, "更新车型表",
-                    MessageBoxButton.OK, MessageBoxImage.Warning);
-                return;
-            }
-
-            if (DataContext is MainViewModel vm) await vm.ReloadAfterCatalogUpdateAsync();
-            Refresh();
-
-            MessageBox.Show(Window.GetWindow(this)!,
-                $"车型表已更新：{result.Entries} 条" + Environment.NewLine + result.Path, "更新车型表",
-                MessageBoxButton.OK, MessageBoxImage.Information);
+                if (DataContext is MainViewModel vm) await vm.ReloadAfterCatalogUpdateAsync();
+                Refresh();
+            });
         }
         finally
         {

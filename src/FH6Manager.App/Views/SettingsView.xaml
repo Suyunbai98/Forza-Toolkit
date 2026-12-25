@@ -184,12 +184,15 @@
           <Grid Margin="0,12,0,0">
             <Grid.ColumnDefinitions>
               <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="Auto"/>
               <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <TextBlock Text="窗口透明度" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
             <Slider x:Name="HudOpacitySlider" Grid.Column="1" Width="160" Minimum="0.5" Maximum="1.0" Value="1"
                     HorizontalAlignment="Left" ValueChanged="OnHudSliderChanged"
                     Foreground="{DynamicResource Accent}"/>
+            <TextBlock Grid.Column="2" Text="当前预设透明度" Foreground="{DynamicResource TextFaint}" FontSize="11"
+                       Margin="10,0,0,0" VerticalAlignment="Center"/>
           </Grid>
 
           <Grid Margin="0,12,0,0">

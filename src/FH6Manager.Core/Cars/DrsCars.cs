@@ -46,8 +46,18 @@ public static class DrsCars
     {
         try
         {
-            var path = Path.Combine(CarCatalog.ResolveDataDirectory(), "drs-cars.json");
-            if (!File.Exists(path)) return Defaults();
+            string? path = null;
+            foreach (var dir in CarCatalog.TryResolveExistingDataDirectories())
+            {
+                var candidate = Path.Combine(dir, "drs-cars.json");
+                if (File.Exists(candidate))
+                {
+                    path = candidate;
+                    break;
+                }
+            }
+
+            if (path is null) return Defaults();
 
             var json = File.ReadAllText(path);
             var entries = JsonSerializer.Deserialize<List<DrsCarEntry>>(json, Options);

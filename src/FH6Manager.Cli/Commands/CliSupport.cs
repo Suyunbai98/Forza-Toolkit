@@ -27,11 +27,13 @@ internal static class CliSupport
                 return null!;
             }
 
+            var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(root));
+            var parent = Directory.GetParent(fullRoot)?.FullName ?? fullRoot;
             return new SaveLocation
             {
-                ContainersRoot = Path.GetFullPath(root),
-                PgsUserRoot = Directory.GetParent(root)?.FullName ?? root,
-                CurrentLink = Directory.GetParent(root)?.FullName ?? root,
+                ContainersRoot = fullRoot,
+                PgsUserRoot = parent,
+                CurrentLink = parent,
                 VersionFolder = "manual",
             };
         }

@@ -12,7 +12,9 @@ from docx.oxml.ns import qn
 FONT = "Microsoft YaHei"
 CODE_FONT = "Consolas"
 BT = chr(96)
-FENCE = BT * 3
+FENCE_BT = BT * 3
+FENCE_TILDE = "~" * 3
+FENCE_RE = re.compile(r"^(```|~~~)")
 INLINE = re.compile("(" + BT + "[^" + BT + "]+" + BT + r"|\*\*[^*]+\*\*)")
 LINK = re.compile(r"\[([^\]]+)\]\([^)]+\)")
 
@@ -90,7 +92,8 @@ def add_table(doc, rows):
 
 def convert(src, dst):
     base = os.path.dirname(os.path.abspath(src))
-    lines = open(src, encoding="utf-8").read().splitlines()
+    with open(src, encoding="utf-8") as f:
+        lines = f.read().splitlines()
     doc = Document()
     setup_styles(doc)
 
@@ -98,13 +101,16 @@ def convert(src, dst):
     while i < len(lines):
         line = lines[i]
 
-        if line.startswith(FENCE):
+        fence_match = FENCE_RE.match(line)
+        if fence_match:
+            fence = fence_match.group(1)
             i += 1
             block = []
-            while i < len(lines) and not lines[i].startswith(FENCE):
+            while i < len(lines) and not lines[i].startswith(fence):
                 block.append(lines[i])
                 i += 1
-            i += 1
+            if i < len(lines):
+                i += 1
             paragraph = doc.add_paragraph()
             shade(paragraph)
             run = paragraph.add_run("\n".join(block))
@@ -165,7 +171,7 @@ def convert(src, dst):
         buffer = [line]
         i += 1
         while i < len(lines) and lines[i].strip() and not re.match(
-            r"^(#{1,6}\s|[-*]\s|\d+\.\s|\||" + FENCE + r"|>|!\[)", lines[i]
+            r"^(#{1,6}\s|[-*]\s|\d+\.\s|\||```|~~~|>|!\[)", lines[i]
         ):
             buffer.append(lines[i])
             i += 1

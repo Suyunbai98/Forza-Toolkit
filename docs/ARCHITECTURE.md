@@ -118,8 +118,8 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - ImportMany 按 (ArchivePath, NestedArchiveChain) 分组，每个归档只扫描一遍并分流到各临时目录；逐项校验、车号复核、游戏进程复核与 ReplaceDirectory 原子替换，失败项隔离并清理。Import 是单项包装并重抛失败异常。
 - 导入预览由 ImportPreviewBuilder 标注 WillOverwrite / IsDuplicateInBatch；默认只勾选重复组首项；确认按钮动态显示已选数/将覆盖数；DialogService 仅返回勾选项；CLI 按 FolderName 去重并警告来源。
 - 导入/导出 = 把包内目录写回 ContainersRoot / 将单件涂装打包为 ZIP。
-- 在线车型表更新写入 %LocalAppData%\FH6Manager\cars-gitee.json（同目录临时文件 + 原子替换，不写只读安装目录）；
-  CarCatalog.CandidateDirectories 按 环境变量 → 用户更新目录 → 程序目录 → 仓库 data 顺序加载，用户表优先。
+- 在线车型表更新直接写回软件自身 数据/ 目录（开发态写回仓库 data/，同目录临时文件 + 原子替换，绝不写 C 盘用户目录）；
+  CarCatalog.TryResolveExistingDataDirectories 按 环境变量 → 软件 数据/data → 发行包上级 数据/ → 开发仓库 data/ 顺序只读加载（不创建目录，不向上无条件爬目录）。
 - 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 256 MB，超限立即抛 InvalidDataException；
   LiveryCodec 的 zlib 解压最多 Math.Min(解压长度, 32 MB)，防止伪造长度导致无限扩容。
 
@@ -130,8 +130,7 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - InGameNavigator：只读重扫 + Windows SendInput 硬件扫描码方向键（←0x4B →0x4D ↓0x50，EXTENDEDKEY+SCANCODE）；
   6 道护栏 = 实时重扫 / UIPI 提权检测 / AttachThreadInput+SetForegroundWindow 切前台 / 鼠标停靠窗口左上 8px /
   逐键检查取消·前台焦点·鼠标偏移 ≤12px / Hold·Interval·Wrap·Turn·Switch 独立节奏；返回 NavigationOutcome 枚举。
-- ThumbnailCacheManifest：header 末尾 16 字节 → 26 位 Crockford Base32 Token；只读解析 %LOCALAPPDATA% 下 CacheThumbnails/.manifest 两表
-  （兼容注册表 v1/v2，本机 FH6 实测 v2），提取注册表中 u<26位token> 集合；不存在/损坏/版本不符 → Available=false。
+- ThumbnailCacheManifest：通过 author 后正向锚点（`01 02 ... u32 carId`）同时提取分享 GUID #1 与本地内容 GUID #2 → 26 位 Crockford Base32 候选 Token 集合（免疫 0/2/12/14B 尾部长度变化，兜底兼容旧格式）；只读共享读写锁解析 %LOCALAPPDATA% 下 CacheThumbnails/.manifest（第一表 v2 物化缓存表 + 第二表多账号 XUID 分桶注册表，严格隔离表 3 LRU，支持按当前存档账号 XUID 精准隔离分桶）；不存在/损坏/版本不符 → Available=false。
 - 卡片显示游戏内位置角标与琥珀色已喷涂角标；详情显示位置（含总列数）、最短按键路径、三态喷涂状态与「定位到游戏」按钮；
   排序新增「游戏内顺序」；筛选「全部/仅已喷涂/仅未喷涂」在清单不可用时禁用（三态 null 永不当作未喷涂）。
 - MainViewModel 每 2.5s 仅 stat .manifest 的 (Length, LastWriteTimeUtc) 签名，变化才重读解析并刷新卡片与已喷涂计数。
@@ -184,7 +183,7 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 - CleanupStaleRestoreArtifacts 只自动回收超时的 .fh6restore-*.staging；.rollback 是回滚失败时的救援目录，
   不参与自动清理，只在恢复成功或回滚成功时主动删除。
 - Export 将已有槽位复制为独立的恢复包。
-- 默认根目录为 Documents/FH6Manager/Backups，可用环境变量 FH6_BACKUP_ROOT 覆盖。
+- 默认根目录为软件根目录下的 `备份/`（发行包为 `启动 FH6 工具箱.exe` 同级的 `备份/`，兼容量级迁移/回退读取旧版 `Documents/FH6Manager/Backups`），可用环境变量 `FH6_BACKUP_ROOT` 覆盖。
 
 ### 4.5 车型表与 DRS
 
@@ -193,8 +192,8 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 - car_ids.json：本地表，含 model/name/version。
 - cars-gitee.json：在线表，结构 { "fh6": { "247": "1969 Toyota 2000GT" } }。
 - CarCatalog 合并两份数据；在线表名称统一为“年份 车名”，本地表补充 model/version，并按游戏过滤。
-- CarTableUpdater 从 https://www.forzacardb.top/output/zh-hans.html 提取页面内的 const DATA 对象，读取 cols/rows 的 id/year/name_en，转为本地 {fh6:{id:name}} 后写入 data/数据 目录。
-- 数据目录：读取时优先 FH6_CAR_IDS / FH6_DATA_DIR，之后是程序目录与向上最多 6 级的 data / 数据。
+- CarTableUpdater 从 https://www.forzacardb.top/output/zh-hans.html 提取页面内的 `const DATA = {...}` 对象，校验 HTTPS 且读取受 20 MB 限流，转为本地 `{fh6:{id:name}}` 后原子写回软件自身 `数据/` 目录（开发态 `data/`）。
+- 数据目录：只读查找优先 `FH6_CAR_IDS` / `FH6_DATA_DIR`，之后是软件 `数据`/`data`、发行包上级 `数据/` 与开发仓库根目录（`FH6Manager.slnx` 同级 `data/`）；绝不写 C 盘 `%LocalAppData%`。
 
 **DRS**
 
@@ -331,7 +330,7 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 - 副窗口：GForceWindow（220×290）、TireWindow（220×230）、SuspensionWindow（190×160）。
 - HUD 位置越界保护使用虚拟桌面 SystemParameters.VirtualScreen*（覆盖所有显示器），
   多显示器下副屏位置不会被夹回主屏；首次默认位置仍落在主屏 WorkArea。
-- F8 显示/隐藏主 HUD；F9 编辑位置（主窗口与副窗口同步）；F10 复位 G 值最大值。
+- F8 同步显示/隐藏主 HUD 与所有已开启副 HUD；F9 编辑位置（主窗口与副窗口同步，隐藏态下拦截 F9 保持鼠标穿透）；F10 复位 G 值最大值。
 - 热键由主窗口 RegisterHotKey 注册，可配置。
 
 **性能策略**
@@ -347,10 +346,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 
 | 路径 | 内容 | 写入方 |
 |---|---|---|
-| 程序目录 settings.json | 主题 + HUD 配置（原子写入，保留 .bak / .corrupt 备份；不写 C 盘用户目录） | SettingsStore |
+| 程序目录 settings.json | 主题 + HUD 配置（原子写入，防抖落盘，保留 .bak / .corrupt 备份；不写 C 盘用户目录） | SettingsStore |
 | 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
-| 程序目录 data/数据 | car_ids.json、cars-gitee.json、drs-cars.json | 安装包 / 在线更新 |
-| Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
+| 软件根目录 数据/（开发态 data/） | car_ids.json、cars-gitee.json、drs-cars.json（在线更新直接写回，不写 C 盘） | 安装包 / CarTableUpdater |
+| 软件根目录 备份/ 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP（兼容读取/迁移旧版 Documents/FH6Manager/Backups） | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
 发布包（V1.0.8）目录：

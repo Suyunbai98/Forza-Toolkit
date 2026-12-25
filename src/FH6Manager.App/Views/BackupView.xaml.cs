@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using FH6Manager.App.ViewModels;
 using FH6Manager.Core.Backup;
 using FH6Manager.Core.Save;
 using Microsoft.Win32;
@@ -17,9 +18,8 @@ public partial class BackupView : UserControl
     public BackupView()
     {
         InitializeComponent();
+        UpdateActionButtons();
     }
-
-    private SaveProfile Profile => _profile ?? throw new InvalidOperationException("未选择存档");
 
     public void SetProfile(SaveProfile? profile)
     {
@@ -31,21 +31,27 @@ public partial class BackupView : UserControl
             PathText.Text = string.Empty;
             BackupText.Text = "没有可用存档";
             BackupDetail.Text = string.Empty;
+            WarningText.Visibility = Visibility.Collapsed;
+            UpdateActionButtons();
             return;
         }
 
         ProfileText.Text = profile.DisplayName + " · 容器 " + profile.ContainerCount + " 个";
         PathText.Text = profile.Location.ContainersRoot;
-        RefreshState();
+        RefreshState(profile);
+        UpdateActionButtons();
     }
 
-    private void RefreshState()
+    private void RefreshState(SaveProfile? profile = null)
     {
-        var summary = _service.Get(Profile.Key);
+        profile ??= _profile;
+        if (profile is null) return;
+
+        var summary = _service.Get(profile.Key);
         if (summary is null)
         {
             BackupText.Text = "还没有备份";
-            BackupDetail.Text = "备份压缩包会保存在：\n" + _service.ArchivePath(Profile.Key);
+            BackupDetail.Text = "备份压缩包会保存在：\n" + _service.ArchivePath(profile.Key);
         }
         else
         {
@@ -61,15 +67,29 @@ public partial class BackupView : UserControl
 
     private async void OnBackupClick(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _profile is not { } profile) return;
+
+        if (SaveLocator.IsGameRunning())
+        {
+            var confirm = MessageBox.Show(Window.GetWindow(this)!,
+                "检测到游戏正在运行。\n\n建议先关闭游戏再执行备份，避免抓到写了一半的存档容器。\n是否仍要继续备份？",
+                "游戏正在运行", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
+            if (confirm != MessageBoxResult.Yes) return;
+        }
+
         SetBusy(true);
         AppendLog("开始备份（同一存档会覆盖上一次压缩包）…");
 
         try
         {
-            var summary = await Task.Run(() => _service.Create(Profile, AppendLog));
+            var (summary, verify) = await Task.Run(() =>
+            {
+                var created = _service.Create(profile, AppendLog);
+                var checkedResult = _service.Verify(profile.Key);
+                return (created, checkedResult);
+            });
             AppendLog($"备份完成：{summary.Manifest.FileCount} 个文件，压缩包 {summary.ArchiveBytes / 1024.0 / 1024:0.0} MB");
-            AppendLog("校验：" + _service.Verify(Profile.Key));
+            AppendLog("校验：" + verify);
             RefreshState();
         }
         catch (Exception ex)
@@ -85,13 +105,18 @@ public partial class BackupView : UserControl
 
     private async void OnVerifyClick(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _profile is not { } profile) return;
         SetBusy(true);
         try
         {
-            var result = await Task.Run(() => _service.Verify(Profile.Key));
+            var result = await Task.Run(() => _service.Verify(profile.Key));
             AppendLog("校验结果：" + result);
             foreach (var error in result.Errors) AppendLog("  " + error);
+        }
+        catch (Exception ex)
+        {
+            AppendLog("校验失败：" + ex.Message);
+            MessageBox.Show(Window.GetWindow(this)!, ex.Message, "校验失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
         finally
         {
@@ -101,9 +126,9 @@ public partial class BackupView : UserControl
 
     private async void OnRestoreClick(object sender, RoutedEventArgs e)
     {
-        if (_busy) return;
+        if (_busy || _profile is not { } profile) return;
 
-        var summary = _service.Get(Profile.Key);
+        var summary = _service.Get(profile.Key);
         if (summary is null)
         {
             MessageBox.Show(Window.GetWindow(this)!, "还没有备份可恢复。", "恢复", MessageBoxButton.OK, MessageBoxImage.Information);
@@ -117,7 +142,7 @@ public partial class BackupView : UserControl
         }
 
         var confirm = MessageBox.Show(Window.GetWindow(this)!,
-            $"将用备份（{summary.Manifest.CreatedAt:yyyy-MM-dd HH:mm}）覆盖当前存档：\n\n{Profile.Location.ContainersRoot}\n\n" +
+            $"将用备份（{summary.Manifest.CreatedAt:yyyy-MM-dd HH:mm}）覆盖当前存档：\n\n{profile.Location.ContainersRoot}\n\n" +
             "恢复采用镜像模式（备份里没有的容器会被删除），恢复后逐个文件比对哈希，必须与备份完全一致。\n\n确定继续？",
             "恢复存档", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
 
@@ -126,13 +151,15 @@ public partial class BackupView : UserControl
         SetBusy(true);
         try
         {
-            var result = await Task.Run(() => _service.Restore(Profile, AppendLog));
+            var result = await Task.Run(() => _service.Restore(profile, AppendLog));
 
             if (result.Outcome == RestoreOutcome.Success)
             {
                 AppendLog($"恢复完成：写入 {result.Copied}，删除 {result.Deleted}，比对 {result.Verified} 个文件全部一致");
                 AppendLog("恢复前快照：" + result.PreRestoreArchive);
                 RefreshState();
+                if (DataContext is MainViewModel vm)
+                    await vm.ReloadAfterCatalogUpdateAsync();
                 MessageBox.Show(Window.GetWindow(this)!, "恢复完成，存档文件已与备份逐字节一致。", "恢复",
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
@@ -173,48 +200,63 @@ public partial class BackupView : UserControl
 
     private void OnExportClick(object sender, RoutedEventArgs e)
     {
-        if (_service.Get(Profile.Key) is null)
-        {
-            MessageBox.Show(Window.GetWindow(this)!, "还没有备份可导出。", "导出", MessageBoxButton.OK, MessageBoxImage.Information);
-            return;
-        }
-
-        var dialog = new SaveFileDialog
-        {
-            Title = "导出备份压缩包",
-            Filter = "ZIP 压缩包 (*.zip)|*.zip",
-            FileName = Path.GetFileName(_service.ArchivePath(Profile.Key)),
-            AddExtension = true,
-            OverwritePrompt = true,
-        };
-
-        if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+        if (_busy || _profile is not { } profile) return;
 
         try
         {
-            var path = _service.Export(Profile.Key, dialog.FileName);
+            if (_service.Get(profile.Key) is null)
+            {
+                MessageBox.Show(Window.GetWindow(this)!, "还没有备份可导出。", "导出", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            var dialog = new SaveFileDialog
+            {
+                Title = "导出备份压缩包",
+                Filter = "ZIP 压缩包 (*.zip)|*.zip",
+                FileName = Path.GetFileName(_service.ArchivePath(profile.Key)),
+                AddExtension = true,
+                OverwritePrompt = true,
+            };
+
+            if (dialog.ShowDialog(Window.GetWindow(this)) != true) return;
+
+            var path = _service.Export(profile.Key, dialog.FileName);
             AppendLog($"已导出备份 → {path}");
         }
         catch (Exception ex)
         {
+            AppendLog("导出失败：" + ex.Message);
             MessageBox.Show(Window.GetWindow(this)!, ex.Message, "导出失败", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
     private void OnOpenFolderClick(object sender, RoutedEventArgs e)
     {
-        Directory.CreateDirectory(_service.Root);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_service.Root}\"") { UseShellExecute = true });
+        try
+        {
+            Directory.CreateDirectory(_service.Root);
+            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_service.Root}\"") { UseShellExecute = true });
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(Window.GetWindow(this)!, ex.Message, "打开目录失败", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
+    private void UpdateActionButtons()
+    {
+        var canAct = !_busy && _profile is not null;
+        BackupButton.IsEnabled = canAct;
+        VerifyButton.IsEnabled = canAct;
+        RestoreButton.IsEnabled = canAct;
+        ExportButton.IsEnabled = canAct;
+    }
 
     private void SetBusy(bool busy)
     {
         _busy = busy;
-        BackupButton.IsEnabled = !busy;
-        VerifyButton.IsEnabled = !busy;
-        RestoreButton.IsEnabled = !busy;
-        ExportButton.IsEnabled = !busy;
+        UpdateActionButtons();
         Progress.Visibility = busy ? Visibility.Visible : Visibility.Collapsed;
         Progress.IsIndeterminate = busy;
     }

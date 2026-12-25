@@ -41,6 +41,12 @@ internal static class TelemetryCommand
             return 2;
         }
 
+        if (!double.IsFinite(seconds) || seconds <= 0)
+        {
+            Console.Error.WriteLine("监听秒数必须为有限正数: " + seconds);
+            return 2;
+        }
+
         if (!TelemetryParsers.TryGet(game, out var parser))
         {
             Console.Error.WriteLine($"不支持的游戏: {gameText}（可选 fh5 / fh6）");
@@ -103,15 +109,20 @@ internal static class TelemetryCommand
                         firstError ??= parseError;
                     }
                 }
-                catch (SocketException)
+                catch (SocketException ex) when (ex.SocketErrorCode == SocketError.TimedOut)
                 {
                     // 超时，继续等
+                }
+                catch (SocketException ex)
+                {
+                    Console.Error.WriteLine($"接收 UDP 异常: {ex.Message} ({ex.SocketErrorCode})");
+                    return 1;
                 }
 
                 if (clock.Elapsed.TotalSeconds >= nextReport)
                 {
                     nextReport += 1;
-                    PrintLine(clock.Elapsed.TotalSeconds, received, hasActive ? lastActive : last);
+                    PrintLine(clock.Elapsed.TotalSeconds, received, hasActive || hasPacket, hasActive ? lastActive : last);
                 }
             }
 
@@ -139,9 +150,9 @@ internal static class TelemetryCommand
         }
     }
 
-    private static void PrintLine(double seconds, int received, in TelemetryPacket packet)
+    private static void PrintLine(double seconds, int received, bool hasData, in TelemetryPacket packet)
     {
-        if (packet.TimestampMs == 0)
+        if (!hasData)
         {
             Console.WriteLine($"[{seconds,4:0.0}s] 包 {received,6}  （尚未收到有效包）");
             return;
@@ -172,7 +183,7 @@ internal static class TelemetryCommand
 
     private static string GearText(in TelemetryPacket packet) => packet.Gear switch
     {
-        0 => "N",
+        0 => packet.IsRaceActive ? "R" : "N",
         11 => "S",
         _ => packet.Gear.ToString(CultureInfo.InvariantCulture),
     };

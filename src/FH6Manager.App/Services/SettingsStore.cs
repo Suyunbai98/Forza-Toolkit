@@ -51,6 +51,9 @@ public readonly record struct InGameNavigationTiming(
 public static class SettingsStore
 {
     private static readonly SettingsFile _file = new(ResolvePath());
+    private static readonly object _debounceGate = new();
+    private static Timer? _debounceTimer;
+    private static bool _hasPendingSave;
     private static string? _migrationError;
 
     public static string Path => _file.Path;
@@ -74,13 +77,55 @@ public static class SettingsStore
 
     public static void Save()
     {
+        lock (_debounceGate)
+        {
+            _hasPendingSave = false;
+            _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        SaveImmediate();
+    }
+
+    /// <summary>合并高频写盘（如滑块拖动），延迟 delayMs 后异步落盘，避免 UI 线程频繁 FlushFileBuffers 卡顿。</summary>
+    public static void SaveDebounced(int delayMs = 300)
+    {
+        lock (_debounceGate)
+        {
+            _hasPendingSave = true;
+            if (_debounceTimer is null)
+                _debounceTimer = new Timer(_ => FlushPendingSave(), null, delayMs, Timeout.Infinite);
+            else
+                _debounceTimer.Change(delayMs, Timeout.Infinite);
+        }
+    }
+
+    /// <summary>立即落盘挂起的防抖保存（应用退出时无条件调用）。</summary>
+    public static void FlushPendingSave()
+    {
+        lock (_debounceGate)
+        {
+            if (!_hasPendingSave) return;
+            _hasPendingSave = false;
+            _debounceTimer?.Change(Timeout.Infinite, Timeout.Infinite);
+        }
+
+        SaveImmediate();
+    }
+
+    private static void SaveImmediate()
+    {
         if (_file.Save(Current))
         {
             _migrationError = null;
             return;
         }
 
-        SaveFailed?.Invoke(_file.LastError ?? "未知原因");
+        var error = _file.LastError ?? "未知原因";
+        var dispatcher = System.Windows.Application.Current?.Dispatcher;
+        if (dispatcher is null || dispatcher.CheckAccess())
+            SaveFailed?.Invoke(error);
+        else
+            dispatcher.BeginInvoke(() => SaveFailed?.Invoke(error));
     }
 
     private static string ResolvePath() =>

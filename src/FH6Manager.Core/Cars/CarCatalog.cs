@@ -132,13 +132,153 @@ public sealed class CarCatalog
         }
     }
 
-    /// <summary>在线更新后的车型表目录（%LocalAppData%\FH6Manager），避免写入只读的安装目录。</summary>
+    /// <summary>遗留用户目录路径（仅用于旧版一次性平滑迁移，不再作为默认读写目录）。</summary>
     public static string UserDataDirectory =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "FH6Manager");
 
-    /// <summary>查找顺序：环境变量 → 用户更新目录 → 程序目录 → 仓库 data 目录（两份表都读）。</summary>
-    public static CarCatalog LoadDefault(GameTitle game = GameTitle.FH6) =>
-        LoadMerged(CandidatePaths().Distinct(), game);
+    private static int _legacyMigrated;
+
+    /// <summary>解析软件根目录：若当前位于发行包的「程序/」子目录且上级存在启动器或「数据/」，返回上级目录；否则返回程序目录。</summary>
+    public static string ResolveAppRoot(string? baseDirectory = null)
+    {
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory ?? AppContext.BaseDirectory));
+        if (string.Equals(Path.GetFileName(baseDir), "程序", StringComparison.OrdinalIgnoreCase))
+        {
+            var parent = Path.GetDirectoryName(baseDir);
+            if (!string.IsNullOrEmpty(parent) &&
+                (File.Exists(Path.Combine(parent, "启动 FH6 工具箱.exe")) ||
+                 Directory.Exists(Path.Combine(parent, "数据"))))
+            {
+                return parent;
+            }
+        }
+
+        return baseDir;
+    }
+
+    /// <summary>只读查找已存在的数据目录（绝不创建目录，不向上无条件爬 6 层误读无关目录）。</summary>
+    public static IReadOnlyList<string> TryResolveExistingDataDirectories(string? baseDirectory = null)
+    {
+        var dirs = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddIfExists(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+                if (Directory.Exists(full) && seen.Add(full))
+                    dirs.Add(full);
+            }
+            catch (Exception) { /* 忽略非法路径 */ }
+        }
+
+        var env = Environment.GetEnvironmentVariable("FH6_CAR_IDS");
+        if (!string.IsNullOrWhiteSpace(env))
+            AddIfExists(Path.GetDirectoryName(env));
+
+        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(dataEnv))
+            AddIfExists(dataEnv);
+
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory ?? AppContext.BaseDirectory));
+        AddIfExists(Path.Combine(baseDir, "数据"));
+        AddIfExists(Path.Combine(baseDir, "data"));
+
+        var parent = Path.GetDirectoryName(baseDir);
+        if (!string.IsNullOrEmpty(parent))
+            AddIfExists(Path.Combine(parent, "数据"));
+
+        // 开发态：向上查找包含 FH6Manager.slnx 的仓库根目录及其同级 data/。
+        var repoRoot = FindRepoRoot(baseDir);
+        if (repoRoot is not null)
+        {
+            AddIfExists(Path.Combine(repoRoot, "data"));
+            AddIfExists(Path.Combine(repoRoot, "数据"));
+        }
+
+        AddIfExists(baseDir);
+        return dirs;
+    }
+
+    /// <summary>解析可写数据目录（写入在线更新车型表）：按 FH6_DATA_DIR → 软件 数据/ → 发行包上级 数据/ → 开发仓库 data/ → 创建 数据/。</summary>
+    public static string ResolveWritableDataDirectory(string? baseDirectory = null)
+    {
+        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
+        if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
+            return Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataEnv));
+
+        var baseDir = Path.TrimEndingDirectorySeparator(Path.GetFullPath(baseDirectory ?? AppContext.BaseDirectory));
+
+        var localZh = Path.Combine(baseDir, "数据");
+        if (Directory.Exists(localZh)) return localZh;
+
+        var parent = Path.GetDirectoryName(baseDir);
+        if (!string.IsNullOrEmpty(parent))
+        {
+            var siblingZh = Path.Combine(parent, "数据");
+            if (Directory.Exists(siblingZh)) return siblingZh;
+        }
+
+        var repoRoot = FindRepoRoot(baseDir);
+        if (repoRoot is not null)
+        {
+            var repoData = Path.Combine(repoRoot, "data");
+            if (Directory.Exists(repoData)) return repoData;
+        }
+
+        var localEn = Path.Combine(baseDir, "data");
+        if (Directory.Exists(localEn)) return localEn;
+
+        var fallback = Path.Combine(ResolveAppRoot(baseDir), "数据");
+        Directory.CreateDirectory(fallback);
+        return fallback;
+    }
+
+    private static string? FindRepoRoot(string startDir)
+    {
+        var current = new DirectoryInfo(startDir);
+        for (var i = 0; i < 8 && current is not null; i++, current = current.Parent)
+        {
+            if (File.Exists(Path.Combine(current.FullName, "FH6Manager.slnx")))
+                return current.FullName;
+        }
+
+        return null;
+    }
+
+    /// <summary>一次性旧表平滑回收：将历史 %LocalAppData%\FH6Manager\cars-gitee.json 迁回软件 数据/ 目录。</summary>
+    private static void TryMigrateLegacyOnlineTableOnce()
+    {
+        if (Interlocked.Exchange(ref _legacyMigrated, 1) != 0) return;
+
+        try
+        {
+            var legacyPath = Path.Combine(UserDataDirectory, "cars-gitee.json");
+            if (!File.Exists(legacyPath)) return;
+
+            var targetDir = ResolveWritableDataDirectory();
+            var targetPath = Path.Combine(targetDir, "cars-gitee.json");
+            if (!File.Exists(targetPath) ||
+                File.GetLastWriteTimeUtc(legacyPath) > File.GetLastWriteTimeUtc(targetPath))
+            {
+                File.Copy(legacyPath, targetPath, overwrite: true);
+            }
+
+            try { File.Delete(legacyPath); } catch { /* 清理失败静默忽略 */ }
+        }
+        catch (Exception)
+        {
+            // 迁移失败静默忽略，不影响正常加载
+        }
+    }
+
+    /// <summary>查找顺序：环境变量 → 软件 数据/data 目录 → 发行包上级 数据/ → 开发仓库 data/。</summary>
+    public static CarCatalog LoadDefault(GameTitle game = GameTitle.FH6)
+    {
+        TryMigrateLegacyOnlineTableOnce();
+        return LoadMerged(CandidatePaths().Distinct(StringComparer.OrdinalIgnoreCase), game);
+    }
 
     public static IEnumerable<string> CandidatePaths()
     {
@@ -150,55 +290,10 @@ public sealed class CarCatalog
         }
     }
 
-    private static readonly string[] DataFolderNames = ["data", "数据"];
+    public static IEnumerable<string> CandidateDirectories() => TryResolveExistingDataDirectories();
 
-    public static IEnumerable<string> CandidateDirectories()
-    {
-        var env = Environment.GetEnvironmentVariable("FH6_CAR_IDS");
-        if (!string.IsNullOrWhiteSpace(env))
-        {
-            var dir = Path.GetDirectoryName(env);
-            if (!string.IsNullOrWhiteSpace(dir)) yield return dir;
-        }
-
-        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
-        if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
-            yield return dataEnv;
-
-        // 用户在线更新的表优先于安装目录/仓库内置表（是否存在由 LoadMerged 检查）。
-        yield return UserDataDirectory;
-
-        yield return AppContext.BaseDirectory;
-
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        for (var i = 0; i < 6 && current is not null; i++, current = current.Parent)
-        {
-            foreach (var name in DataFolderNames)
-                yield return Path.Combine(current.FullName, name);
-        }
-    }
-
-    /// <summary>写车型表的位置：优先仓库 data，其次程序目录 data。</summary>
-    public static string ResolveDataDirectory()
-    {
-        var dataEnv = Environment.GetEnvironmentVariable("FH6_DATA_DIR");
-        if (!string.IsNullOrWhiteSpace(dataEnv) && Directory.Exists(dataEnv))
-            return dataEnv;
-
-        var current = new DirectoryInfo(AppContext.BaseDirectory);
-        for (var i = 0; i < 6 && current is not null; i++, current = current.Parent)
-        {
-            foreach (var name in DataFolderNames)
-            {
-                var candidate = Path.Combine(current.FullName, name);
-                if (Directory.Exists(candidate)) return candidate;
-            }
-        }
-
-        var fallback = Path.Combine(AppContext.BaseDirectory, "数据");
-        Directory.CreateDirectory(fallback);
-        return fallback;
-    }
+    /// <summary>兼容旧接口：优先返回已有数据目录，不存在时回退至可写数据目录。</summary>
+    public static string ResolveDataDirectory() => ResolveWritableDataDirectory();
 
     /// <summary>
     /// 统一命名风格为“年份 车名”：本地表里的 "Toyota 2000GT 69" → "1969 Toyota 2000GT"。

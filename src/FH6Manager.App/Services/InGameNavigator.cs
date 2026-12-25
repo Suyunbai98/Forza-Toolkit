@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Security.Principal;
 using FH6Manager.Core.Livery;
+using FH6Manager.Core.Save;
 
 namespace FH6Manager.App.Services;
 
@@ -28,6 +29,7 @@ public sealed record NavigationProgress(int Sent, int Total, string PositionLabe
 public static class InGameNavigator
 {
     private const int MouseTolerancePx = 12;
+    private const int ErrorAccessDenied = 5;
 
     public static async Task<NavigationOutcome> NavigateAsync(
         string containersRoot,
@@ -36,6 +38,7 @@ public static class InGameNavigator
         IProgress<NavigationProgress>? progress = null,
         CancellationToken cancellationToken = default)
     {
+        var gamePid = 0;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -56,7 +59,7 @@ public static class InGameNavigator
 
             var plan = InGameLiveryLayout.PlanFromOrigin(slot);
 
-            if (!TryFindGameWindow(out var gameHwnd, out var gamePid))
+            if (!TryFindGameWindow(out var gameHwnd, out gamePid))
                 return NavigationOutcome.GameNotFound;
 
             // 护栏 2：UIPI 提权检测。
@@ -115,6 +118,12 @@ public static class InGameNavigator
         {
             return NavigationOutcome.CancelledByUser;
         }
+        catch (Win32Exception)
+        {
+            return !IsCurrentProcessElevated() && gamePid > 0 && IsOtherProcessElevated(gamePid)
+                ? NavigationOutcome.GameElevated
+                : NavigationOutcome.FocusLost;
+        }
         catch (Exception)
         {
             return NavigationOutcome.ActivationFailed;
@@ -137,7 +146,7 @@ public static class InGameNavigator
         }
         finally
         {
-            SendScanKey(scan, keyUp: true);
+            try { SendScanKey(scan, keyUp: true); } catch { /* 防止吞掉取消或原始异常 */ }
         }
     }
 
@@ -176,7 +185,7 @@ public static class InGameNavigator
         pid = 0;
 
         var pids = new HashSet<uint>();
-        foreach (var process in Process.GetProcessesByName("ForzaHorizon6"))
+        foreach (var process in Process.GetProcessesByName(SaveLocator.GameProcessName))
         {
             try { pids.Add((uint)process.Id); } finally { process.Dispose(); }
         }
@@ -242,6 +251,7 @@ public static class InGameNavigator
         var attachedForeground = foregroundThread != 0 && foregroundThread != currentThread &&
                                  Native.AttachThreadInput(currentThread, foregroundThread, true);
         var attachedTarget = targetThread != 0 && targetThread != currentThread &&
+                             targetThread != foregroundThread &&
                              Native.AttachThreadInput(currentThread, targetThread, true);
 
         try
@@ -261,13 +271,17 @@ public static class InGameNavigator
     private static bool TryParkCursor(IntPtr gameHwnd, out Native.POINT parked)
     {
         parked = default;
-        if (!Native.GetWindowRect(gameHwnd, out var rect)) return false;
+        if (!Native.GetClientRect(gameHwnd, out var clientRect)) return false;
 
-        var x = rect.Left + 8;
-        var y = rect.Top + 8;
-        if (!Native.SetCursorPos(x, y)) return false;
+        var pt = new Native.POINT
+        {
+            X = Math.Min(16, Math.Max(0, (clientRect.Right - clientRect.Left) / 2)),
+            Y = Math.Min(16, Math.Max(0, (clientRect.Bottom - clientRect.Top) / 2)),
+        };
+        if (!Native.ClientToScreen(gameHwnd, ref pt)) return false;
+        if (!Native.SetCursorPos(pt.X, pt.Y)) return false;
         if (!Native.GetCursorPos(out parked))
-            parked = new Native.POINT { X = x, Y = y };
+            parked = pt;
 
         return true;
     }
@@ -285,11 +299,13 @@ public static class InGameNavigator
         if (IsCurrentProcessElevated()) return false;
 
         var process = Native.OpenProcess(Native.PROCESS_QUERY_LIMITED_INFORMATION, false, (uint)pid);
-        if (process == IntPtr.Zero) return false;
+        if (process == IntPtr.Zero)
+            return Marshal.GetLastWin32Error() == ErrorAccessDenied;
 
         try
         {
-            if (!Native.OpenProcessToken(process, Native.TOKEN_QUERY, out var token)) return false;
+            if (!Native.OpenProcessToken(process, Native.TOKEN_QUERY, out var token))
+                return Marshal.GetLastWin32Error() == ErrorAccessDenied;
             try
             {
                 var size = Marshal.SizeOf<Native.TOKEN_ELEVATION>();
@@ -410,6 +426,12 @@ public static class InGameNavigator
 
         [DllImport("user32.dll")]
         public static extern bool GetWindowRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+
+        [DllImport("user32.dll")]
+        public static extern bool ClientToScreen(IntPtr hWnd, ref POINT lpPoint);
 
         [DllImport("user32.dll")]
         public static extern IntPtr GetForegroundWindow();

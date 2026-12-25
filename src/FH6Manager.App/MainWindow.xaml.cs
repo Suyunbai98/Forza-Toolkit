@@ -13,7 +13,6 @@ public partial class MainWindow : Window
     private readonly MainViewModel _viewModel = new();
     private readonly IDialogService _dialogs = new DialogService();
     private readonly ILiveryWorkflow _livery;
-    private readonly CarTableWorkflow _carTable;
     private bool _isTransferring;
     private CancellationTokenSource? _navigateCts;
     private bool _isNavigating;
@@ -24,7 +23,6 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
 
         _livery = new LiveryWorkflow(_dialogs);
-        _carTable = new CarTableWorkflow(_dialogs);
 
         SettingsStore.SaveFailed += message =>
         {
@@ -40,7 +38,17 @@ public partial class MainWindow : Window
         };
 
         Loaded += async (_, _) =>
-            await new StartupCoordinator(this, ShellRoot, _viewModel).RunAsync();
+        {
+            try
+            {
+                await new StartupCoordinator(this, ShellRoot, _viewModel).RunAsync();
+            }
+            catch (Exception ex)
+            {
+                _viewModel.Status = "启动初始化失败：" + ex.Message;
+                _dialogs.Error(this, ex.Message, "启动失败");
+            }
+        };
     }
 
     private void SyncPage()
@@ -62,22 +70,18 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(name)) Clipboard.SetText(name);
     }
 
-    private async void OnUpdateCarsClick(object sender, RoutedEventArgs e)
+    private async void OnRefreshClick(object sender, RoutedEventArgs e)
     {
-        if (sender is Button button) button.IsEnabled = false;
-
         try
         {
-            await _carTable.UpdateAsync(this, _viewModel.ReloadAfterCatalogUpdateAsync);
+            await _viewModel.RefreshAsync();
         }
-        finally
+        catch (Exception ex)
         {
-            if (sender is Button b) b.IsEnabled = true;
+            _viewModel.Status = "刷新失败：" + ex.Message;
+            _dialogs.Error(this, ex.Message, "刷新失败");
         }
     }
-
-    private async void OnRefreshClick(object sender, RoutedEventArgs e) =>
-        await _viewModel.RefreshAsync();
 
     private async void OnImportClick(object sender, RoutedEventArgs e)
     {
@@ -96,6 +100,11 @@ public partial class MainWindow : Window
 
             _viewModel.Status = $"导入完成：成功 {report.Succeeded} / {report.Total}";
             await _viewModel.RefreshAsync();
+        }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "导入失败：" + ex.Message;
+            _dialogs.Error(this, ex.Message, "导入失败");
         }
         finally
         {
@@ -169,6 +178,11 @@ public partial class MainWindow : Window
 
         if (_isNavigating) return;
         if (_viewModel.Selected is not { } card || _viewModel.SelectedProfile is not { } profile) return;
+        if (profile.Location.Game == Core.Save.GameTitle.FH5)
+        {
+            _dialogs.Info(this, "游戏内一键定位功能仅面向 Forza Horizon 6（FH6）存档。", "定位到游戏");
+            return;
+        }
         if (!card.HasGamePosition)
         {
             _dialogs.Info(this, "当前涂装缺少游戏内位置信息，请刷新涂装库后重试。", "定位到游戏");
@@ -233,6 +247,7 @@ public partial class MainWindow : Window
     protected override void OnClosed(EventArgs e)
     {
         _navigateCts?.Cancel();
+        _viewModel.Dispose();
         HudService.Instance.Stop();
         base.OnClosed(e);
     }
@@ -246,9 +261,12 @@ public partial class MainWindow : Window
 
     private void OnWindowStateChanged(object? sender, EventArgs e)
     {
+        var maximized = WindowState == WindowState.Maximized;
+        if (ShellRoot is not null)
+            ShellRoot.Margin = maximized ? SystemParameters.WindowResizeBorderThickness : new Thickness(0);
+
         if (MaximizeButton is null) return;
 
-        var maximized = WindowState == WindowState.Maximized;
         MaximizeButton.Content = maximized ? "❐" : "□";
         MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
     }

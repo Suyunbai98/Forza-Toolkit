@@ -79,4 +79,37 @@ public sealed class CarTableUpdaterTests
         var json = BuildDataJson(10);
         Assert.False(CarTableUpdater.TryBuildTable(json, out _, out _));
     }
+
+    [Fact]
+    public void WritesToSoftwareDataDirectoryWithoutTouchingLocalAppData()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "fh6portable_" + Guid.NewGuid().ToString("N"));
+        var appDir = Path.Combine(root, "程序");
+        var dataDir = Path.Combine(root, "数据");
+        Directory.CreateDirectory(appDir);
+        Directory.CreateDirectory(dataDir);
+
+        try
+        {
+            // 发行包布局：程序/ 同级存在 数据/ 时，写入定位直接命中同级 数据/
+            var resolved = CarCatalog.ResolveWritableDataDirectory(appDir);
+            Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDir)), resolved);
+            Assert.NotEqual(
+                Path.TrimEndingDirectorySeparator(Path.GetFullPath(CarCatalog.UserDataDirectory)),
+                resolved,
+                StringComparer.OrdinalIgnoreCase);
+
+            // 只读查找绝不创建目录，也不包含 %LocalAppData%
+            var emptyDir = Path.Combine(root, "empty");
+            Directory.CreateDirectory(emptyDir);
+            var existing = CarCatalog.TryResolveExistingDataDirectories(emptyDir);
+            Assert.False(Directory.Exists(Path.Combine(emptyDir, "数据")));
+            Assert.DoesNotContain(existing,
+                d => string.Equals(d, CarCatalog.UserDataDirectory, StringComparison.OrdinalIgnoreCase));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }

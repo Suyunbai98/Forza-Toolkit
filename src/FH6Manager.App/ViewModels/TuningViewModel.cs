@@ -10,12 +10,14 @@ using FH6Manager.Core.Tuning;
 
 namespace FH6Manager.App.ViewModels;
 
-public sealed class TuningViewModel : INotifyPropertyChanged
+public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
 {
     private string _searchText = string.Empty;
     private TuningCard? _selected;
     private string _status = "切换调校后加载…";
     private string? _loadedProfileKey;
+    private int _loadGeneration;
+    private bool _disposed;
 
     public TuningViewModel()
     {
@@ -145,6 +147,8 @@ public sealed class TuningViewModel : INotifyPropertyChanged
 
     public void Reset()
     {
+        Interlocked.Increment(ref _loadGeneration);
+        _thumbnailCts?.Cancel();
         _loadedProfileKey = null;
         Items.Clear();
         CarFilters.Clear();
@@ -155,6 +159,9 @@ public sealed class TuningViewModel : INotifyPropertyChanged
     public async Task LoadAsync(SaveProfile profile)
     {
         if (_loadedProfileKey == profile.Key) return;
+        var gen = Interlocked.Increment(ref _loadGeneration);
+        _thumbnailCts?.Cancel();
+
         _loadedProfileKey = profile.Key;
         Status = "正在扫描调校…";
 
@@ -164,6 +171,8 @@ public sealed class TuningViewModel : INotifyPropertyChanged
             var items = TuningLibrary.Scan(profile.Location, catalog);
             return (catalog, items);
         });
+
+        if (gen != _loadGeneration || _disposed) return;
 
         Items.Clear();
         foreach (var item in result.items)
@@ -176,7 +185,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged
         Selected = Items.FirstOrDefault();
         RebuildCarFilters();
 
-        _thumbnailCts?.Cancel();
+        _thumbnailCts?.Dispose();
         _thumbnailCts = new CancellationTokenSource();
         _ = LoadThumbnailsAsync(_thumbnailCts.Token);
     }
@@ -191,13 +200,19 @@ public sealed class TuningViewModel : INotifyPropertyChanged
             var path = card.Item.ThumbnailPath;
             if (path is null || token.IsCancellationRequested) return;
 
-            await gate.WaitAsync(token).ConfigureAwait(false);
+            var acquired = false;
             try
             {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
+
                 var image = await Task.Run(() => ThumbnailLoader.Load(path, 360), token).ConfigureAwait(false);
                 if (image is null || token.IsCancellationRequested) return;
 
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+                await dispatcher.InvokeAsync(() =>
                 {
                     if (!token.IsCancellationRequested) card.Thumbnail = image;
                 });
@@ -206,13 +221,26 @@ public sealed class TuningViewModel : INotifyPropertyChanged
             {
                 // 切换时取消
             }
+            catch (Exception)
+            {
+                // 窗口关闭瞬间的调度异常忽略
+            }
             finally
             {
-                gate.Release();
+                if (acquired) gate.Release();
             }
         });
 
         await Task.WhenAll(tasks);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _thumbnailCts?.Cancel(); } catch { /* 忽略 */ }
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = null;
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)

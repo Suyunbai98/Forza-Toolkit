@@ -97,13 +97,11 @@ public sealed class CarCatalogMergeTests : IDisposable
     }
 
     [Fact]
-    public void UserDataDirectoryIsSearchedBeforeInstallDirectory()
+    public void CandidateDirectoriesExcludeLocalAppDataAndDoNotCreateDirs()
     {
-        var dirs = CarCatalog.CandidateDirectories().ToList();
-        var user = dirs.IndexOf(CarCatalog.UserDataDirectory);
-        var baseDir = dirs.IndexOf(AppContext.BaseDirectory);
-        Assert.True(user >= 0);
-        Assert.True(baseDir > user, "用户更新目录必须先于程序目录");
+        var dirs = CarCatalog.TryResolveExistingDataDirectories().ToList();
+        Assert.DoesNotContain(dirs, d => string.Equals(d, CarCatalog.UserDataDirectory, StringComparison.OrdinalIgnoreCase));
+        Assert.NotEmpty(dirs);
     }
 
     public void Dispose()

@@ -12,7 +12,7 @@ using FH6Manager.Core.Save;
 
 namespace FH6Manager.App.ViewModels;
 
-public sealed class MainViewModel : INotifyPropertyChanged
+public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 {
     private string _searchText = string.Empty;
     private LiveryCard? _selected;
@@ -20,6 +20,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _status = "正在扫描存档…";
     private bool _busy;
     private bool _suppressReload;
+    private int _loadGeneration;
+    private bool _disposed;
 
     public MainViewModel()
     {
@@ -155,9 +157,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private System.Windows.Threading.DispatcherTimer? _manifestTimer;
     private bool _appliedRefreshing;
+    private bool _pendingForceRefresh;
     private string? _manifestPath;
+    private string? _manifestAccountId;
     private (long Length, long Ticks)? _manifestSignature;
-    private bool _manifestAvailable;
 
     private sealed record AppliedSnapshot(
         bool Available, HashSet<string> Tokens, string? Path, (long Length, long Ticks)? Signature);
@@ -180,58 +183,83 @@ public sealed class MainViewModel : INotifyPropertyChanged
     /// <summary>读取 .manifest 并按三态更新卡片（成功命中 true / 未命中 false / 不可用 null）。</summary>
     public async Task RefreshAppliedStateAsync(bool force = false)
     {
-        if (_appliedRefreshing) return;
+        if (_appliedRefreshing)
+        {
+            if (force) _pendingForceRefresh = true;
+            return;
+        }
+
         _appliedRefreshing = true;
 
         try
         {
-            // 先只读 (Length, LastWriteTimeUtc) 轻量签名；未变化时不重读/重解析整个 manifest。
-            var probe = await Task.Run(ProbeManifest);
-            if (!force && probe.Path == _manifestPath && probe.Signature == _manifestSignature)
-                return;
-
-            AppliedSnapshot snapshot;
-            if (probe.Path is null)
+            do
             {
-                snapshot = new AppliedSnapshot(false, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null, probe.Signature);
-            }
-            else
-            {
-                var result = await Task.Run(() => ThumbnailCacheManifest.LoadApplied(probe.Path));
-                snapshot = new AppliedSnapshot(
-                    result.Available,
-                    new HashSet<string>(result.AppliedTokens, StringComparer.OrdinalIgnoreCase),
-                    probe.Path,
-                    probe.Signature);
-            }
+                var currentForce = force || _pendingForceRefresh;
+                force = false;
+                _pendingForceRefresh = false;
+                var accountId = SelectedProfile?.AccountId;
 
-            _manifestPath = snapshot.Path;
-            _manifestSignature = snapshot.Signature;
-            _manifestAvailable = snapshot.Available;
-
-            if (snapshot.Available)
-            {
-                foreach (var card in Items)
+                try
                 {
-                    var token = card.Item.LiveryToken;
-                    card.IsApplied = token is { Length: > 0 } ? snapshot.Tokens.Contains(token) : null;
+                    // 先只读 (Length, LastWriteTimeUtc) 轻量签名；未变化且账号未切换时不重读/重解析整个 manifest。
+                    var probe = await Task.Run(ProbeManifest);
+                    if (!currentForce && !_pendingForceRefresh &&
+                        probe.Path == _manifestPath &&
+                        probe.Signature == _manifestSignature &&
+                        string.Equals(accountId, _manifestAccountId, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (_pendingForceRefresh)
+                        continue;
+
+                    AppliedSnapshot snapshot;
+                    if (probe.Path is null)
+                    {
+                        snapshot = new AppliedSnapshot(false, new HashSet<string>(StringComparer.OrdinalIgnoreCase), null, probe.Signature);
+                    }
+                    else
+                    {
+                        var result = await Task.Run(() => ThumbnailCacheManifest.LoadApplied(probe.Path, accountId));
+                        snapshot = new AppliedSnapshot(
+                            result.Available,
+                            new HashSet<string>(result.AppliedTokens, StringComparer.OrdinalIgnoreCase),
+                            probe.Path,
+                            probe.Signature);
+                    }
+
+                    _manifestPath = snapshot.Path;
+                    _manifestAccountId = accountId;
+                    _manifestSignature = snapshot.Signature;
+
+                    if (snapshot.Available)
+                    {
+                        foreach (var card in Items)
+                        {
+                            var tokens = card.Item.LiveryTokens;
+                            card.IsApplied = tokens.Count > 0
+                                ? tokens.Any(snapshot.Tokens.Contains)
+                                : null;
+                        }
+                    }
+                    else
+                    {
+                        foreach (var card in Items) card.IsApplied = null;
+                    }
+
+                    CanFilterApplied = snapshot.Available;
+                    if (!snapshot.Available) SelectedAppliedFilterIndex = 0; // 待检测时绝不筛选“未喷涂”
+                    AppliedSummary = snapshot.Available
+                        ? $"已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
+                        : "喷涂状态：待检测";
+                    View.Refresh();
+                }
+                catch (Exception)
+                {
+                    // 任何异常都保持三态 null（待检测），不误判为未喷涂
                 }
             }
-            else
-            {
-                foreach (var card in Items) card.IsApplied = null;
-            }
-
-            CanFilterApplied = snapshot.Available;
-            if (!snapshot.Available) SelectedAppliedFilterIndex = 0; // 待检测时绝不筛选“未喷涂”
-            AppliedSummary = snapshot.Available
-                ? $"已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
-                : "喷涂状态：待检测";
-            View.Refresh();
-        }
-        catch (Exception)
-        {
-            // 任何异常都保持三态 null（待检测），不误判为未喷涂
+            while (_pendingForceRefresh);
         }
         finally
         {
@@ -381,7 +409,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             Tuning.ZoomPercent = zoomValue;
         }
 
-        if (sortIndex is { } index)
+        if (sortIndex is { } index && index >= 0)
         {
             if (IsLiveryMode && index < SortOptions.Count)
                 SelectedSort = SortOptions[index];
@@ -446,21 +474,35 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public async Task RefreshAsync()
     {
-        if (SelectedProfile is not null) await LoadLiveryAsync(SelectedProfile);
+        if (SelectedProfile is null) return;
+        if (IsTuningMode)
+        {
+            Tuning.Reset();
+            await Tuning.LoadAsync(SelectedProfile);
+            return;
+        }
+
+        await LoadLiveryAsync(SelectedProfile);
     }
 
     public async Task LoadLiveryAsync(SaveProfile profile)
     {
+        var gen = Interlocked.Increment(ref _loadGeneration);
+        _thumbnailCts?.Cancel();
+
         Busy = true;
         Status = $"正在扫描 {profile.DisplayName}…";
-        Items.Clear();
-        Selected = null;
 
         var result = await Task.Run(() =>
         {
             var catalog = CarCatalog.LoadDefault(profile.Location.Game);
             return new LoadResult(catalog, LiveryLibrary.Scan(profile.Location, catalog));
         });
+
+        if (gen != _loadGeneration || _disposed) return;
+
+        Items.Clear();
+        Selected = null;
 
         CarCatalogCount = result.Catalog.Count;
         SaveRoot = profile.Location.ContainersRoot;
@@ -481,9 +523,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _manifestSignature = null;
         _manifestPath = null;
         await RefreshAppliedStateAsync(force: true);
+        if (gen != _loadGeneration || _disposed) return;
+
         EnsureManifestTimer();
 
-        _thumbnailCts?.Cancel();
+        _thumbnailCts?.Dispose();
         _thumbnailCts = new CancellationTokenSource();
         _ = LoadThumbnailsAsync(_thumbnailCts.Token);
     }
@@ -499,13 +543,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var path = card.Item.ThumbnailPath;
             if (path is null || token.IsCancellationRequested) return;
 
-            await gate.WaitAsync(token).ConfigureAwait(false);
+            var acquired = false;
             try
             {
+                await gate.WaitAsync(token).ConfigureAwait(false);
+                acquired = true;
+
                 var image = await Task.Run(() => ThumbnailLoader.Load(path, 360), token).ConfigureAwait(false);
                 if (image is null || token.IsCancellationRequested) return;
 
-                await System.Windows.Application.Current.Dispatcher.InvokeAsync(() =>
+                var dispatcher = System.Windows.Application.Current?.Dispatcher;
+                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
+
+                await dispatcher.InvokeAsync(() =>
                 {
                     if (!token.IsCancellationRequested) card.Thumbnail = image;
                 });
@@ -514,13 +564,32 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 // 切换存档/模式时取消
             }
+            catch (Exception)
+            {
+                // 窗口关闭瞬间的调度异常忽略
+            }
             finally
             {
-                gate.Release();
+                if (acquired) gate.Release();
             }
         });
 
         await Task.WhenAll(tasks);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+
+        _manifestTimer?.Stop();
+        _manifestTimer = null;
+
+        try { _thumbnailCts?.Cancel(); } catch { /* 忽略 */ }
+        _thumbnailCts?.Dispose();
+        _thumbnailCts = null;
+
+        Tuning.Dispose();
     }
 
     public async Task ReloadAfterCatalogUpdateAsync()

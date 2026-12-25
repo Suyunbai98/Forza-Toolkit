@@ -41,7 +41,7 @@
 
 版本号由用户决定。流程：
 
-1. 改版本：`src/FH6Manager.App/FH6Manager.App.csproj` 的 `Version`/`AssemblyVersion`/`InformationalVersion`，以及 `MainWindow.xaml` 三处版本文本、README 版本行。
+1. 改版本：`src/FH6Manager.App/FH6Manager.App.csproj` 的 `<Version>`/`<AssemblyVersion>`/`<FileVersion>`/`<InformationalVersion>`、`src/FH6Launcher/FH6Launcher.csproj` 的 `<Version>`，以及 `MainWindow.xaml` 三处版本文本、`README.md`、`docs/使用说明.md` 与 `docs/ARCHITECTURE.md` 版本行。
 2. 构建与测试：`dotnet build FH6Manager.slnx -c Release`、`dotnet test`。
 3. 发布多文件程序（不再单文件）：
 
