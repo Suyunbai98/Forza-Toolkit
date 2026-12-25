@@ -69,6 +69,7 @@ public static class SettingsStore
 
         Current = _file.Load();
         Current.Hud.MigrateLegacyPresetSettings();
+        if (Current.InGame is null) Current.InGame = new InGameNavigationSettings();
     }
 
     public static void Save()
