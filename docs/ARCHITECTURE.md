@@ -1,6 +1,6 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.7
+- **版本**：V1.0.8
 - **日期**：2026-12-09
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
@@ -29,8 +29,8 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（165 项） |
-| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/节拍特征测试（14 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（178 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图/OBS/导入预览测试（50 项） |
 
 ### 2.2 依赖方向
 
@@ -122,6 +122,20 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
   CarCatalog.CandidateDirectories 按 环境变量 → 用户更新目录 → 程序目录 → 仓库 data 顺序加载，用户表优先。
 - 预览与导入统一用 BoundedStreamCopier 限流：单条目 ≤ 32 MB、累计 ≤ 256 MB，超限立即抛 InvalidDataException；
   LiveryCodec 的 zlib 解压最多 Math.Min(解压长度, 32 MB)，防止伪造长度导致无限扩容。
+
+**游戏内定位与已喷涂检测（V1.0.8）**
+
+- InGameLiveryLayout：按 (ContainerCarId, ContainerName OrdinalIgnoreCase) 升序做 2/3 行网格映射，支持 ServerLiveriesOffset（0–50）；
+  从 1行1列 出发先水平（右移或首尾环绕左移）再垂直，生成最短 NavStep 路径；ScanQuick 在发键前实时重扫 ContainersRoot。
+- InGameNavigator：只读重扫 + Windows SendInput 硬件扫描码方向键（←0x4B →0x4D ↓0x50，EXTENDEDKEY+SCANCODE）；
+  6 道护栏 = 实时重扫 / UIPI 提权检测 / AttachThreadInput+SetForegroundWindow 切前台 / 鼠标停靠窗口左上 8px /
+  逐键检查取消·前台焦点·鼠标偏移 ≤12px / Hold·Interval·Wrap·Turn·Switch 独立节奏；返回 NavigationOutcome 枚举。
+- ThumbnailCacheManifest：header 末尾 16 字节 → 26 位 Crockford Base32 Token；只读解析 %LOCALAPPDATA% 下 CacheThumbnails/.manifest 两表
+  （兼容注册表 v1/v2，本机 FH6 实测 v2），提取注册表中 u<26位token> 集合；不存在/损坏/版本不符 → Available=false。
+- 卡片显示游戏内位置角标与琥珀色已喷涂角标；详情显示位置（含总列数）、最短按键路径、三态喷涂状态与「定位到游戏」按钮；
+  排序新增「游戏内顺序」；筛选「全部/仅已喷涂/仅未喷涂」在清单不可用时禁用（三态 null 永不当作未喷涂）。
+- MainViewModel 每 2.5s 仅 stat .manifest 的 (Length, LastWriteTimeUtc) 签名，变化才重读解析并刷新卡片与已喷涂计数。
+- 涂装库详情按钮为 查看大图 / 打开文件夹 / 定位到游戏 / 导出涂装包（已删除复制名称）。
 
 **缩略图**
 
@@ -294,10 +308,22 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | racing-classic | 竞速经典 | 450×140 | RacingStripRenderer |
 | detailed-info | 详实信息 | 580×210 | DetailedInfoRenderer |
 | f1-classic | 现代F1 | 520×520 | F1ClassicRenderer |
+| aero-curve | 流光弧影 | 580×136 | AeroCurveRenderer |
 
 - HudPreset 是注册表，HudPresetSettings 保存每预设独立的位置/缩放/透明度/底板。
 - HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One。
 - 渲染器复用字体、画笔、渐变、模糊对象，避免每帧分配。
+- AeroCurveRenderer（流光弧影）：_staticLayer（烟熏玻璃底板/反光高光/顶边右下勾边/SPEED 水印/蓝光横线/32 格未点亮底槽，按 backdrop 或 DPI 缩放重建）；
+  _litGlowLayer（32 格满格发光，一次烘焙）；33 个 _glowClips 预计算裁剪路径；动态层绘制点亮格（Fill+1.2px 黑描边）与斜体主读数。
+  弧轨 10 格沿椭圆弧长按 7.5→36px 二次渐宽并留分缝；主读数 3 位固定等宽槽 + 前导零暗显，超 999 左扩；Stale 层 alpha 55%。
+
+**OBS 浏览器源（V1.0.8）**
+
+- 遥测页可开启仅回环服务（默认 127.0.0.1:18560；HudSettings.ObsEnabled/ObsPort/ObsFps），独立于桌面 HUD 生命周期；关闭桌面窗仍可推流。
+- ObsStreamServer：TcpListener 仅 Loopback；内嵌 4 个透明 HTML 页面（/hud /gforce /tire /suspension），手写 RFC6455 握手与 /ws/{channel} 广播，客户端断开自动清理；端口冲突行内提示、退出释放端口。
+- ObsFramePusher：每频道后台编码线程，Ping-Pong 双缓冲 + 无订阅早退 + 目标 FPS 节流 + 单槽最新帧；WebP 质量 85，保留 Alpha。
+- HudSurface 在 BackBuffer Lock 内把像素拷入 Pusher；HudFrameRenderer 绑定 4 个 Pusher 并支持无窗口（1.0 DPI）离屏渲染；Tick* 在各频道有订阅时即使窗口隐藏/关闭也继续渲染，新订阅到达强制补发当前帧。
+- OBS 推荐宽高 = 当前预设 DesignSize × Scale；UI 展示连接数、4 个 URL 与复制按钮。
 
 **窗口层**
 
@@ -327,10 +353,10 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | Documents/FH6Manager/Backups 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP | BackupService |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.7）目录：
+发布包（V1.0.8）目录：
 
 ~~~
-FH6工具箱-V1.0.7/
+FH6工具箱-V1.0.8/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -410,15 +436,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.7"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.8"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.7"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.8"
 ~~~
 
-- 测试：165/165（Core）+ 37/37（App）。
+- 测试：178/178（Core）+ 50/50（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.7，标签 v1.0.7。
+- 版本：1.0.8（代码已升级；发行包 / 标签待实机测试后决定）。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -476,4 +502,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.0.7 发布，架构图位于 docs/arch/。_
+_文档随 V1.0.8 代码更新，架构图位于 docs/arch/。_

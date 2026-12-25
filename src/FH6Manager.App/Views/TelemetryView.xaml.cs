@@ -678,6 +678,11 @@ public partial class TelemetryView : UserControl
         PresetF1Card.BorderBrush = f1Selected ? accent : border;
         PresetF1Card.BorderThickness = new Thickness(f1Selected ? 1.5 : 1);
         PresetF1Badge.Visibility = f1Selected ? Visibility.Visible : Visibility.Collapsed;
+
+        var aeroSelected = currentId == "aero-curve";
+        PresetAeroCard.BorderBrush = aeroSelected ? accent : border;
+        PresetAeroCard.BorderThickness = new Thickness(aeroSelected ? 1.5 : 1);
+        PresetAeroBadge.Visibility = aeroSelected ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -697,6 +702,13 @@ public partial class TelemetryView : UserControl
     private void OnPresetF1Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         HudService.Instance.SetPreset("f1-classic");
+        RefreshAll();
+        UpdateStatus();
+    }
+
+    private void OnPresetAeroClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        HudService.Instance.SetPreset("aero-curve");
         RefreshAll();
         UpdateStatus();
     }

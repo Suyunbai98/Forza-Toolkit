@@ -9,13 +9,13 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>FH6Manager</AssemblyName>
     <RootNamespace>FH6Manager.App</RootNamespace>
-    <Version>1.0.7</Version>
+    <Version>1.0.8</Version>
     <Product>FH6 工具箱</Product>
     <AssemblyTitle>FH6 工具箱</AssemblyTitle>
     <Description>Forza Horizon 6 工具箱</Description>
-    <AssemblyVersion>1.0.7.0</AssemblyVersion>
-    <FileVersion>1.0.7.0</FileVersion>
-    <InformationalVersion>V1.0.7</InformationalVersion>
+    <AssemblyVersion>1.0.8.0</AssemblyVersion>
+    <FileVersion>1.0.8.0</FileVersion>
+    <InformationalVersion>V1.0.8</InformationalVersion>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
