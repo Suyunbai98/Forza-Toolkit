@@ -29,8 +29,8 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（193 项） |
-| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图限流/崩溃日志/OBS/导入预览/并发测试（97 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（195 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/虚拟化/缩略图限流/诊断日志/OBS/导入预览/并发测试（105 项） |
 
 ### 2.2 依赖方向
 
@@ -65,7 +65,7 @@ src/FH6Manager.App/
   MainWindow.xaml(.cs)        外壳、侧栏、页面导航
   ViewModels/                MainViewModel、TuningViewModel、卡片模型
   Views/                     Livery/Tuning/Backup/Telemetry/Settings 页面
-  Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailBatchLoader、ThumbnailCache、CrashLogger、CarNameKey
+  Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailBatchLoader、ThumbnailCache、ThumbnailCacheWriter、CrashLogger、StartupDiagnostics、CarNameKey
   Hud/                       HudService（门面）、HudRuntime/TelemetryAdapter/WindowManager/RenderLoop/PresetManager/FrameRenderer、窗口、设置、帧、Rendering/
   Themes/                    Dark.xaml、Light.xaml
   Assets/                    图标、嵌入字体
@@ -136,17 +136,19 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - MainViewModel 每 2.5s 仅 stat .manifest 的 (Length, LastWriteTimeUtc) 签名，变化才重读解析并刷新卡片与已喷涂计数。
 - 涂装库详情按钮为 查看大图 / 打开文件夹 / 定位到游戏 / 导出涂装包（已删除复制名称）。
 
-**缩略图与冷启动限流（V1.0.9）**
+**缩略图、虚拟化与冷启动卡顿治理（V1.0.9）**
 
-- BurGTexture 解析 burG + TXCB + TXCH 纹理，支持 BC7 及 BC1–BC6/部分未压缩格式；默认强制校验单边 ≤ 4096、总像素 ≤ 16 MP（大图查看器放宽至 8192 / 33 MP），超限在头解析阶段直接拒绝。
-- ThumbnailLoader 四层防线：
+- LiveryLibrary.Scan 默认调用 `LiveryCodec.ParseHeader` 跳过全段 tag 扫描（扫描提速 ~2.65×，CLI `liveries` 保留 `parseSections: true` 确保 JSON 输出兼容）；SaveProfiles.Measure 跳过目录重解析点并限制递归深度（≤ 4）。
+- BurGTexture 解析 burG + TXCB + TXCH 纹理，默认强制校验单边 ≤ 4096、总像素 ≤ 16 MP（大图查看器 8192 / 33 MP），超限在头解析阶段直接拒绝。
+- ThumbnailLoader 四层防线 + 全程零 WIC 后台解码：
   1. 体积上限：读取前先按 `FileInfo.Length` 拒绝超过 32 MB 的异常源文件；
-  2. 头尺寸校验：普通 PNG/WebP 先走 `SKCodec.Create` 校验头宽高与总像素（4096 / 16 MP；大图 8192 / 33 MP），超限不分配像素缓冲；
-  3. 全局冷解码限流：热缓存快路径仅 stat + `BitmapImage(OnLoad)` 直接加载（不排队、不过 Skia），冷解码统一受全局共享 `ColdDecodeGate`（`SemaphoreSlim(Math.Clamp(ProcessorCount / 2, 2, 3))`）串行限流；
-  4. 零后台 WriteableBitmap：冷解码落盘 PNG 后复用 `TryLoadBitmapImage` 统一回读，缓存不可用或 `useCache: false` 时回退到纯托管 `Marshal.Copy` + `BitmapSource.Create` + `Freeze()`，彻底消除后台线程争抢非托管 MIL 资源导致的闪退/卡死。
-- ThumbnailBatchLoader：涂装库与调校库共享批处理调度器，优先解码首屏前 30 张卡片，再加载剩余卡片；按每 10 张或 50 ms 合并一次 `DispatcherPriority.Background` 回填，避免抢占 UI 线程与高频重排。
-- ImageViewerWindow：构造函数不再同步读盘，改为 `Loaded` 异步调用 `ThumbnailLoader.Load`（`maxWidth: 2400`、`ViewerMaxEdge: 8192`、`ViewerMaxPixels: 33 MP`、`useCache: false`），`Closed` 时取消解码并置空 `Picture.Source` 释放内存。
-- 缓存位于 `cache/thumbs`，上限 256 MB，不可写时自动禁用；损坏 PNG 经签名校验后自动冷解码并覆盖重建。
+  2. 头尺寸校验：普通 PNG/WebP 先走 `SKCodec.Create` 校验头宽高与总像素，超限不分配像素缓冲；
+  3. 全局统一限流：共享 `DecodeGate`（≤4 线程 1 路，多核 2~3 路）；
+  4. 冷解码内存直出 + 单线程异步落盘：冷解码直接以托管像素构造 `BitmapSource.Create` + `Freeze()` 返回 UI，再把像素拷贝提交给有界 64 容量（`DropOldest`）低优先级单线程写盘器 `ThumbnailCacheWriter`（极速 PNG 原子落盘，消除多线程 `.tmp → Move` 杀软风暴）；热缓存亦经 `File.ReadAllBytes`（≤8 MB，零文件锁）+ Skia 解码，全程零后台 WIC/COM 竞争。
+- VirtualizingCenteredWrapPanel + ThumbnailViewportLoader：涂装与调校列表采用固定槽位虚拟化居中面板（实现 `VirtualizingPanel + IScrollInfo`，1200+ 卡片仅实例化 ~20 个可见容器），卡片模板彻底消除 `LayoutTransform` 与 `RelativeSource` 树遍历；配合视口优先按需缩略图加载器（仅优先解码可见及邻近缓冲卡片，大库超过 240 张自动软回收远处不可见位图，保留当前选中项）；`ThumbnailBatchLoader` 向 `Dispatcher.InvokeAsync` 透传 `CancellationToken` 并限时收尾，消除取消挂起。
+- BulkObservableCollection 批量替换：涂装/调校扫描、游戏内网格布局与品牌分组全部在后台完成，回 UI 线程一次性 `ReplaceAll` 只触发 1 次 `Reset`；2.5s `.manifest` 轮询在「喷涂: 全部」态仅更新单卡属性，不再触发全量 `View.Refresh()`。
+- ImageViewerWindow：构造函数不再同步读盘，改为 `Loaded` 异步调用 `ThumbnailLoader.Load`（`maxWidth: 2400`、`ViewerMaxEdge: 8192`、`ViewerMaxPixels: 33 MP`、`useCache: false`），`Closed` 时取消解码并置空 `Picture.Source`。
+- 缓存位于 `cache/thumbs`，上限 256 MB，只读热命中不再修改文件访问时间；不可写时自动禁用，损坏 PNG 自动冷解码并异步覆盖重建。
 
 ### 4.3 调校
 
@@ -228,8 +230,8 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 
 ### 5.1 启动与外壳
 
-- App.xaml.cs 在 `OnStartup` 最顶部注册全局未捕获异常监听（`DispatcherUnhandledException` / `AppDomain.UnhandledException` / `TaskScheduler.UnobservedTaskException`），经 `CrashLogger` 写入软件根目录 `logs/crash.log`（2 MB 自动轮转 `.1`，目录只读静默忽略不抛二次异常，UI 异常弹出友好提示）；随后解析开发参数并加载主题与设置。
-- MainWindow 只保留外壳、绑定与 UI 生命周期（自定义深色标题栏、DWM 原生圆角与暗色框架、可折叠侧边栏动效、页面容器、状态栏）；页面按 CurrentPage 切换。
+- App.xaml.cs 在 `OnStartup` 最顶部注册全局未捕获异常监听（`DispatcherUnhandledException` / `AppDomain.UnhandledException` / `TaskScheduler.UnobservedTaskException`），经 `CrashLogger` 写入软件根目录 `logs/crash.log`（2 MB 自动轮转 `.1`，只读目录静默忽略不抛二次异常，UI 异常弹出友好提示）；在窗口创建前按 `--software` / `FH6_SOFTWARE_RENDER=1` / `AppSettings.SoftwareRendering` 设置 `RenderMode.SoftwareOnly` 兼容模式，并启动 `StartupDiagnostics`（写入软件根目录 `logs/startup.log`，256 KB 轮转，不含个人路径与账号，内置启动前 30 秒 UI 卡死看门狗）。
+- MainWindow 只保留外壳、绑定与 UI 生命周期（自定义深色标题栏、按 OS Build 守卫的 Windows 11 DWM 原生圆角与暗色框架、可选 `--native-chrome` 诊断回退、可折叠侧边栏动效、页面容器、状态栏）；SettingsView 延迟至首次可见再刷新并异步统计缓存/车表。
 - 业务职责已移出窗口代码：
   - StartupCoordinator：启动覆盖项、页面导航、HUD 启动与截图验证流程；
   - DialogService：文件/目录选择、导入预览窗口与提示框；
@@ -248,7 +250,7 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 | 遥测 | TelemetryView + HudService | 仪表盘/副 HUD 开关、预设、预览、HUD 设置 |
 | 设置 | SettingsView + SettingsStore/ThemeManager | 主题、车型表、缓存、HUD 全局参数、EMA、热键 |
 
-MainViewModel 与 TuningViewModel 的扫描在后台 `Task.Run` 中完成，缩略图由 `ThumbnailBatchLoader` 优先加载首屏前 30 张并经全局 2~3 路冷解码信号量限流，按 10 张/50ms 合并到 `DispatcherPriority.Background` 更新 UI。
+MainViewModel 与 TuningViewModel 的扫描、网格布局与品牌分组全部在后台 `Task.Run` 中完成，经 `BulkObservableCollection.ReplaceAll` 单次 `Reset` 挂载到虚拟化列表；缩略图由 `ThumbnailViewportLoader` 按当前可视区优先解码并经 `ThumbnailCacheWriter` 单线程低优先级异步落盘。
 
 ### 5.3 设置与主题
 
@@ -353,6 +355,7 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | 软件根目录 数据/（开发态 data/） | car_ids.json、cars-gitee.json、drs-cars.json（在线更新直接写回，不写 C 盘） | 安装包 / CarTableUpdater |
 | 软件根目录 备份/ 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP（兼容读取/迁移旧版 Documents/FH6Manager/Backups） | BackupService |
 | 软件根目录 logs/crash.log | 全局未捕获异常崩溃日志（2 MB 轮转 `.1`，只读目录静默跳过，不写 C 盘） | CrashLogger |
+| 软件根目录 logs/startup.log | 启动阶段耗时与 30s UI 卡死看门狗诊断日志（256 KB 轮转 `.1`，不含敏感路径/账号） | StartupDiagnostics |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
 发布包（V1.0.9）目录：
@@ -379,7 +382,8 @@ CarCatalog 会向上查找 data/数据，因此程序放在 程序/ 时仍能读
   → 选择 SaveProfile
   → Task.Run: CarCatalog.LoadDefault + LiveryLibrary.Scan
   → MainViewModel.Items（LiveryCard）
-  → ThumbnailBatchLoader（首屏前 30 优先 + 全局 2~3 路冷解码限流 + Background 批次回填）
+  → BulkObservableCollection 单次 Reset 挂载到 VirtualizingCenteredWrapPanel
+  → ThumbnailViewportLoader（视口优先按需解码 + 内存直出 + 单线程异步落盘缓存 + Background 批次回填）
   → 搜索/按品牌筛选/排序（CarNameKey、CarFilterOption、SortOption）
 ~~~
 
@@ -444,7 +448,7 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.9"
 ~~~
 
-- 测试：193/193（Core）+ 97/97（App）。
+- 测试：195/195（Core）+ 105/105（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
 - 版本：1.0.9（正式发行版）。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
@@ -500,7 +504,9 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 | MainWindow.xaml / Views/* | 外壳、页面与交互（窗口代码仅绑定与 UI 生命周期） |
 | StartupCoordinator / DialogService | 启动流程、对话框与提示集中管理 |
 | LiveryWorkflow / CarTableWorkflow | 涂装导入导出、车型表更新的应用服务 |
-| ThumbnailLoader / ThumbnailBatchLoader / CrashLogger | 缩略图四层限流解码、首屏优先批次回填、全局崩溃日志落盘 |
+| ThumbnailLoader / ThumbnailBatchLoader / ThumbnailCacheWriter | 缩略图四层限流、零 WIC 解码、视口优先按需加载、单线程异步写盘 |
+| CrashLogger / StartupDiagnostics | 全局崩溃日志落盘、启动阶段耗时与 30s UI 卡顿看门狗 |
+| VirtualizingCenteredWrapPanel | 固定槽位虚拟化居中卡片面板（IScrollInfo + 容器回收） |
 | SettingsStore.cs / ThemeManager.cs | 设置持久化与主题 |
 
 ---
