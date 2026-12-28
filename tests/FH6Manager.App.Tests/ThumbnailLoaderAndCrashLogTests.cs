@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Text;
@@ -452,6 +453,196 @@ public sealed class ThumbnailLoaderAndCrashLogTests : IDisposable
         }
 
         return null;
+    }
+
+    [Fact]
+    public async Task ViewportLoaderSingleCardPrioritizePreservesOriginalRetainWindow()
+    {
+        // 大库（>240 张）：验证 Prioritize([selected], retainWindow: null) 不会覆写原视口保护集或误回收视口内已加载卡片。
+        var dummyBitmap = CreateTinyFrozenBitmap();
+        const int totalCards = 265;
+        var cards = Enumerable.Range(0, totalCards).Select(i => new StubCard($"card_{i}")).ToList();
+        var viewportCards = cards.Skip(240).Take(20).ToList(); // 240..259：当前可见视口卡片
+        var selectedCard = cards[264]; // 未加载的新选中卡片
+
+        await RunOnStaDispatcherAsync(async () =>
+        {
+            StubCard? currentSelected = null;
+            using var loader = new ThumbnailViewportLoader<StubCard>(
+                c => c.Path,
+                c => c.Image,
+                (c, img) => c.Image = img,
+                () => currentSelected,
+                maxWidth: 64,
+                diagnosticsTag: string.Empty,
+                dispatcher: Dispatcher.CurrentDispatcher,
+                decodeOverride: (_, _) => (dummyBitmap, true),
+                workerDegreeOverride: 2);
+
+            // 先加载 0..239（240 张）+ 240..259（20 张视口卡片，retainWindow 明确保护 240..259）
+            loader.Prioritize(cards.Take(240).ToList(), retainWindow: cards.Take(240).ToList());
+            await WaitUntilAsync(() => cards.Take(240).All(c => c.Image is not null), timeoutMs: 5000);
+
+            // 模拟滚动到 240..259：保护窗口为 viewportCards，触发软回收后保留 240 张（其中 240..259 必须全部保留）
+            loader.Prioritize(viewportCards, retainWindow: viewportCards);
+            await WaitUntilAsync(() => viewportCards.All(c => c.Image is not null), timeoutMs: 5000);
+            Assert.All(viewportCards, c => Assert.NotNull(c.Image));
+
+            // 关键断言：用户点击选中无图卡片，触发 Prioritize([selectedCard], retainWindow: null)
+            currentSelected = selectedCard;
+            loader.Prioritize([selectedCard], retainWindow: null);
+            // 同步阶段绝不误回收视口卡片
+            Assert.All(viewportCards, c => Assert.NotNull(c.Image));
+
+            // 即使 selectedCard 解码回填并触发 FlushAsync -> EvictDistantOnUiThread（总数再次超过 240），
+            // 原视口 retainWindow 内的全部 20 张卡片仍必须完好保留，绝不白屏闪烁！
+            await WaitUntilAsync(() => selectedCard.Image is not null, timeoutMs: 5000);
+            Assert.NotNull(selectedCard.Image);
+            Assert.All(viewportCards, c => Assert.NotNull(c.Image));
+        });
+    }
+
+    [Fact]
+    public async Task ViewportLoaderPromotesAlreadyQueuedCardToHead()
+    {
+        // 已在队尾排队的卡片再次被 Prioritize 时，必须移动到队首优先于其余排队卡片被解码。
+        var dummyBitmap = CreateTinyFrozenBitmap();
+        var cards = Enumerable.Range(0, 8).Select(i => new StubCard($"promo_{i}")).ToList();
+        using var firstEntered = new ManualResetEventSlim(false);
+        using var releaseFirst = new ManualResetEventSlim(false);
+        var decodeOrder = new ConcurrentQueue<string>();
+
+        await RunOnStaDispatcherAsync(async () =>
+        {
+            using var loader = new ThumbnailViewportLoader<StubCard>(
+                c => c.Path,
+                c => c.Image,
+                (c, img) => c.Image = img,
+                () => null,
+                maxWidth: 64,
+                diagnosticsTag: string.Empty,
+                dispatcher: Dispatcher.CurrentDispatcher,
+                decodeOverride: (path, ct) =>
+                {
+                    decodeOrder.Enqueue(path);
+                    if (path == "promo_0")
+                    {
+                        firstEntered.Set();
+                        releaseFirst.Wait(TimeSpan.FromSeconds(5));
+                    }
+                    return (dummyBitmap, true);
+                },
+                workerDegreeOverride: 1);
+
+            // 单工作线程：promo_0 立刻开始解码并暂停；promo_1..promo_7 按顺序留在 _queue 中，promo_7 位于队尾。
+            loader.Prioritize(cards, retainWindow: cards);
+            Assert.True(firstEntered.Wait(3000), "First decode worker did not start in time");
+
+            // 将已在队尾等待的 promo_7 再次 Prioritize，应被提升至队首（且不重复解码）。
+            loader.Prioritize([cards[7]], retainWindow: null);
+            releaseFirst.Set();
+
+            await WaitUntilAsync(() => cards.All(c => c.Image is not null), timeoutMs: 5000);
+
+            var order = decodeOrder.ToArray();
+            Assert.Equal(cards.Count, order.Length);
+            Assert.Equal("promo_0", order[0]);
+            Assert.Equal("promo_7", order[1]);
+        });
+    }
+
+    [Fact]
+    public void StartupDiagnosticsWatchdogDelayedUiCallbackDoesNotThrowAfterTimeoutOrStop()
+    {
+        // 验证看门狗超时并停止后，滞后在 UI 线程执行的 BeginInvoke 回调绝不抛出 ObjectDisposedException。
+        var logPath = Path.Combine(_root, "watchdog-race", "startup.log");
+        using var dispatcherReady = new ManualResetEventSlim(false);
+        using var uiBlocked = new ManualResetEventSlim(false);
+        using var releaseUi = new ManualResetEventSlim(false);
+        Dispatcher? uiDispatcher = null;
+        Exception? capturedUiException = null;
+
+        var uiThread = new Thread(() =>
+        {
+            uiDispatcher = Dispatcher.CurrentDispatcher;
+            uiDispatcher.UnhandledException += (_, e) =>
+            {
+                capturedUiException = e.Exception;
+                e.Handled = true;
+            };
+            dispatcherReady.Set();
+
+            // 主动阻塞 UI 线程，使看门狗发出的 Send 优先级回调积压在消息队列中，直到看门狗超时并退出后才执行。
+            uiDispatcher.BeginInvoke(() =>
+            {
+                uiBlocked.Set();
+                releaseUi.Wait(TimeSpan.FromSeconds(5));
+            });
+
+            Dispatcher.Run();
+        });
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.IsBackground = true;
+        uiThread.Start();
+
+        Assert.True(dispatcherReady.Wait(3000));
+        Assert.True(uiBlocked.Wait(3000));
+
+        try
+        {
+            StartupDiagnostics.StartUiStallWatchdog(
+                uiDispatcher!,
+                activeDuration: TimeSpan.FromMilliseconds(160),
+                stallThreshold: TimeSpan.FromMilliseconds(60),
+                pollInterval: TimeSpan.FromMilliseconds(40),
+                logPath: logPath);
+
+            // 等待看门狗记录 [UI-STALL] 并完成监测窗口退出，再显式 StopWatchdog()
+            var sw = Stopwatch.StartNew();
+            while (sw.ElapsedMilliseconds < 2000 && (!File.Exists(logPath) || !File.ReadAllText(logPath).Contains("[UI-STALL]")))
+                Thread.Sleep(25);
+
+            Thread.Sleep(200);
+            StartupDiagnostics.StopWatchdog();
+
+            // 放行 UI 线程，让滞后排队的看门狗回调真正执行，并排空消息队列后退出
+            releaseUi.Set();
+            uiDispatcher!.Invoke(() => { }, DispatcherPriority.Background);
+            uiDispatcher.BeginInvokeShutdown(DispatcherPriority.Background);
+            Assert.True(uiThread.Join(3000));
+
+            Assert.Null(capturedUiException);
+            Assert.True(File.Exists(logPath));
+            Assert.Contains("[UI-STALL]", File.ReadAllText(logPath));
+        }
+        finally
+        {
+            StartupDiagnostics.StopWatchdog();
+            releaseUi.Set();
+            if (uiThread.IsAlive)
+            {
+                try { uiDispatcher?.BeginInvokeShutdown(DispatcherPriority.Send); } catch { }
+                uiThread.Join(2000);
+            }
+        }
+    }
+
+    private static BitmapSource CreateTinyFrozenBitmap()
+    {
+        var bmp = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null, new byte[4], 4);
+        bmp.Freeze();
+        return bmp;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!predicate())
+        {
+            if (sw.ElapsedMilliseconds >= timeoutMs)
+                throw new TimeoutException($"Condition not met within {timeoutMs}ms.");
+            await Task.Delay(15);
+        }
     }
 
     private sealed class StubCard(string path)

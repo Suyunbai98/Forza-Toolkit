@@ -251,35 +251,44 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         var loader = _viewportLoader;
         if (loader is null || _disposed) return;
 
-        var viewCards = View.Cast<TuningCard>().ToList();
-        if (viewCards.Count == 0) return;
+        var lcv = View as ListCollectionView;
+        IReadOnlyList<TuningCard>? fallback = lcv is null ? View.Cast<TuningCard>().ToList() : null;
+        var count = lcv?.Count ?? fallback!.Count;
+        if (count == 0) return;
 
-        var start = Math.Clamp(firstIndex, 0, viewCards.Count - 1);
-        var end = Math.Clamp(lastIndex, start, viewCards.Count - 1);
+        TuningCard? GetAt(int index) =>
+            lcv is not null ? lcv.GetItemAt(index) as TuningCard : fallback![index];
+
+        var start = Math.Clamp(firstIndex, 0, count - 1);
+        var end = Math.Clamp(lastIndex, start, count - 1);
 
         int fetchStart;
         int fetchEnd;
-        if (viewCards.Count <= SmallLibraryEagerThreshold)
+        if (count <= SmallLibraryEagerThreshold)
         {
             fetchStart = 0;
-            fetchEnd = viewCards.Count - 1;
+            fetchEnd = count - 1;
         }
         else
         {
             fetchStart = Math.Max(0, start - 6);
-            fetchEnd = Math.Min(viewCards.Count - 1, end + 12);
+            fetchEnd = Math.Min(count - 1, end + 12);
         }
 
         var targets = new List<TuningCard>(fetchEnd - fetchStart + 2);
         if (Selected is { Thumbnail: null } selectedCard) targets.Add(selectedCard);
-        for (var i = start; i <= end; i++) targets.Add(viewCards[i]);
-        for (var i = end + 1; i <= fetchEnd; i++) targets.Add(viewCards[i]);
-        for (var i = start - 1; i >= fetchStart; i--) targets.Add(viewCards[i]);
+        for (var i = start; i <= end; i++)
+            if (GetAt(i) is { } card) targets.Add(card);
+        for (var i = end + 1; i <= fetchEnd; i++)
+            if (GetAt(i) is { } card) targets.Add(card);
+        for (var i = start - 1; i >= fetchStart; i--)
+            if (GetAt(i) is { } card) targets.Add(card);
 
         var retainStart = Math.Max(0, start - 36);
-        var retainEnd = Math.Min(viewCards.Count - 1, end + 36);
+        var retainEnd = Math.Min(count - 1, end + 36);
         var retainWindow = new List<TuningCard>(retainEnd - retainStart + 1);
-        for (var i = retainStart; i <= retainEnd; i++) retainWindow.Add(viewCards[i]);
+        for (var i = retainStart; i <= retainEnd; i++)
+            if (GetAt(i) is { } card) retainWindow.Add(card);
 
         loader.Prioritize(targets, retainWindow);
     }

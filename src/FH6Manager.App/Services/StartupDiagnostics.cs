@@ -163,17 +163,18 @@ public static class StartupDiagnostics
                     break;
 
                 var pingStart = Stopwatch.GetTimestamp();
-                using var responded = new ManualResetEventSlim(false);
+                // 使用无 Dispose 生命周期的 TaskCompletionSource，确保看门狗超时/停止后延迟执行的 UI 回调绝不抛出 ObjectDisposedException。
+                var responded = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 try
                 {
-                    dispatcher.BeginInvoke(DispatcherPriority.Send, () => responded.Set());
+                    dispatcher.BeginInvoke(DispatcherPriority.Send, () => responded.TrySetResult(true));
                 }
                 catch (Exception)
                 {
                     break;
                 }
 
-                if (!responded.Wait(threshold, ct))
+                if (!WaitForSignal(responded.Task, threshold, ct))
                 {
                     var blockedMs = (long)Stopwatch.GetElapsedTime(pingStart).TotalMilliseconds;
                     var (wsMb, threadCount) = SampleProcessHealth();
@@ -183,7 +184,7 @@ public static class StartupDiagnostics
 
                     // 继续等待恢复或总监测窗口结束，以便记录总阻塞时长。
                     var remaining = duration - Stopwatch.GetElapsedTime(watchStart);
-                    if (remaining > TimeSpan.Zero && responded.Wait(remaining, ct))
+                    if (remaining > TimeSpan.Zero && WaitForSignal(responded.Task, remaining, ct))
                     {
                         var totalMs = (long)Stopwatch.GetElapsedTime(pingStart).TotalMilliseconds;
                         TryWriteLine(
@@ -208,6 +209,12 @@ public static class StartupDiagnostics
         {
             // 看门狗本身绝不抛出未处理异常
         }
+    }
+
+    private static bool WaitForSignal(Task task, TimeSpan timeout, CancellationToken ct)
+    {
+        var ms = (int)Math.Clamp(Math.Ceiling(timeout.TotalMilliseconds), 1, int.MaxValue);
+        return task.Wait(ms, ct);
     }
 
     private static (double WorkingSetMb, int ThreadCount) SampleProcessHealth()

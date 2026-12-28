@@ -186,10 +186,13 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
     private readonly int _maxWidth;
     private readonly string _diagnosticsTag;
     private readonly Dispatcher? _dispatcher;
+    private readonly Func<string, CancellationToken, (BitmapSource? Image, bool CacheHit)>? _decodeOverride;
+    private readonly int? _workerDegreeOverride;
     private readonly CancellationTokenSource _cts = new();
 
     private readonly object _queueGate = new();
     private readonly LinkedList<TCard> _queue = new();
+    private readonly Dictionary<TCard, LinkedListNode<TCard>> _queuedNodes = new(ReferenceEqualityComparer.Instance);
     private readonly HashSet<TCard> _queuedOrInFlight = new(ReferenceEqualityComparer.Instance);
     private readonly SemaphoreSlim _workSignal = new(0);
 
@@ -217,7 +220,9 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
         Func<TCard?> getPinned,
         int maxWidth,
         string diagnosticsTag,
-        Dispatcher? dispatcher = null)
+        Dispatcher? dispatcher = null,
+        Func<string, CancellationToken, (BitmapSource? Image, bool CacheHit)>? decodeOverride = null,
+        int? workerDegreeOverride = null)
     {
         _getPath = getPath;
         _getImage = getImage;
@@ -226,6 +231,8 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
         _maxWidth = maxWidth;
         _diagnosticsTag = diagnosticsTag;
         _dispatcher = dispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.FromThread(Thread.CurrentThread);
+        _decodeOverride = decodeOverride;
+        _workerDegreeOverride = workerDegreeOverride;
     }
 
     /// <summary>在 UI 线程调用：将当前可视及缓冲卡片推至解码队列最前，并在超大库下软回收远离视口的位图。</summary>
@@ -233,14 +240,21 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
     {
         if (_disposed || targets.Count == 0) return;
 
-        var protectedSet = new HashSet<TCard>(ReferenceEqualityComparer.Instance);
-        foreach (var card in targets) protectedSet.Add(card);
+        // 仅在传入完整视口保护窗口（retainWindow != null）时重建 _lastProtectedSet；
+        // 单点优先请求（如 Selected 变更传 retainWindow: null）保留原视口保护集并仅追加目标项，且不触发误回收。
         if (retainWindow is not null)
         {
+            var protectedSet = new HashSet<TCard>(ReferenceEqualityComparer.Instance);
+            foreach (var card in targets) protectedSet.Add(card);
             foreach (var card in retainWindow) protectedSet.Add(card);
+            if (_getPinned() is { } pinned) protectedSet.Add(pinned);
+            _lastProtectedSet = protectedSet;
         }
-        if (_getPinned() is { } pinned) protectedSet.Add(pinned);
-        _lastProtectedSet = protectedSet;
+        else
+        {
+            foreach (var card in targets) _lastProtectedSet.Add(card);
+            if (_getPinned() is { } pinned) _lastProtectedSet.Add(pinned);
+        }
 
         var added = 0;
         lock (_queueGate)
@@ -253,9 +267,23 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
                 var card = targets[i];
                 if (_getImage(card) is not null) continue;
                 if (string.IsNullOrWhiteSpace(_getPath(card))) continue;
+
+                // 若卡片已在队列中等待解码，直接移动到队首插队（不额外 Release _workSignal）。
+                if (_queuedNodes.TryGetValue(card, out var queuedNode))
+                {
+                    if (!ReferenceEquals(_queue.First, queuedNode))
+                    {
+                        _queue.Remove(queuedNode);
+                        _queue.AddFirst(queuedNode);
+                    }
+                    continue;
+                }
+
+                // 若已在后台解码中，则保持跳过；否则新入队到队首。
                 if (!_queuedOrInFlight.Add(card)) continue;
 
-                _queue.AddFirst(card);
+                var node = _queue.AddFirst(card);
+                _queuedNodes[card] = node;
                 added++;
             }
 
@@ -270,14 +298,15 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
             catch (ObjectDisposedException) { /* 忽略 */ }
         }
 
-        EvictDistantOnUiThread();
+        if (retainWindow is not null)
+            EvictDistantOnUiThread();
     }
 
     private void EnsureWorkersStarted()
     {
         if (Interlocked.Exchange(ref _workersStarted, 1) != 0) return;
 
-        var degree = ThumbnailLoader.DecodeConcurrency;
+        var degree = _workerDegreeOverride is { } d ? Math.Max(1, d) : ThumbnailLoader.DecodeConcurrency;
         for (var i = 0; i < degree; i++)
             _ = Task.Run(WorkerLoopAsync, CancellationToken.None);
 
@@ -309,6 +338,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
                 {
                     card = first.Value;
                     _queue.RemoveFirst();
+                    _queuedNodes.Remove(card);
                 }
             }
 
@@ -319,7 +349,16 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
                 var path = _getPath(card);
                 if (string.IsNullOrWhiteSpace(path) || ct.IsCancellationRequested) continue;
 
-                var image = ThumbnailLoader.Load(path, out var hit, _maxWidth, cancellationToken: ct);
+                BitmapSource? image;
+                bool hit;
+                if (_decodeOverride is not null)
+                {
+                    (image, hit) = _decodeOverride(path!, ct);
+                }
+                else
+                {
+                    image = ThumbnailLoader.Load(path, out hit, _maxWidth, cancellationToken: ct);
+                }
                 if (image is not null && !ct.IsCancellationRequested)
                 {
                     if (hit) Interlocked.Increment(ref _cacheHits);
@@ -463,6 +502,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
         lock (_queueGate)
         {
             _queue.Clear();
+            _queuedNodes.Clear();
             _queuedOrInFlight.Clear();
         }
         try { _workSignal.Dispose(); } catch { /* 忽略 */ }
