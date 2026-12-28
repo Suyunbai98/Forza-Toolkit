@@ -52,6 +52,27 @@ public sealed class BurGTextureTests
         Assert.False(BurGTexture.IsBurG(new byte[] { 1, 2, 3, 4 }));
     }
 
+    [Fact]
+    public void RejectsOversizedDimensionsAtHeaderCheckWithoutAllocating()
+    {
+        // 单边超过 DefaultMaxEdge (4096)：仅携带 16 字节假块，必须在头校验阶段直接拒绝，不分配像素缓冲。
+        var overEdge = BuildBundle(5000, 64, new byte[16]);
+        Assert.False(BurGTexture.TryDecode(overEdge, out var t1, out var err1));
+        Assert.Null(t1);
+        Assert.Contains("bad size", err1, StringComparison.OrdinalIgnoreCase);
+
+        // 单边放宽到 8192，但总像素 4096 * 4097 > DefaultMaxPixels (16 MP)：同样必须在头校验阶段拒绝。
+        var overPixels = BuildBundle(4096, 4097, new byte[16]);
+        Assert.False(BurGTexture.TryDecode(
+            overPixels,
+            out var t2,
+            out var err2,
+            maxEdge: 8192,
+            maxPixels: BurGTexture.DefaultMaxPixels));
+        Assert.Null(t2);
+        Assert.Contains("bad size", err2, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>按 Grub 包 + TXCH(PC, v0) 规格拼一个单 mip、单 slice 的 BC7 纹理。</summary>
     private static byte[] BuildBundle(int width, int height, byte[] blocks)
     {

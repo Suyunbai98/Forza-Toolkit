@@ -58,9 +58,10 @@ public static class ThumbnailCache
         }
     }
 
-    public static void Store(string key, SKBitmap bitmap)
+    /// <summary>将解码后的位图原子写入磁盘缓存；成功返回缓存文件路径，禁用或失败返回 null。</summary>
+    public static string? Store(string key, SKBitmap bitmap)
     {
-        if (!Enabled) return;
+        if (!Enabled) return null;
 
         var temp = "";
         try
@@ -68,16 +69,18 @@ public static class ThumbnailCache
             var path = PathFor(key);
 
             using var data = bitmap.Encode(SKEncodedImageFormat.Png, 85);
-            if (data is null) return;
+            if (data is null) return null;
 
             // 不存在或损坏缓存重建时都允许覆盖；先写临时文件再原子替换。
             temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..6];
             using (var stream = File.Create(temp)) data.SaveTo(stream);
             File.Move(temp, path, overwrite: true);
+            return path;
         }
         catch (Exception)
         {
             // 缓存失败不影响显示
+            return null;
         }
         finally
         {

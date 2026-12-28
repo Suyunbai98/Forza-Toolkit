@@ -98,8 +98,15 @@ public partial class App : Application
         return false;
     }
 
+    private static int _handlingDispatcherCrash;
+
     protected override void OnStartup(StartupEventArgs e)
     {
+        // 最先注册全局未捕获异常监听，确保启动阶段与后台线程闪退均有日志落盘。
+        DispatcherUnhandledException += OnDispatcherUnhandledException;
+        AppDomain.CurrentDomain.UnhandledException += OnDomainUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+
         ParseArgs(e.Args);
 
         Services.SettingsStore.Load();
@@ -109,6 +116,44 @@ public partial class App : Application
             Services.ThemeManager.Apply(Services.SettingsStore.Current.Theme, persist: false);
 
         base.OnStartup(e);
+    }
+
+    private void OnDispatcherUnhandledException(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+    {
+        var logged = Services.CrashLogger.TryLog("DispatcherUnhandledException", e.Exception);
+        if (Interlocked.Exchange(ref _handlingDispatcherCrash, 1) == 0)
+        {
+            try
+            {
+                var logHint = logged
+                    ? $"\n\n详细堆栈已写入：\n{Services.CrashLogger.DefaultLogPath}"
+                    : string.Empty;
+                MessageBox.Show(
+                    $"程序遇到未预期错误：{e.Exception.Message}{logHint}",
+                    "FH6 工具箱 · 错误提示",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error);
+            }
+            catch (Exception) { /* 弹窗失败忽略 */ }
+            finally
+            {
+                Interlocked.Exchange(ref _handlingDispatcherCrash, 0);
+            }
+        }
+
+        e.Handled = true;
+    }
+
+    private static void OnDomainUnhandledException(object sender, UnhandledExceptionEventArgs e)
+    {
+        var ex = e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString() ?? "Unknown unhandled exception");
+        Services.CrashLogger.TryLog($"AppDomain.UnhandledException(Terminating={e.IsTerminating})", ex);
+    }
+
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
+        Services.CrashLogger.TryLog("TaskScheduler.UnobservedTaskException", e.Exception);
+        e.SetObserved();
     }
 
     protected override void OnExit(ExitEventArgs e)

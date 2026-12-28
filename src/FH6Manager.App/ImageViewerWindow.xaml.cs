@@ -1,4 +1,3 @@
-using System.IO;
 using System.Windows;
 using System.Windows.Input;
 using FH6Manager.App.Services;
@@ -10,6 +9,8 @@ public partial class ImageViewerWindow : Window
     private const double MinScale = 0.05;
     private const double MaxScale = 8.0;
 
+    private readonly string _imagePath;
+    private CancellationTokenSource? _loadCts;
     private Point _dragStart;
     private bool _dragging;
 
@@ -17,21 +18,53 @@ public partial class ImageViewerWindow : Window
     {
         InitializeComponent();
         Title = title;
+        _imagePath = imagePath;
 
+        Loaded += OnLoaded;
+        Closed += OnClosed;
+        KeyDown += (_, e) =>
+        {
+            if (e.Key == Key.Escape) Close();
+        };
+    }
+
+    private async void OnLoaded(object sender, RoutedEventArgs e)
+    {
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
         try
         {
-            Picture.Source = ThumbnailLoader.LoadBytes(File.ReadAllBytes(imagePath), 2400);
+            var source = await Task.Run(() =>
+                ThumbnailLoader.Load(
+                    _imagePath,
+                    maxWidth: 2400,
+                    maxEdge: ThumbnailLoader.ViewerMaxEdge,
+                    maxPixels: ThumbnailLoader.ViewerMaxPixels,
+                    useCache: false,
+                    cancellationToken: cts.Token),
+                cts.Token);
+
+            if (cts.IsCancellationRequested || source is null) return;
+
+            Picture.Source = source;
+            FitToWindow();
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时取消
         }
         catch (Exception)
         {
             // 加载失败时保持空图
         }
+    }
 
-        Loaded += (_, _) => FitToWindow();
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.Escape) Close();
-        };
+    private void OnClosed(object? sender, EventArgs e)
+    {
+        try { _loadCts?.Cancel(); } catch { /* 忽略 */ }
+        _loadCts?.Dispose();
+        _loadCts = null;
+        Picture.Source = null;
     }
 
     private void FitToWindow()

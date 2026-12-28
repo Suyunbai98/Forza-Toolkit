@@ -17,10 +17,18 @@ public static class BurGTexture
     private static ReadOnlySpan<byte> MagicTxcbReversed => "BCXT"u8;
     private static ReadOnlySpan<byte> MagicTxchReversed => "HCXT"u8;
 
+    public const int DefaultMaxEdge = 4096;
+    public const long DefaultMaxPixels = 16_777_216; // 16 MP
+
     public static bool IsBurG(ReadOnlySpan<byte> data) =>
         data.Length >= 20 && data[..4].SequenceEqual(MagiCBurG);
 
-    public static bool TryDecode(ReadOnlySpan<byte> data, out DecodedTexture? texture, out string? error)
+    public static bool TryDecode(
+        ReadOnlySpan<byte> data,
+        out DecodedTexture? texture,
+        out string? error,
+        int maxEdge = DefaultMaxEdge,
+        long maxPixels = DefaultMaxPixels)
     {
         texture = null;
         error = null;
@@ -66,8 +74,11 @@ public static class BurGTexture
             var mips = data[(int)(txch + 0x26)];
             var colorProfile = BinaryPrimitives.ReadUInt32LittleEndian(data[(int)(txch + 0x30)..]);
 
-            if (widthU == 0 || heightU == 0 || widthU > 8192 || heightU > 8192)
-                throw new FormatException($"bad size {widthU}x{heightU}");
+            var edgeLimit = (uint)Math.Clamp(maxEdge, 1, 8192);
+            var pixelLimit = Math.Max(1L, maxPixels);
+            if (widthU == 0 || heightU == 0 || widthU > edgeLimit || heightU > edgeLimit ||
+                (long)widthU * heightU > pixelLimit)
+                throw new FormatException($"bad size {widthU}x{heightU} (limit {edgeLimit}, {pixelLimit} px)");
             var width = (int)widthU;
             var height = (int)heightU;
 
