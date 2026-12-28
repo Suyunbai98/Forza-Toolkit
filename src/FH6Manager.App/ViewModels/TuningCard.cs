@@ -30,6 +30,7 @@ public sealed class TuningCard : INotifyPropertyChanged
     public string Author => string.IsNullOrWhiteSpace(Item.Author) ? "未知作者" : Item.Author!;
     public string CarSortKey => CarNameKey.StripYear(CarLabel);
     public string CarLabel => Item.CarLabel;
+    public string Brand => CarNameKey.ExtractBrand(CarLabel);
     public string CarModel => Item.CarModel ?? "-";
     public string DateText => Item.SortTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public DateTimeOffset DownloadedAt => Item.DownloadedAt ?? Item.SortTime;
@@ -44,6 +45,7 @@ public sealed class TuningCard : INotifyPropertyChanged
     public string MismatchText => Mismatch
         ? $"⚠ 目录车号 {Item.ContainerCarId} 与文件内 {Item.CarId} 不一致（以文件内为准）"
         : "车号与目录一致";
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Item.Description);
     public string Description => string.IsNullOrWhiteSpace(Item.Description) ? "—" : Item.Description!;
     public string SearchBlob => Item.SearchText;
     public string Tooltip => $"{Item.ContainerName}\n{Item.CarLabel}";

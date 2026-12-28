@@ -540,7 +540,11 @@ public sealed class HudRuntime : IDisposable
             _obsHudEpoch = obsEpoch;
             _hasFrame = false; // 新订阅/刷新/额外客户端到达：强制补发当前帧
         }
-        if (!obsActive) _obsHudShown = false;
+        if (!obsActive)
+        {
+            if (_obsHudShown && hasWindow) _hasFrame = false;
+            _obsHudShown = false;
+        }
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -565,13 +569,18 @@ public sealed class HudRuntime : IDisposable
 
         if (hasWindow && window!.Opacity <= 0) window.Opacity = Settings.Current.ClampedOpacity;
 
-        var frame = _adapter.BuildFrame(packet, hasData, stale);
+        var frame = IsPreviewMode && stale
+            ? HudPreview.CreateSampleFrame(
+                Settings.Units.Equals("mph", StringComparison.OrdinalIgnoreCase) ? "MPH" : "KM/H",
+                Settings.PowerUnit)
+            : _adapter.BuildFrame(packet, hasData, stale);
         if (_hasFrame && frame.Equals(_lastFrame)) return 0;
 
         _lastFrame = frame;
         _hasFrame = true;
         if (obsActive) _obsHudShown = true;
-        return _renderer.RenderMain(hasWindow ? window : null, frame, Preset, Settings.Current);
+        var obsScale = obsActive ? Settings.ClampedObsScale : 0.0;
+        return _renderer.RenderMain(hasWindow ? window : null, frame, Preset, Settings.Current, obsScale);
     }
 
     private double TickGForce(in TelemetryPacket packet, bool hasData, bool stale)
@@ -586,7 +595,11 @@ public sealed class HudRuntime : IDisposable
             _obsGForceEpoch = obsEpoch;
             _gHasFrame = false;
         }
-        if (!obsActive) _obsGForceShown = false;
+        if (!obsActive)
+        {
+            if (_obsGForceShown && hasWindow) _gHasFrame = false;
+            _obsGForceShown = false;
+        }
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -621,7 +634,8 @@ public sealed class HudRuntime : IDisposable
         _gLastFrame = frame;
         _gHasFrame = true;
         if (obsActive) _obsGForceShown = true;
-        return _renderer.RenderGForce(hasWindow ? window : null, frame, Settings.GForce);
+        var obsScale = obsActive ? Settings.ClampedObsScale : 0.0;
+        return _renderer.RenderGForce(hasWindow ? window : null, frame, Settings.GForce, obsScale);
     }
 
     private double TickSuspension(in TelemetryPacket packet, bool hasData, bool stale)
@@ -636,7 +650,11 @@ public sealed class HudRuntime : IDisposable
             _obsSuspensionEpoch = obsEpoch;
             _suspensionHasFrame = false;
         }
-        if (!obsActive) _obsSuspensionShown = false;
+        if (!obsActive)
+        {
+            if (_obsSuspensionShown && hasWindow) _suspensionHasFrame = false;
+            _obsSuspensionShown = false;
+        }
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -667,7 +685,8 @@ public sealed class HudRuntime : IDisposable
         _suspensionLastFrame = frame;
         _suspensionHasFrame = true;
         if (obsActive) _obsSuspensionShown = true;
-        return _renderer.RenderSuspension(hasWindow ? window : null, frame, Settings.Suspension);
+        var obsScale = obsActive ? Settings.ClampedObsScale : 0.0;
+        return _renderer.RenderSuspension(hasWindow ? window : null, frame, Settings.Suspension, obsScale);
     }
 
     private double TickTire(in TelemetryPacket packet, bool hasData, bool stale)
@@ -682,7 +701,11 @@ public sealed class HudRuntime : IDisposable
             _obsTireEpoch = obsEpoch;
             _tireHasFrame = false;
         }
-        if (!obsActive) _obsTireShown = false;
+        if (!obsActive)
+        {
+            if (_obsTireShown && hasWindow) _tireHasFrame = false;
+            _obsTireShown = false;
+        }
 
         if (!hasWindow && !obsActive) return 0;
 
@@ -713,7 +736,8 @@ public sealed class HudRuntime : IDisposable
         _tireLastFrame = frame;
         _tireHasFrame = true;
         if (obsActive) _obsTireShown = true;
-        return _renderer.RenderTire(hasWindow ? window : null, frame, Settings.Tire);
+        var obsScale = obsActive ? Settings.ClampedObsScale : 0.0;
+        return _renderer.RenderTire(hasWindow ? window : null, frame, Settings.Tire, obsScale);
     }
 
     private void SyncSurfaces()

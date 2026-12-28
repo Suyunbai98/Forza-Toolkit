@@ -1,10 +1,13 @@
+using System.IO;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Text;
+using FH6Manager.App.Hud;
 using FH6Manager.App.Hud.Obs;
+using FH6Manager.App.Services;
 using SkiaSharp;
 using Xunit;
 
@@ -33,6 +36,8 @@ public sealed class ObsStreamTests
         var html = await http.GetStringAsync($"http://127.0.0.1:{port}/hud");
         Assert.Contains("createImageBitmap", html);
         Assert.Contains("alpha: true", html);
+        Assert.Contains("imageSmoothingEnabled = true", html);
+        Assert.Contains("imageSmoothingQuality = 'high'", html);
         Assert.Contains("new WebSocket(`ws://${location.host}/ws/${ch}`)", html);
         Assert.Contains("background: transparent", html);
         var notFound = await http.GetAsync($"http://127.0.0.1:{port}/unknown");
@@ -66,8 +71,22 @@ public sealed class ObsStreamTests
         probe.Stop();
     }
 
+    private static async Task<byte[]> ReceiveBinaryMessageAsync(ClientWebSocket ws, CancellationToken token)
+    {
+        var chunk = new byte[64 * 1024];
+        using var ms = new MemoryStream();
+        while (true)
+        {
+            var result = await ws.ReceiveAsync(chunk, token);
+            Assert.Equal(WebSocketMessageType.Binary, result.MessageType);
+            ms.Write(chunk, 0, result.Count);
+            if (result.EndOfMessage)
+                return ms.ToArray();
+        }
+    }
+
     [Fact]
-    public async Task FramePusherEncodesPremultipliedBgraAsWebpAndBroadcasts()
+    public async Task FramePusherEncodesPremultipliedBgraAsLosslessPngWithExactRgbAndAlpha()
     {
         using var server = new ObsStreamServer();
         server.Start(0);
@@ -76,22 +95,32 @@ public sealed class ObsStreamTests
         await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
         await WaitUntil(() => server.HasSubscribers("hud"));
 
-        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 60, WebpQuality = 85 };
+        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 60 };
         const int width = 8;
-        const int height = 6;
+        const int height = 4;
         var bgra = new byte[width * height * 4];
-        for (var i = 0; i < width * height; i++)
+
+        static void SetPixel(byte[] buf, int w, int x, int y, byte r, byte g, byte b, byte a)
         {
-            bgra[i * 4 + 0] = 0;     // B
-            bgra[i * 4 + 1] = 0;     // G
-            bgra[i * 4 + 2] = 255;   // R
-            bgra[i * 4 + 3] = 255;   // A (opaque)
+            var off = (y * w + x) * 4;
+            buf[off + 0] = b;
+            buf[off + 1] = g;
+            buf[off + 2] = r;
+            buf[off + 3] = a;
         }
 
-        // 透明与半透明 Alpha 也必须经 WebP 保留（OBS 透明边缘关键）。
-        Array.Clear(bgra, 1 * 4, 4);                    // 像素 (1,0) 全透明
-        bgra[2 * 4 + 0] = 0; bgra[2 * 4 + 1] = 0;       // 像素 (2,0) 半透明预乘红
-        bgra[2 * 4 + 2] = 128; bgra[2 * 4 + 3] = 128;
+        // 相邻高饱和红/青/电光蓝/透明/半透明像素：无损 PNG 必须 100% 精确还原，零 YUV 4:2:0 色度串扰。
+        for (var y = 0; y < height; y++)
+        {
+            SetPixel(bgra, width, 0, y, 255, 0, 0, 255);     // 纯红
+            SetPixel(bgra, width, 1, y, 0, 255, 255, 255);   // 纯青（紧邻纯红）
+            SetPixel(bgra, width, 2, y, 0, 110, 255, 255);   // 电光蓝
+            SetPixel(bgra, width, 3, y, 255, 30, 38, 255);   // 红线红
+            SetPixel(bgra, width, 4, y, 0, 0, 0, 0);         // 全透明
+            SetPixel(bgra, width, 5, y, 128, 0, 0, 128);     // 50% 预乘红
+            SetPixel(bgra, width, 6, y, 0, 128, 128, 128);   // 50% 预乘青
+            SetPixel(bgra, width, 7, y, 255, 255, 255, 255); // 纯白
+        }
 
         var pointer = Marshal.AllocHGlobal(bgra.Length);
         try
@@ -104,27 +133,43 @@ public sealed class ObsStreamTests
             Marshal.FreeHGlobal(pointer);
         }
 
-        var receiveBuffer = new byte[128 * 1024];
-        var received = await ws.ReceiveAsync(receiveBuffer, cts.Token);
-        Assert.Equal(WebSocketMessageType.Binary, received.MessageType);
-        Assert.True(received.Count > 0);
+        var payload = await ReceiveBinaryMessageAsync(ws, cts.Token);
+        Assert.True(payload.Length > 8);
+        // PNG 魔数签名
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, payload[..8]);
 
-        using var bitmap = SKBitmap.Decode(receiveBuffer.AsSpan(0, received.Count).ToArray());
+        using var bitmap = SKBitmap.Decode(payload);
         Assert.NotNull(bitmap);
         Assert.Equal(width, bitmap.Width);
         Assert.Equal(height, bitmap.Height);
-        var pixel = bitmap.GetPixel(0, 0);
-        Assert.Equal(255, pixel.Red);
-        Assert.Equal(255, pixel.Alpha);
-        Assert.Equal(0, bitmap.GetPixel(1, 0).Alpha);
-        Assert.InRange(bitmap.GetPixel(2, 0).Alpha, 126, 130);
+
+        // 逐像素验证完全无损（0 误差）
+        Assert.Equal(new SKColor(255, 0, 0, 255), bitmap.GetPixel(0, 0));
+        Assert.Equal(new SKColor(0, 255, 255, 255), bitmap.GetPixel(1, 0));
+        Assert.Equal(new SKColor(0, 110, 255, 255), bitmap.GetPixel(2, 0));
+        Assert.Equal(new SKColor(255, 30, 38, 255), bitmap.GetPixel(3, 0));
+        Assert.Equal(0, bitmap.GetPixel(4, 0).Alpha);
+
+        var semiRed = bitmap.GetPixel(5, 0);
+        Assert.Equal(128, semiRed.Alpha);
+        Assert.Equal(255, semiRed.Red);
+        Assert.Equal(0, semiRed.Green);
+        Assert.Equal(0, semiRed.Blue);
+
+        var semiCyan = bitmap.GetPixel(6, 0);
+        Assert.Equal(128, semiCyan.Alpha);
+        Assert.Equal(0, semiCyan.Red);
+        Assert.Equal(255, semiCyan.Green);
+        Assert.Equal(255, semiCyan.Blue);
+
+        Assert.Equal(new SKColor(255, 255, 255, 255), bitmap.GetPixel(7, 0));
 
         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
         await WaitUntil(() => server.TotalConnections == 0);
     }
 
     [Fact]
-    public async Task FramePusherSubmitClearBroadcastsTransparentWebpAndDisposeIsRaceSafe()
+    public async Task FramePusherSubmitClearBroadcastsTransparentPngAndDisposeIsRaceSafe()
     {
         using var server = new ObsStreamServer();
         server.Start(0);
@@ -133,15 +178,14 @@ public sealed class ObsStreamTests
         await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
         await WaitUntil(() => server.HasSubscribers("hud"));
 
-        var pusher = new ObsFramePusher("hud", server) { TargetFps = 60, WebpQuality = 85 };
+        var pusher = new ObsFramePusher("hud", server) { TargetFps = 60 };
         pusher.SubmitClear();
 
-        var receiveBuffer = new byte[16 * 1024];
-        var received = await ws.ReceiveAsync(receiveBuffer, cts.Token);
-        Assert.Equal(WebSocketMessageType.Binary, received.MessageType);
-        Assert.True(received.Count > 0);
+        var payload = await ReceiveBinaryMessageAsync(ws, cts.Token);
+        Assert.True(payload.Length > 8);
+        Assert.Equal(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A }, payload[..8]);
 
-        using var bitmap = SKBitmap.Decode(receiveBuffer.AsSpan(0, received.Count).ToArray());
+        using var bitmap = SKBitmap.Decode(payload);
         Assert.NotNull(bitmap);
         Assert.Equal(1, bitmap.Width);
         Assert.Equal(1, bitmap.Height);
@@ -198,7 +242,7 @@ public sealed class ObsStreamTests
         await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
         await WaitUntil(() => server.HasSubscribers("hud"));
 
-        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 30, WebpQuality = 90 };
+        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 30 };
         var redPtr = AllocSolidBgra(8, 8, b: 0, g: 0, r: 255, a: 255);
         var bluePtr = AllocSolidBgra(8, 8, b: 255, g: 0, r: 0, a: 255);
         try
@@ -208,21 +252,20 @@ public sealed class ObsStreamTests
             await Task.Delay(10, cts.Token);
             pusher.TrySubmit(bluePtr, 8, 8, 32);
 
-            var buf = new byte[64 * 1024];
             SKColor lastPixel = default;
             var sawBlue = false;
             var deadline = Environment.TickCount64 + 3000;
             while (!sawBlue && Environment.TickCount64 < deadline)
             {
-                var recv = await ws.ReceiveAsync(buf, cts.Token);
-                using var bmp = SKBitmap.Decode(buf.AsSpan(0, recv.Count).ToArray());
+                var frameBytes = await ReceiveBinaryMessageAsync(ws, cts.Token);
+                using var bmp = SKBitmap.Decode(frameBytes);
                 Assert.NotNull(bmp);
                 lastPixel = bmp!.GetPixel(0, 0);
-                if (lastPixel.Blue > 200 && lastPixel.Red < 50) sawBlue = true;
+                if (lastPixel.Blue == 255 && lastPixel.Red == 0) sawBlue = true;
             }
             Assert.True(sawBlue, $"30Hz 节流下末帧蓝色静止画面被吞掉，最后像素={lastPixel}");
 
-            // 紧随发送普通帧 + SubmitClear()，最终帧必为 1x1 全透明 WebP
+            // 紧随发送普通帧 + SubmitClear()，最终帧必为 1x1 全透明 PNG
             pusher.TrySubmit(redPtr, 8, 8, 32);
             pusher.SubmitClear();
 
@@ -230,8 +273,8 @@ public sealed class ObsStreamTests
             deadline = Environment.TickCount64 + 3000;
             while (!sawClear && Environment.TickCount64 < deadline)
             {
-                var recv = await ws.ReceiveAsync(buf, cts.Token);
-                using var bmp = SKBitmap.Decode(buf.AsSpan(0, recv.Count).ToArray());
+                var frameBytes = await ReceiveBinaryMessageAsync(ws, cts.Token);
+                using var bmp = SKBitmap.Decode(frameBytes);
                 Assert.NotNull(bmp);
                 if (bmp!.Width == 1 && bmp.Height == 1 && bmp.GetPixel(0, 0).Alpha == 0)
                     sawClear = true;
@@ -289,5 +332,98 @@ public sealed class ObsStreamTests
         await ws1.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
         await ws2.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
         await WaitUntil(() => server.TotalConnections == 0);
+    }
+
+    [Fact]
+    public async Task HeadlessObsOffscreenRenderHonorsObsScaleIndependentOfDesktopScale()
+    {
+        using var server = new ObsStreamServer();
+        server.Start(0);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var ws = new ClientWebSocket();
+        await ws.ConnectAsync(new Uri($"ws://127.0.0.1:{server.Port}/ws/hud"), cts.Token);
+        await WaitUntil(() => server.HasSubscribers("hud"));
+
+        using var pusher = new ObsFramePusher("hud", server) { TargetFps = 60 };
+        using var renderer = new HudFrameRenderer();
+        renderer.SetObsPushers(pusher, null, null, null);
+
+        var preset = HudPreset.Get("aero-curve"); // 620 × 124
+        var presetSettings = new HudPresetSettings { Scale = 0.8, BackdropOpacity = 0.78 };
+        var frame = HudPreview.CreateSampleFrame();
+
+        // 桌面缩放仅 0.8 且无桌面窗口（1.0 DPI），OBS 2× 必须独立输出 1240 × 248
+        renderer.RenderMain(null, in frame, preset, presetSettings, minRenderScale: 2);
+        var png2x = await ReceiveBinaryMessageAsync(ws, cts.Token);
+        using (var bmp2x = SKBitmap.Decode(png2x))
+        {
+            Assert.NotNull(bmp2x);
+            Assert.Equal(1240, bmp2x!.Width);
+            Assert.Equal(248, bmp2x.Height);
+        }
+
+        // 切换 OBS 3× 必须立即输出 1860 × 372
+        await Task.Delay(30, cts.Token);
+        renderer.RenderMain(null, in frame, preset, presetSettings, minRenderScale: 3);
+        var png3x = await ReceiveBinaryMessageAsync(ws, cts.Token);
+        using (var bmp3x = SKBitmap.Decode(png3x))
+        {
+            Assert.NotNull(bmp3x);
+            Assert.Equal(1860, bmp3x!.Width);
+            Assert.Equal(372, bmp3x.Height);
+        }
+
+        await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "done", cts.Token);
+        await WaitUntil(() => server.TotalConnections == 0);
+    }
+
+    [Fact]
+    public void HudSettingsObsScaleDefaultsTo2AndClampsInvalidValues()
+    {
+        var defaults = new HudSettings();
+        Assert.Equal(2, defaults.ObsScale);
+        Assert.Equal(2, defaults.ClampedObsScale);
+
+        foreach (var valid in new[] { 1, 2, 3 })
+        {
+            var s = new HudSettings { ObsScale = valid };
+            Assert.Equal(valid, s.ClampedObsScale);
+        }
+
+        foreach (var invalid in new[] { -1, 0, 4, 99 })
+        {
+            var s = new HudSettings { ObsScale = invalid };
+            Assert.Equal(2, s.ClampedObsScale);
+        }
+
+        // JSON 持久化往返：保存 obsScale 且不写出 JsonIgnore 的 clampedObsScale；旧版缺失字段默认 2
+        var dir = Path.Combine(Path.GetTempPath(), "fh6obs_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var path = Path.Combine(dir, "settings.json");
+            var file = new SettingsFile(path);
+            var app = new AppSettings();
+            app.Hud.ObsScale = 3;
+            Assert.True(file.Save(app));
+
+            var raw = File.ReadAllText(path);
+            Assert.Contains("\"obsScale\": 3", raw);
+            Assert.DoesNotContain("clampedObsScale", raw, StringComparison.OrdinalIgnoreCase);
+
+            var reloaded = file.Load();
+            Assert.Equal(3, reloaded.Hud.ObsScale);
+            Assert.Equal(3, reloaded.Hud.ClampedObsScale);
+
+            // 旧版设置文件未包含 obsScale 时自动默认为 2
+            File.WriteAllText(path, "{\"theme\":\"Dark\",\"hud\":{\"obsEnabled\":true,\"obsPort\":18560,\"obsFps\":60}}");
+            var legacy = file.Load();
+            Assert.Equal(2, legacy.Hud.ObsScale);
+            Assert.Equal(2, legacy.Hud.ClampedObsScale);
+        }
+        finally
+        {
+            try { Directory.Delete(dir, recursive: true); } catch { }
+        }
     }
 }

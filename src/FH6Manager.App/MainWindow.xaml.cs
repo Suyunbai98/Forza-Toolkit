@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Interop;
+using System.Windows.Media.Animation;
 using FH6Manager.App.Hud;
 using FH6Manager.App.Services;
 using FH6Manager.App.ViewModels;
@@ -10,12 +13,32 @@ namespace FH6Manager.App;
 
 public partial class MainWindow : Window
 {
+    private const int DwmwaUseImmersiveDarkMode = 20;
+    private const int DwmwaWindowCornerPreference = 33;
+    private const int DwmwcpRound = 2;
+    private const double ExpandedSidebarWidth = 204;
+    private static readonly Duration SidebarWidthDuration = new(TimeSpan.FromMilliseconds(200));
+    private static readonly Duration SidebarFadeDuration = new(TimeSpan.FromMilliseconds(160));
+    private static readonly Thickness SidebarExpandedBorder = new(0, 0, 1, 0);
+    private static readonly CubicEase SidebarEase = CreateSidebarEase();
+
+    private static CubicEase CreateSidebarEase()
+    {
+        var ease = new CubicEase { EasingMode = EasingMode.EaseOut };
+        ease.Freeze();
+        return ease;
+    }
+
     private readonly MainViewModel _viewModel = new();
     private readonly IDialogService _dialogs = new DialogService();
     private readonly ILiveryWorkflow _livery;
     private bool _isTransferring;
     private CancellationTokenSource? _navigateCts;
     private bool _isNavigating;
+    private int _sidebarAnimGeneration;
+
+    [DllImport("dwmapi.dll", PreserveSig = true)]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int pvAttribute, int cbAttribute);
 
     public MainWindow()
     {
@@ -23,6 +46,8 @@ public partial class MainWindow : Window
         DataContext = _viewModel;
 
         _livery = new LiveryWorkflow(_dialogs);
+
+        ThemeManager.Changed += OnThemeChanged;
 
         SettingsStore.SaveFailed += message =>
         {
@@ -35,6 +60,8 @@ public partial class MainWindow : Window
             if (e.PropertyName == nameof(MainViewModel.CurrentPage)) SyncPage();
             else if (e.PropertyName == nameof(MainViewModel.SelectedProfile) && _viewModel.IsBackupPage)
                 BackupPage.SetProfile(_viewModel.SelectedProfile);
+            else if (e.PropertyName == nameof(MainViewModel.IsSidebarCollapsed))
+                UpdateSidebarVisual(animate: true);
         };
 
         Loaded += async (_, _) =>
@@ -49,6 +76,144 @@ public partial class MainWindow : Window
                 _dialogs.Error(this, ex.Message, "启动失败");
             }
         };
+    }
+
+    protected override void OnSourceInitialized(EventArgs e)
+    {
+        base.OnSourceInitialized(e);
+        TryApplyDwmChrome();
+    }
+
+    private void OnThemeChanged() => TryApplyDwmDarkMode();
+
+    private void TryApplyDwmChrome()
+    {
+        try
+        {
+            var hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            var corner = DwmwcpRound;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+            TryApplyDwmDarkMode(hwnd);
+        }
+        catch
+        {
+            // Windows 10 或不支持 DWM 圆角的系统静默降级
+        }
+    }
+
+    private void TryApplyDwmDarkMode(IntPtr hwnd = default)
+    {
+        try
+        {
+            if (hwnd == IntPtr.Zero) hwnd = new WindowInteropHelper(this).Handle;
+            if (hwnd == IntPtr.Zero) return;
+
+            var dark = ThemeManager.Current.Equals(ThemeManager.Dark, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+        }
+        catch
+        {
+            // 静默降级
+        }
+    }
+
+    private void UpdateSidebarVisual(bool animate)
+    {
+        var collapsed = _viewModel.IsSidebarCollapsed;
+        var gen = ++_sidebarAnimGeneration;
+
+        SidebarToggleButton.ToolTip = collapsed ? "展开侧边栏" : "收起侧边栏";
+        SidebarPanel.IsHitTestVisible = !collapsed;
+
+        if (!animate)
+        {
+            SidebarPanel.BeginAnimation(WidthProperty, null);
+            SidebarPanel.BeginAnimation(OpacityProperty, null);
+            CollapsedBrand.BeginAnimation(OpacityProperty, null);
+
+            SidebarPanel.Width = collapsed ? 0 : ExpandedSidebarWidth;
+            SidebarPanel.Opacity = collapsed ? 0 : 1;
+            SidebarPanel.BorderThickness = collapsed ? new Thickness(0) : SidebarExpandedBorder;
+            SidebarPanel.Visibility = collapsed ? Visibility.Collapsed : Visibility.Visible;
+
+            CollapsedBrand.Opacity = collapsed ? 1 : 0;
+            CollapsedBrand.Visibility = collapsed ? Visibility.Visible : Visibility.Collapsed;
+            return;
+        }
+
+        if (!collapsed)
+        {
+            SidebarPanel.BorderThickness = SidebarExpandedBorder;
+            SidebarPanel.Visibility = Visibility.Visible;
+        }
+
+        var currentWidth = double.IsNaN(SidebarPanel.Width) ? SidebarPanel.ActualWidth : SidebarPanel.Width;
+        var widthAnim = new DoubleAnimation
+        {
+            From = currentWidth,
+            To = collapsed ? 0 : ExpandedSidebarWidth,
+            Duration = SidebarWidthDuration,
+            EasingFunction = SidebarEase,
+        };
+        if (collapsed)
+        {
+            widthAnim.Completed += (_, _) =>
+            {
+                if (_sidebarAnimGeneration == gen && _viewModel.IsSidebarCollapsed)
+                {
+                    SidebarPanel.BorderThickness = new Thickness(0);
+                    SidebarPanel.Visibility = Visibility.Collapsed;
+                }
+            };
+        }
+        SidebarPanel.BeginAnimation(WidthProperty, widthAnim, HandoffBehavior.SnapshotAndReplace);
+
+        var opacityAnim = new DoubleAnimation
+        {
+            From = SidebarPanel.Opacity,
+            To = collapsed ? 0 : 1,
+            Duration = SidebarFadeDuration,
+            EasingFunction = SidebarEase,
+        };
+        SidebarPanel.BeginAnimation(OpacityProperty, opacityAnim, HandoffBehavior.SnapshotAndReplace);
+
+        if (collapsed)
+            CollapsedBrand.Visibility = Visibility.Visible;
+
+        var currentBrandOpacity = CollapsedBrand.Visibility == Visibility.Visible ? CollapsedBrand.Opacity : 0.0;
+        var brandAnim = new DoubleAnimation
+        {
+            From = currentBrandOpacity,
+            To = collapsed ? 1 : 0,
+            Duration = SidebarFadeDuration,
+            EasingFunction = SidebarEase,
+        };
+        if (!collapsed)
+        {
+            brandAnim.Completed += (_, _) =>
+            {
+                if (_sidebarAnimGeneration == gen && !_viewModel.IsSidebarCollapsed)
+                    CollapsedBrand.Visibility = Visibility.Collapsed;
+            };
+        }
+        CollapsedBrand.BeginAnimation(OpacityProperty, brandAnim, HandoffBehavior.SnapshotAndReplace);
+    }
+
+    private void OnToggleSidebarClick(object sender, RoutedEventArgs e) =>
+        _viewModel.IsSidebarCollapsed = !_viewModel.IsSidebarCollapsed;
+
+    private void OnClearSearchClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.SearchText = string.Empty;
+        LiverySearchBox.Focus();
+    }
+
+    private void OnClearTuningSearchClick(object sender, RoutedEventArgs e)
+    {
+        _viewModel.Tuning.SearchText = string.Empty;
+        TuningSearchBox.Focus();
     }
 
     private void SyncPage()
@@ -246,6 +411,7 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        ThemeManager.Changed -= OnThemeChanged;
         _navigateCts?.Cancel();
         _viewModel.Dispose();
         HudService.Instance.Stop();
@@ -267,7 +433,7 @@ public partial class MainWindow : Window
 
         if (MaximizeButton is null) return;
 
-        MaximizeButton.Content = maximized ? "❐" : "□";
+        MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
         MaximizeButton.ToolTip = maximized ? "还原" : "最大化";
     }
 }

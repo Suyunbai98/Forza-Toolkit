@@ -36,4 +36,16 @@ public sealed class HudPresetManagerTests
         Assert.True(manager.SetPreset("does-not-exist"));
         Assert.Equal("racing-classic", manager.Current.Id);
     }
+
+    [Fact]
+    public void AeroCurvePresetResolvesAndUsesCalibratedDefaultBackdrop()
+    {
+        var settings = new HudSettings();
+        var manager = new HudPresetManager(() => settings, () => { });
+
+        Assert.True(manager.SetPreset("aero-curve"));
+        Assert.Equal("aero-curve", manager.Current.Id);
+        Assert.Equal("流光弧影", manager.Current.Name);
+        Assert.Equal(0.78, settings.Current.BackdropOpacity, 3);
+    }
 }

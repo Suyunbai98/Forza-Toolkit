@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace FH6Manager.App.Hud;
 
 public sealed class HudSettings
@@ -22,6 +24,7 @@ public sealed class HudSettings
     public bool ObsEnabled { get; set; }
     public int ObsPort { get; set; } = 18560;
     public int ObsFps { get; set; } = 30;
+    public int ObsScale { get; set; } = 2;
 
     /// <summary>按预设 ID 保存的显示设置。</summary>
     public Dictionary<string, HudPresetSettings> Presets { get; set; } = new();
@@ -41,6 +44,9 @@ public sealed class HudSettings
     public int ClampedObsPort => Math.Clamp(ObsPort, 1024, 65535);
     public int ClampedObsFps => ObsFps == 60 ? 60 : 30;
 
+    [JsonIgnore]
+    public int ClampedObsScale => ObsScale is 1 or 2 or 3 ? ObsScale : 2;
+
     public double ClampedThrottleEma => ClampFinite(ThrottleEma, 0.0, 1.0, 0.5);
     public double ClampedRpmEma => ClampFinite(RpmEma, 0.0, 1.0, 0.65);
     public double ClampedGForceEma => ClampFinite(GForceEma, 0.0, 1.0, 0.35);
@@ -57,6 +63,8 @@ public sealed class HudSettings
         if (!Presets.TryGetValue(id, out var settings))
         {
             settings = new HudPresetSettings();
+            if (string.Equals(id, "aero-curve", StringComparison.OrdinalIgnoreCase))
+                settings.BackdropOpacity = 0.78;
             Presets[id] = settings;
         }
 

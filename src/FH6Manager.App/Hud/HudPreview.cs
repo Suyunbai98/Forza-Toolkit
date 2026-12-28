@@ -7,6 +7,26 @@ namespace FH6Manager.App.Hud;
 
 internal static class HudPreview
 {
+    public static HudFrame CreateSampleFrame(string speedUnit = "KM/H", string powerUnit = "kW")
+    {
+        var mph = string.Equals(speedUnit, "MPH", StringComparison.OrdinalIgnoreCase);
+        var normalizedUnit = mph ? "MPH" : "KM/H";
+        var speed = mph ? 170f : 273f;
+        var (powerValue, normalizedPowerUnit) = (powerUnit ?? "kW").ToUpperInvariant() switch
+        {
+            "PS" => (560f, "PS"),
+            "HP" => (552f, "HP"),
+            _ => (412f, "kW"),
+        };
+
+        return new HudFrame(
+            speed, 8650, 0.865f, "4",
+            0.82f, 0.18f, 0f, 0f,
+            powerValue, normalizedPowerUnit, 612f, 1.27f,
+            true, normalizedUnit,
+            false, false, false, false, true, true);
+    }
+
     public static BitmapSource Render(HudPreset preset, double scale = 1.0, string speedUnit = "KM/H", float backdropOpacity = 0.5f)
     {
         var design = preset.DesignSize;
@@ -19,13 +39,7 @@ internal static class HudPreview
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(width / design.Width, height / design.Height);
 
-            var frame = new HudFrame(
-                273, 8650, 0.865f, "4",
-                0.82f, 0.18f, 0f, 0f,
-                412f, "kW", 612f, 1.27f,
-                true, speedUnit,
-                false, false, false, false, true, true);
-
+            var frame = CreateSampleFrame(speedUnit);
             preset.Renderer.Render(canvas, frame, backdropOpacity);
         }
 

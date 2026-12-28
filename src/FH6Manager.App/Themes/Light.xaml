@@ -33,4 +33,11 @@
   <SolidColorBrush x:Key="BadgeBg" Color="#EEF1F6"/>
   <SolidColorBrush x:Key="SidebarActive" Color="#FEECEF"/>
   <SolidColorBrush x:Key="Scrim" Color="#40000000"/>
+  <SolidColorBrush x:Key="PosBadgeBg" Color="#C7141820"/>
+  <SolidColorBrush x:Key="PosBadgeFg" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="AppliedBadgeBg" Color="#DF980B"/>
+  <SolidColorBrush x:Key="AppliedBadgeFg" Color="#1A1A1A"/>
+  <SolidColorBrush x:Key="CloseHoverBg" Color="#C42B1C"/>
+  <SolidColorBrush x:Key="SliderTrackBg" Color="#DCE2EC"/>
+  <SolidColorBrush x:Key="SliderThumbBg" Color="#FFFFFF"/>
 </ResourceDictionary>

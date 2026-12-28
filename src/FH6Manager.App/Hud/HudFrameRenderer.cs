@@ -58,7 +58,8 @@ public sealed class HudFrameRenderer : IDisposable
     private void OnSuspensionPixels(IntPtr pixels, int width, int height, int rowBytes) =>
         _obsSuspensionPusher?.TrySubmit(pixels, width, height, rowBytes);
 
-    public double RenderMain(HudWindow? window, in HudFrame frame, HudPreset preset, HudPresetSettings settings)
+    public double RenderMain(HudWindow? window, in HudFrame frame, HudPreset preset, HudPresetSettings settings,
+        double minRenderScale = 0)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -67,13 +68,14 @@ public sealed class HudFrameRenderer : IDisposable
 
         var state = (Frame: localFrame, Preset: preset, Backdrop: backdrop);
         var writeable = _mainSurface.Render(window, design.Width, design.Height, settings.ClampedScale, in state,
-            static (canvas, s) => s.Preset.Renderer.Render(canvas, s.Frame, s.Backdrop));
+            static (canvas, s) => s.Preset.Renderer.Render(canvas, s.Frame, s.Backdrop), minRenderScale);
         window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderGForce(GForceWindow? window, in GForceFrame frame, GForceSettings settings)
+    public double RenderGForce(GForceWindow? window, in GForceFrame frame, GForceSettings settings,
+        double minRenderScale = 0)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -87,13 +89,15 @@ public sealed class HudFrameRenderer : IDisposable
         var writeable = _gForceSurface.Render(window, GForceRenderer.DesignWidth, GForceRenderer.DesignHeight,
             settings.ClampedScale, in state,
             static (canvas, s) => s.Renderer.Render(canvas, s.Frame.Lateral, s.Frame.Longitudinal,
-                s.Frame.CurrentG, s.Frame.MaxG, s.Color, s.TrailEnabled, s.TrailSeconds, s.Backdrop));
+                s.Frame.CurrentG, s.Frame.MaxG, s.Color, s.TrailEnabled, s.TrailSeconds, s.Backdrop),
+            minRenderScale);
         window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderTire(TireWindow? window, in TireFrame frame, TireSettings settings)
+    public double RenderTire(TireWindow? window, in TireFrame frame, TireSettings settings,
+        double minRenderScale = 0)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -105,13 +109,15 @@ public sealed class HudFrameRenderer : IDisposable
             static (canvas, s) => s.Renderer.Render(canvas, s.Frame.FrontLeft, s.Frame.FrontRight,
                 s.Frame.RearLeft, s.Frame.RearRight,
                 s.Frame.SlipFrontLeft, s.Frame.SlipFrontRight, s.Frame.SlipRearLeft, s.Frame.SlipRearRight,
-                s.Frame.Unit, s.Backdrop));
+                s.Frame.Unit, s.Backdrop),
+            minRenderScale);
         window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;
     }
 
-    public double RenderSuspension(SuspensionWindow? window, in SuspensionFrame frame, SuspensionSettings settings)
+    public double RenderSuspension(SuspensionWindow? window, in SuspensionFrame frame, SuspensionSettings settings,
+        double minRenderScale = 0)
     {
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         var localFrame = frame;
@@ -121,7 +127,8 @@ public sealed class HudFrameRenderer : IDisposable
         var writeable = _suspensionSurface.Render(window, SuspensionRenderer.DesignWidth, SuspensionRenderer.DesignHeight,
             settings.ClampedScale, in state,
             static (canvas, s) => s.Renderer.Render(canvas, s.Frame.FrontLeft, s.Frame.FrontRight,
-                s.Frame.RearLeft, s.Frame.RearRight, s.Backdrop));
+                s.Frame.RearLeft, s.Frame.RearRight, s.Backdrop),
+            minRenderScale);
         window?.SetFrame(writeable);
 
         return System.Diagnostics.Stopwatch.GetElapsedTime(started).TotalMilliseconds;

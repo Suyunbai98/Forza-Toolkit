@@ -79,7 +79,26 @@ public sealed class SettingsFileTests : IDisposable
         var loaded = file.Load();
 
         Assert.Equal("Dark", loaded.Theme);
+        Assert.False(loaded.CompactLiveryBadges);
         Assert.Null(file.LastError);
+    }
+
+    [Fact]
+    public void CompactLiveryBadgesRoundTripsAndSidebarStateIsNotPersisted()
+    {
+        var file = new SettingsFile(Path_);
+
+        Assert.True(file.Save(new AppSettings { Theme = "Light", CompactLiveryBadges = true }));
+        var loaded = file.Load();
+        Assert.True(loaded.CompactLiveryBadges);
+        Assert.Equal("Light", loaded.Theme);
+
+        Assert.True(file.Save(new AppSettings { Theme = "Dark", CompactLiveryBadges = false }));
+        var reloaded = file.Load();
+        Assert.False(reloaded.CompactLiveryBadges);
+
+        Assert.DoesNotContain(typeof(AppSettings).GetProperties(),
+            p => p.Name.Contains("Sidebar", StringComparison.OrdinalIgnoreCase));
     }
 
     public void Dispose()

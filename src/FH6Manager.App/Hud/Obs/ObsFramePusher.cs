@@ -5,10 +5,12 @@ namespace FH6Manager.App.Hud.Obs;
 
 /// <summary>
 /// 单频道帧推送器：渲染线程只做一次内存拷贝到 Ping-Pong 复用缓冲（无每帧 LOH 分配），
-/// 后台单线程按 TargetFps 编码 WebP 并广播最新帧；无人订阅时零拷贝零编码。
+/// 后台单线程按 TargetFps 编码极速无损 PNG（FilterFlags.None + zLibLevel=1）并广播最新帧；无人订阅时零拷贝零编码。
 /// </summary>
 internal sealed class ObsFramePusher : IDisposable
 {
+    private static readonly SKPngEncoderOptions LosslessPngOptions = new(SKPngEncoderFilterFlags.None, zLibLevel: 1);
+
     private readonly string _channel;
     private readonly ObsStreamServer _server;
     private readonly object _gate = new();
@@ -16,12 +18,13 @@ internal sealed class ObsFramePusher : IDisposable
     private readonly CancellationTokenSource _cts = new();
     private readonly Task _worker;
 
-    // 预编码 1x1 全透明 WebP，用于 HUD 隐藏时向 OBS 推送清屏帧。
-    private static readonly byte[] TransparentWebp = CreateTransparentWebp();
+    // 预编码 1x1 全透明无损 PNG，用于 HUD 隐藏时向 OBS 推送清屏帧。
+    private static readonly byte[] TransparentPng = CreateTransparentPng();
 
-    // Ping-Pong 双缓冲：避免每帧分配几百 KB 数组触发 LOH GC。
+    // Ping-Pong 双缓冲 + 编码发送复用缓冲：避免每帧分配几百 KB 数组触发 LOH GC。
     private byte[] _writeBuf = [];
     private byte[] _encodeBuf = [];
+    private byte[] _sendBuf = [];
     private int _pendingWidth;
     private int _pendingHeight;
     private int _pendingRowBytes;
@@ -30,7 +33,6 @@ internal sealed class ObsFramePusher : IDisposable
     private volatile bool _disposed;
 
     public int TargetFps { get; set; } = 30;
-    public int WebpQuality { get; set; } = 85;
 
     public ObsFramePusher(string channel, ObsStreamServer server)
     {
@@ -164,18 +166,17 @@ internal sealed class ObsFramePusher : IDisposable
                 {
                     if (sendClear)
                     {
-                        if (TransparentWebp.Length > 0)
-                            await _server.BroadcastAsync(_channel, TransparentWebp, token).ConfigureAwait(false);
+                        if (TransparentPng.Length > 0)
+                            await _server.BroadcastAsync(_channel, TransparentPng, token).ConfigureAwait(false);
                         lastFrameStartTicks = 0;
                         continue;
                     }
 
                     lastFrameStartTicks = Stopwatch.GetTimestamp();
-                    using var data = EncodeWebp(_encodeBuf, width, height, rowBytes, Math.Clamp(WebpQuality, 1, 100));
-                    if (data is null || data.Size == 0) continue;
+                    var size = EncodeLosslessPng(_encodeBuf, width, height, rowBytes);
+                    if (size <= 0) continue;
 
-                    var bytes = data.AsSpan().ToArray();
-                    await _server.BroadcastAsync(_channel, bytes, token).ConfigureAwait(false);
+                    await _server.BroadcastAsync(_channel, _sendBuf.AsMemory(0, size), token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException)
                 {
@@ -189,26 +190,41 @@ internal sealed class ObsFramePusher : IDisposable
         }
     }
 
-    private static unsafe SKData? EncodeWebp(byte[] bgra, int width, int height, int rowBytes, int quality)
+    private unsafe int EncodeLosslessPng(byte[] bgra, int width, int height, int rowBytes)
     {
         var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
         fixed (byte* ptr = bgra)
         {
             using var pixmap = new SKPixmap(info, (IntPtr)ptr, rowBytes);
-            using var image = SKImage.FromPixels(pixmap);
-            return image?.Encode(SKEncodedImageFormat.Webp, quality);
+            using var wstream = new SKDynamicMemoryWStream();
+            if (!pixmap.Encode(wstream, LosslessPngOptions))
+                return 0;
+
+            var size = wstream.BytesWritten;
+            if (size <= 0)
+                return 0;
+
+            if (_sendBuf.Length < size)
+                _sendBuf = new byte[size];
+
+            using var data = wstream.DetachAsData();
+            data.AsSpan().CopyTo(_sendBuf);
+            return size;
         }
     }
 
-    private static byte[] CreateTransparentWebp()
+    private static byte[] CreateTransparentPng()
     {
         var info = new SKImageInfo(1, 1, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var surface = SKSurface.Create(info);
         if (surface is null) return [];
         surface.Canvas.Clear(SKColors.Transparent);
-        using var image = surface.Snapshot();
-        using var data = image.Encode(SKEncodedImageFormat.Webp, 85);
-        return data?.ToArray() ?? [];
+        using var pixmap = surface.PeekPixels();
+        if (pixmap is null) return [];
+        using var wstream = new SKDynamicMemoryWStream();
+        if (!pixmap.Encode(wstream, LosslessPngOptions)) return [];
+        using var data = wstream.DetachAsData();
+        return data.ToArray();
     }
 
     public void Dispose()

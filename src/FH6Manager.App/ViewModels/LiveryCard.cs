@@ -33,6 +33,7 @@ public sealed class LiveryCard : INotifyPropertyChanged
     public string Author => string.IsNullOrWhiteSpace(Item.Author) ? "未知作者" : Item.Author!;
     public string CarSortKey => CarNameKey.StripYear(CarLabel);
     public string CarLabel => Item.CarLabel;
+    public string Brand => CarNameKey.ExtractBrand(CarLabel);
     public string CarModel => Item.CarModel ?? "-";
     public string DateText => Item.SortTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
     public DateTimeOffset DownloadedAt => Item.DownloadedAt ?? Item.SortTime;
@@ -42,6 +43,7 @@ public sealed class LiveryCard : INotifyPropertyChanged
         ? $"{Item.PayloadBytes / 1024.0 / 1024.0:0.00} MB"
         : $"{Item.PayloadBytes / 1024.0:0.0} KB";
 
+    public bool HasDescription => !string.IsNullOrWhiteSpace(Item.Description);
     public string Description => string.IsNullOrWhiteSpace(Item.Description) ? "—" : Item.Description!;
     public string ContainerName => Item.ContainerName;
     public string DirectoryPath => Item.DirectoryPath;

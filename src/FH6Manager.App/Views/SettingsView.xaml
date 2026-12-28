@@ -9,18 +9,34 @@
       <TextBlock Text="外观" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="SemiBold"/>
       <Border Background="{DynamicResource Card}" BorderBrush="{DynamicResource CardBorder}" BorderThickness="1"
               CornerRadius="12" Padding="18" Margin="0,10,0,0">
-        <Grid>
-          <Grid.ColumnDefinitions>
-            <ColumnDefinition Width="140"/>
-            <ColumnDefinition Width="*"/>
-          </Grid.ColumnDefinitions>
-          <TextBlock Text="主题" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
-          <ComboBox x:Name="ThemeBox" Grid.Column="1" Width="180" HorizontalAlignment="Left"
-                    Style="{StaticResource DarkCombo}" SelectionChanged="OnThemeChanged">
-            <ComboBoxItem Content="深色" Tag="Dark"/>
-            <ComboBoxItem Content="浅色" Tag="Light"/>
-          </ComboBox>
-        </Grid>
+        <StackPanel>
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="主题" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="ThemeBox" Grid.Column="1" Width="180" HorizontalAlignment="Left"
+                      Style="{StaticResource DarkCombo}" SelectionChanged="OnThemeChanged">
+              <ComboBoxItem Content="深色" Tag="Dark"/>
+              <ComboBoxItem Content="浅色" Tag="Light"/>
+            </ComboBox>
+          </Grid>
+
+          <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14"/>
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="涂装角标" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <CheckBox x:Name="CompactBadgesBox" Grid.Column="1"
+                      Content="简洁显示（隐藏左上「已喷涂」，直接给右上行列底板上色）"
+                      Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"
+                      Checked="OnCompactBadgesChanged" Unchecked="OnCompactBadgesChanged"/>
+          </Grid>
+        </StackPanel>
       </Border>
 
       <!-- 软件功能 -->

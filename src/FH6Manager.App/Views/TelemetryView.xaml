@@ -92,9 +92,9 @@
               <StackPanel>
                 <TextBlock Text="竞速经典" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
                 <TextBlock Text="Racing Strip · 速度 · 挡位 · 转速 · 踏板" Foreground="{DynamicResource TextMuted}"
-                           FontSize="11" Margin="0,3,0,0"/>
+                           FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <Border x:Name="PresetClassicBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
+              <Border x:Name="PresetClassicBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
                       Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
                 <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
               </Border>
@@ -113,9 +113,9 @@
               <StackPanel>
                 <TextBlock Text="详实信息" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
                 <TextBlock Text="功率 · 扭矩 · 增压 · 踏板" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                           Margin="0,3,0,0"/>
+                           Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <Border x:Name="PresetDetailedBadge" HorizontalAlignment="Right" VerticalAlignment="Center"
+              <Border x:Name="PresetDetailedBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
                       Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
                 <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
               </Border>
@@ -134,9 +134,31 @@
               <StackPanel>
                 <TextBlock Text="现代F1" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
                 <TextBlock Text="圆形仪表 · 速度 · 转速 · 挡位 · 踏板" Foreground="{DynamicResource TextMuted}"
-                           FontSize="11" Margin="0,3,0,0"/>
+                           FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
               </StackPanel>
-              <Border x:Name="PresetF1Badge" HorizontalAlignment="Right" VerticalAlignment="Center"
+              <Border x:Name="PresetF1Badge" HorizontalAlignment="Right" VerticalAlignment="Top"
+                      Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
+                <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
+              </Border>
+            </Grid>
+          </StackPanel>
+        </Border>
+
+        <Border x:Name="PresetAeroCurveCard" Width="242" Background="{DynamicResource Card}"
+                BorderBrush="{DynamicResource CardBorder}" BorderThickness="1" CornerRadius="12" Padding="12"
+                Margin="0,0,8,16" Cursor="Hand" MouseLeftButtonUp="OnPresetAeroCurveClick"
+                ToolTip="超透弧翼 · 速度 · 挡位 · 38 格自适应转速">
+          <StackPanel>
+            <Border Background="{DynamicResource InputBg}" CornerRadius="8" Padding="8" ClipToBounds="True" Height="180" Visibility="Collapsed">
+              <Image x:Name="PresetAeroCurveImage" Stretch="Uniform"/>
+            </Border>
+            <Grid Margin="0,10,0,0">
+              <StackPanel>
+                <TextBlock Text="流光弧影" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"/>
+                <TextBlock Text="超透弧翼 · 速度 · 挡位 · 38 格自适应转速" Foreground="{DynamicResource TextMuted}"
+                           FontSize="11" Margin="0,3,0,0" TextTrimming="CharacterEllipsis"/>
+              </StackPanel>
+              <Border x:Name="PresetAeroCurveBadge" HorizontalAlignment="Right" VerticalAlignment="Top"
                       Background="{DynamicResource SidebarActive}" CornerRadius="10" Padding="8,2" Visibility="Collapsed">
                 <TextBlock Text="当前" Foreground="{DynamicResource Accent}" FontSize="11"/>
               </Border>
@@ -442,6 +464,14 @@
               <ComboBoxItem Content="30 FPS"/>
               <ComboBoxItem Content="60 FPS"/>
             </ComboBox>
+            <TextBlock Text="清晰度" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"
+                       Margin="16,0,6,0"/>
+            <ComboBox x:Name="ObsScaleBox" Style="{StaticResource DarkCombo}" Width="108" Height="30"
+                      SelectionChanged="OnObsSettingsChanged">
+              <ComboBoxItem Content="1× (标准)"/>
+              <ComboBoxItem Content="2× (超清)"/>
+              <ComboBoxItem Content="3× (4K)"/>
+            </ComboBox>
             <TextBlock x:Name="ObsStatusText" Foreground="{DynamicResource TextSecondary}" FontSize="12"
                        VerticalAlignment="Center" Margin="16,0,0,0"/>
           </StackPanel>
@@ -492,7 +522,7 @@
             <Button Grid.Row="3" Grid.Column="3" Content="复制链接" Tag="suspension" Padding="10,4" Click="OnCopyObsLinkClick"/>
           </Grid>
 
-          <TextBlock Text="OBS 推荐宽高 = 设计尺寸 × 缩放；浏览器源尺寸请按推荐值设置（或等比缩放）。"
+          <TextBlock Text="OBS 推荐宽高 = 设计尺寸 × max(桌面缩放, OBS 清晰度)；推流采用无损 PNG，浏览器源尺寸请按推荐值设置（或等比缩放）。"
                      Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,8,0,0" TextWrapping="Wrap"/>
         </StackPanel>
       </Border>

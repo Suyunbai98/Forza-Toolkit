@@ -80,6 +80,7 @@ public partial class TelemetryView : UserControl
             ObsEnabledBox.IsChecked = s.ObsEnabled;
             ObsPortBox.Text = s.ClampedObsPort.ToString();
             ObsFpsBox.SelectedIndex = s.ClampedObsFps == 60 ? 1 : 0;
+            ObsScaleBox.SelectedIndex = s.ClampedObsScale - 1;
         }
         finally
         {
@@ -94,21 +95,24 @@ public partial class TelemetryView : UserControl
     {
         if (ObsHudUrlText is null) return;
 
-        var port = HudService.Instance.Settings.ClampedObsPort;
+        var service = HudService.Instance;
+        var settings = service.Settings;
+        var port = settings.ClampedObsPort;
         var baseUrl = $"http://127.0.0.1:{port}";
         ObsHudUrlText.Text = baseUrl + "/hud";
         ObsGForceUrlText.Text = baseUrl + "/gforce";
         ObsTireUrlText.Text = baseUrl + "/tire";
         ObsSuspensionUrlText.Text = baseUrl + "/suspension";
 
-        var service = HudService.Instance;
-        var settings = service.Settings;
+        var obsScale = settings.ClampedObsScale;
         SetObsSize(ObsHudSizeText, service.Preset.DesignSize.Width, service.Preset.DesignSize.Height,
-            settings.Current.ClampedScale);
-        SetObsSize(ObsGForceSizeText, GForceRenderer.DesignWidth, GForceRenderer.DesignHeight, settings.GForce.ClampedScale);
-        SetObsSize(ObsTireSizeText, TireInfoRenderer.DesignWidth, TireInfoRenderer.DesignHeight, settings.Tire.ClampedScale);
+            Math.Max(settings.Current.ClampedScale, obsScale));
+        SetObsSize(ObsGForceSizeText, GForceRenderer.DesignWidth, GForceRenderer.DesignHeight,
+            Math.Max(settings.GForce.ClampedScale, obsScale));
+        SetObsSize(ObsTireSizeText, TireInfoRenderer.DesignWidth, TireInfoRenderer.DesignHeight,
+            Math.Max(settings.Tire.ClampedScale, obsScale));
         SetObsSize(ObsSuspensionSizeText, SuspensionRenderer.DesignWidth, SuspensionRenderer.DesignHeight,
-            settings.Suspension.ClampedScale);
+            Math.Max(settings.Suspension.ClampedScale, obsScale));
     }
 
     private static void SetObsSize(TextBlock target, float width, float height, double scale) =>
@@ -149,7 +153,7 @@ public partial class TelemetryView : UserControl
 
     private void OnObsSettingsChanged(object sender, RoutedEventArgs e)
     {
-        if (_obsLoading || ObsPortBox is null || ObsFpsBox is null) return;
+        if (_obsLoading || ObsPortBox is null || ObsFpsBox is null || ObsScaleBox is null) return;
 
         if (!int.TryParse(ObsPortBox.Text.Trim(), out var port) || port is < 1024 or > 65535)
         {
@@ -161,6 +165,7 @@ public partial class TelemetryView : UserControl
         var settings = HudService.Instance.Settings;
         settings.ObsPort = port;
         settings.ObsFps = ObsFpsBox.SelectedIndex == 1 ? 60 : 30;
+        settings.ObsScale = ObsScaleBox.SelectedIndex switch { 0 => 1, 2 => 3, _ => 2 };
         SettingsStore.Save();
         HudService.Instance.ApplyObsSettings();
 
@@ -405,6 +410,7 @@ public partial class TelemetryView : UserControl
         SuspensionScaleText.Text = $"{settings.ClampedScale * 100:0}%";
         SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
+        UpdateObsUrls();
         if (SuspensionPreviewImage is { IsVisible: true })
             SuspensionPreviewImage.Source = RenderSuspensionPreview(settings);
     }
@@ -487,6 +493,7 @@ public partial class TelemetryView : UserControl
         TireScaleText.Text = $"{settings.ClampedScale * 100:0}%";
         SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
+        UpdateObsUrls();
         if (TirePreviewImage is { IsVisible: true })
             TirePreviewImage.Source = RenderTirePreview(settings);
     }
@@ -640,6 +647,7 @@ public partial class TelemetryView : UserControl
         GForceScaleText.Text = $"{settings.ClampedScale * 100:0}%";
         SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
+        UpdateObsUrls();
         if (GForcePreviewImage is { IsVisible: true })
             GForcePreviewImage.Source = RenderGForcePreview(settings);
     }
@@ -694,6 +702,7 @@ public partial class TelemetryView : UserControl
 
         Mark(PresetDetailedCard, PresetDetailedBadge, currentId == "detailed-info");
         Mark(PresetF1Card, PresetF1Badge, currentId == "f1-classic");
+        Mark(PresetAeroCurveCard, PresetAeroCurveBadge, currentId == "aero-curve");
     }
 
     private void OnPresetClassicClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
@@ -713,6 +722,13 @@ public partial class TelemetryView : UserControl
     private void OnPresetF1Click(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
         HudService.Instance.SetPreset("f1-classic");
+        RefreshAll();
+        UpdateStatus();
+    }
+
+    private void OnPresetAeroCurveClick(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        HudService.Instance.SetPreset("aero-curve");
         RefreshAll();
         UpdateStatus();
     }
@@ -764,6 +780,7 @@ public partial class TelemetryView : UserControl
         SettingsStore.SaveDebounced();
         HudService.Instance.ApplySettings();
         RefreshPreviews();
+        UpdateObsUrls();
     }
 
     private void OnBackdropChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

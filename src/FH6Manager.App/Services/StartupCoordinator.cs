@@ -31,7 +31,7 @@ public sealed class StartupCoordinator
     {
         if (!string.IsNullOrWhiteSpace(App.PresetOverride))
         {
-            SettingsStore.Current.Hud.PresetId = App.PresetOverride!;
+            SettingsStore.Current.Hud.PresetId = ResolvePresetOverride(App.PresetOverride!);
             SettingsStore.Save();
         }
 
@@ -199,6 +199,19 @@ public sealed class StartupCoordinator
         ScreenshotService.Capture(_shell, path);
         Console.WriteLine($"screenshot: {Path.GetFullPath(path)}");
         Application.Current.Shutdown();
+    }
+
+    internal static string ResolvePresetOverride(string raw)
+    {
+        var trimmed = raw.Trim();
+        return trimmed.ToLowerInvariant() switch
+        {
+            "1" or "竞速经典" => "racing-classic",
+            "2" or "详实信息" => "detailed-info",
+            "3" or "现代f1" => "f1-classic",
+            "4" or "流光弧影" or "aero-curve" => "aero-curve",
+            _ => trimmed,
+        };
     }
 
     private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject

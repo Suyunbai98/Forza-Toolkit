@@ -35,6 +35,8 @@ public sealed class ObsStreamServer : IDisposable
 const ch = location.pathname.replace(/^\//, '') || 'hud';
 const canvas = document.getElementById('c');
 const ctx = canvas.getContext('2d', { alpha: true });
+ctx.imageSmoothingEnabled = true;
+ctx.imageSmoothingQuality = 'high';
 let busy = false;
 let latestBlob = null;
 function connect() {
@@ -52,6 +54,8 @@ function connect() {
         if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
           canvas.width = bmp.width;
           canvas.height = bmp.height;
+          ctx.imageSmoothingEnabled = true;
+          ctx.imageSmoothingQuality = 'high';
         }
         ctx.clearRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(bmp, 0, 0);
@@ -218,15 +222,15 @@ connect();
 
     public void Dispose() => Stop();
 
-    /// <summary>向指定频道的在线客户端并发广播一帧 WebP；单连接串行写锁保证线程安全，超时/失败客户端自动剔除。</summary>
-    public async Task BroadcastAsync(string channel, ReadOnlyMemory<byte> webpBytes, CancellationToken cancellationToken = default)
+    /// <summary>向指定频道的在线客户端并发广播一帧无损图像；单连接串行写锁保证线程安全，超时/失败客户端自动剔除。</summary>
+    public async Task BroadcastAsync(string channel, ReadOnlyMemory<byte> frameBytes, CancellationToken cancellationToken = default)
     {
-        if (!_channels.TryGetValue(channel, out var state) || state.Clients.IsEmpty || webpBytes.IsEmpty)
+        if (!_channels.TryGetValue(channel, out var state) || state.Clients.IsEmpty || frameBytes.IsEmpty)
             return;
 
         var tasks = new List<Task>(state.Clients.Count);
         foreach (var pair in state.Clients)
-            tasks.Add(SendOneAsync(state.Clients, pair.Key, pair.Value, webpBytes, cancellationToken));
+            tasks.Add(SendOneAsync(state.Clients, pair.Key, pair.Value, frameBytes, cancellationToken));
 
         try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { /* 单客户端失败已在内部处理 */ }
     }

@@ -32,6 +32,14 @@ public sealed class RendererCacheTests
         detailed.Render(c2, Frame(), 0.5f);
         detailed.Render(c2, Frame(), 0.1f);
         Assert.True(b2.GetPixel(290, 105).Alpha > 0);
+
+        using var aero = new AeroCurveRenderer();
+        using var b3 = new SKBitmap(new SKImageInfo(620, 124, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var c3 = new SKCanvas(b3);
+        aero.Render(c3, Frame(), 0.78f);
+        aero.Render(c3, Frame(), 0.78f);   // 命中静态缓存
+        aero.Render(c3, Frame(), 0.2f);    // 透明度变化 → 重建
+        Assert.True(b3.GetPixel(280, 65).Alpha > 0);
     }
 
     [Fact]

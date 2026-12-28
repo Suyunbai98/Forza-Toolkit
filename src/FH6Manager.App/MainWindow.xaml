@@ -4,25 +4,27 @@
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="FH6 工具箱 V1.0.8" Width="1320" Height="860"
+        Title="FH6 工具箱 V1.0.9" Width="1320" Height="860"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
         StateChanged="OnWindowStateChanged">
 
   <shell:WindowChrome.WindowChrome>
-    <shell:WindowChrome CaptionHeight="34" ResizeBorderThickness="6" GlassFrameThickness="0"
+    <shell:WindowChrome CaptionHeight="30" ResizeBorderThickness="6" GlassFrameThickness="0"
                         UseAeroCaptionButtons="False" CornerRadius="0"/>
   </shell:WindowChrome.WindowChrome>
 
   <Window.Resources>
     <Style x:Key="TitleBarButton" TargetType="Button">
       <Setter Property="Width" Value="46"/>
-      <Setter Property="Height" Value="34"/>
+      <Setter Property="Height" Value="30"/>
       <Setter Property="Background" Value="Transparent"/>
       <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
       <Setter Property="BorderThickness" Value="0"/>
       <Setter Property="Focusable" Value="False"/>
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="10"/>
       <Setter Property="Template">
         <Setter.Value>
           <ControlTemplate TargetType="Button">
@@ -35,42 +37,93 @@
       <Style.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
           <Setter Property="Background" Value="{DynamicResource InputBg}"/>
+          <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         </Trigger>
       </Style.Triggers>
+    </Style>
+    <Style x:Key="TitleBarToggleButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
+      <Setter Property="Width" Value="38"/>
+      <Setter Property="FontSize" Value="12"/>
+      <Setter Property="Cursor" Value="Hand"/>
     </Style>
     <Style x:Key="TitleBarCloseButton" TargetType="Button" BasedOn="{StaticResource TitleBarButton}">
       <Style.Triggers>
         <Trigger Property="IsMouseOver" Value="True">
-          <Setter Property="Background" Value="#C42B1C"/>
-          <Setter Property="Foreground" Value="White"/>
+          <Setter Property="Background" Value="{DynamicResource CloseHoverBg}"/>
+          <Setter Property="Foreground" Value="{DynamicResource AccentText}"/>
         </Trigger>
       </Style.Triggers>
+    </Style>
+    <Style x:Key="SearchClearButton" TargetType="Button">
+      <Setter Property="Width" Value="22"/>
+      <Setter Property="Height" Value="22"/>
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Focusable" Value="False"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="FontFamily" Value="Segoe MDL2 Assets"/>
+      <Setter Property="FontSize" Value="9"/>
+      <Setter Property="Content" Value="&#xE711;"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="B" Background="{TemplateBinding Background}" CornerRadius="5">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="B" Property="Background" Value="{DynamicResource BadgeBg}"/>
+                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="B" Property="Opacity" Value="0.75"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
     </Style>
   </Window.Resources>
 
   <DockPanel x:Name="ShellRoot" Background="{DynamicResource Bg}">
-    <Grid DockPanel.Dock="Top" Height="34" Background="{DynamicResource Panel}">
+    <Grid DockPanel.Dock="Top" Height="30" Background="{DynamicResource Panel}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="Auto"/>
       </Grid.ColumnDefinitions>
 
-      <StackPanel Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False">
-        <Border Width="4" Height="16" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,8,0"/>
-        <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextPrimary}" FontSize="12"
-                   FontWeight="SemiBold" VerticalAlignment="Center"/>
-        <TextBlock Text="V1.0.8" Foreground="{DynamicResource TextSubtle}" FontSize="10"
-                   Margin="8,1,0,0" VerticalAlignment="Center"/>
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+        <Button x:Name="SidebarToggleButton" Style="{StaticResource TitleBarToggleButton}"
+                ToolTip="收起侧边栏"
+                shell:WindowChrome.IsHitTestVisibleInChrome="True"
+                Click="OnToggleSidebarClick">
+          <Canvas Width="14" Height="14" SnapsToDevicePixels="False">
+            <Rectangle Canvas.Left="0.8" Canvas.Top="1.8" Width="12.4" Height="10.4"
+                       RadiusX="2.2" RadiusY="2.2" Fill="Transparent"
+                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                       StrokeThickness="1.35"/>
+            <Line X1="4.8" Y1="2.2" X2="4.8" Y2="11.8"
+                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                  StrokeThickness="1.35"/>
+          </Canvas>
+        </Button>
+        <StackPanel x:Name="CollapsedBrand" Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center"
+                    IsHitTestVisible="False" Opacity="0" Visibility="Collapsed">
+          <Border Width="3" Height="13" CornerRadius="1.5" Background="{DynamicResource Accent}" Margin="0,0,7,0"/>
+          <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextSecondary}" FontSize="11"
+                     FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </StackPanel>
       </StackPanel>
 
       <StackPanel Grid.Column="1" Orientation="Horizontal">
-        <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Content="−"
+        <Button x:Name="MinimizeButton" Style="{StaticResource TitleBarButton}" Content="&#xE921;"
                 ToolTip="最小化" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                 Click="OnMinimizeClick"/>
-        <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}" Content="□"
+        <Button x:Name="MaximizeButton" Style="{StaticResource TitleBarButton}" Content="&#xE922;"
                 ToolTip="最大化" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                 Click="OnMaximizeClick"/>
-        <Button x:Name="CloseButton" Style="{StaticResource TitleBarCloseButton}" Content="✕"
+        <Button x:Name="CloseButton" Style="{StaticResource TitleBarCloseButton}" Content="&#xE8BB;"
                 ToolTip="关闭" shell:WindowChrome.IsHitTestVisibleInChrome="True"
                 Click="OnCloseClick"/>
       </StackPanel>
@@ -78,19 +131,22 @@
 
   <Grid x:Name="Root" Background="{DynamicResource Bg}">
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width="210"/>
+      <ColumnDefinition x:Name="SidebarColumn" Width="Auto"/>
       <ColumnDefinition Width="*"/>
     </Grid.ColumnDefinitions>
     <Grid.RowDefinitions>
-      <RowDefinition Height="78"/>
+      <RowDefinition Height="60"/>
       <RowDefinition Height="*"/>
-      <RowDefinition Height="34"/>
+      <RowDefinition Height="32"/>
     </Grid.RowDefinitions>
 
     <!-- 左侧栏 -->
-    <Border Grid.Column="0" Grid.RowSpan="3" Background="{DynamicResource Panel}"
+    <Border x:Name="SidebarPanel" Grid.Column="0" Grid.RowSpan="3" Width="204"
+            ClipToBounds="True" HorizontalAlignment="Left"
+            Background="{DynamicResource Panel}"
             BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,1,0">
-      <Grid Margin="14,20,14,16">
+      <Border Width="203" HorizontalAlignment="Left" Padding="14">
+        <Grid>
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
@@ -98,25 +154,26 @@
         </Grid.RowDefinitions>
 
         <StackPanel Orientation="Horizontal" Margin="6,0,0,0">
-          <Border Width="4" Height="32" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,10,0"/>
+          <Border Width="4" Height="28" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,10,0"/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
                        FontFamily="Segoe UI"/>
             <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
-              <TextBlock x:Name="VersionBadge" Text="V1.0.8" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock x:Name="VersionBadge" Text="V1.0.9" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>
         </StackPanel>
 
         <ListBox Grid.Row="1" ItemsSource="{Binding NavItems}" SelectedItem="{Binding SelectedNav}"
-                 Background="Transparent" BorderThickness="0" Margin="0,22,0,0"
+                 Background="Transparent" BorderThickness="0" Margin="0,16,0,0"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
               <Setter Property="Margin" Value="0,2"/>
               <Setter Property="Cursor" Value="Hand"/>
               <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+              <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
@@ -140,9 +197,32 @@
             <DataTemplate>
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
-                           Foreground="{DynamicResource TextSubtle}" VerticalAlignment="Center" Width="22"/>
-                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14"
-                           Margin="8,0,0,0" VerticalAlignment="Center"/>
+                           VerticalAlignment="Center" Width="22">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Foreground" Value="{DynamicResource TextSubtle}"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                          <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+                <TextBlock Text="{Binding Title}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                      <Setter Property="FontWeight" Value="Normal"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                          <Setter Property="Foreground" Value="{DynamicResource TextStrong}"/>
+                          <Setter Property="FontWeight" Value="SemiBold"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
               </StackPanel>
             </DataTemplate>
           </ListBox.ItemTemplate>
@@ -151,61 +231,70 @@
         <StackPanel Grid.Row="2" Margin="6,0,0,0">
           <TextBlock Text="本地存档工具 · 只读为主" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
         </StackPanel>
-      </Grid>
+        </Grid>
+      </Border>
     </Border>
 
     <!-- 顶栏 -->
     <Border Grid.Row="0" Grid.Column="1" Background="{DynamicResource Panel}"
             BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,0,1">
-      <Grid Margin="24,0">
+      <Grid Margin="20,0">
         <Grid.ColumnDefinitions>
           <ColumnDefinition Width="*"/>
           <ColumnDefinition Width="Auto"/>
         </Grid.ColumnDefinitions>
 
         <StackPanel Grid.Column="0" VerticalAlignment="Center">
-          <TextBlock Text="{Binding PageTitle}" Foreground="{DynamicResource TextStrong}" FontSize="18" FontWeight="SemiBold"/>
-          <TextBlock Text="{Binding PageSubtitle}" Foreground="{DynamicResource TextMuted}" FontSize="10" Margin="0,2,0,0"/>
+          <TextBlock Text="{Binding PageTitle}" Foreground="{DynamicResource TextStrong}" FontSize="17" FontWeight="SemiBold"/>
+          <TextBlock Text="{Binding PageSubtitle}" Foreground="{DynamicResource TextMuted}" FontSize="10" Margin="0,1,0,0"/>
         </StackPanel>
 
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-          <Button Content="导入" Click="OnImportClick" Width="62" Height="36" Margin="0,0,8,0"
+          <Button Content="导入" Click="OnImportClick" Width="62" Height="34" Margin="0,0,8,0"
                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"
                   Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
-          <Button Content="批量导出" Click="OnBatchExportClick" Width="82" Height="36" Margin="0,0,12,0"
+          <Button Content="批量导出" Click="OnBatchExportClick" Width="82" Height="34" Margin="0,0,10,0"
                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
           <ComboBox x:Name="ProfileBox" ItemsSource="{Binding Profiles}" SelectedItem="{Binding SelectedProfile}"
-                    Style="{StaticResource DarkCombo}" Width="268" Margin="0,0,10,0">
+                    Style="{StaticResource DarkCombo}" Width="268" Height="34" Margin="0,0,8,0">
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding DisplayName}" FontSize="12" TextTrimming="CharacterEllipsis"/>
               </DataTemplate>
             </ComboBox.ItemTemplate>
           </ComboBox>
-          <Button Content="刷新" Click="OnRefreshClick" Width="62" Height="36"/>
+          <Button Content="刷新" Click="OnRefreshClick" Width="62" Height="34"/>
         </StackPanel>
       </Grid>
     </Border>
 
-    <!-- 主体 -->
+    <!-- 主体：涂装库 -->
     <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="350"/>
+        <ColumnDefinition Width="344"/>
       </Grid.ColumnDefinitions>
 
       <Grid Grid.Column="0">
         <Grid.RowDefinitions>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="Auto"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="20,16,20,4">
-          <Border Background="{DynamicResource InputBg}" CornerRadius="8" Height="34" Width="170">
+        <Grid Grid.Row="0" Margin="20,12,20,6">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <Border Grid.Column="0" Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource ButtonBorder}"
+                  BorderThickness="1" CornerRadius="8" Height="32" Width="160">
             <Grid>
               <TextBlock Text="搜索标题 / 作者 / 车型" Foreground="{DynamicResource TextPlaceholder}" FontSize="12"
-                         Margin="12,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                         Margin="10,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False">
                 <TextBlock.Style>
                   <Style TargetType="TextBlock">
                     <Setter Property="Visibility" Value="Collapsed"/>
@@ -217,14 +306,18 @@
                   </Style>
                 </TextBlock.Style>
               </TextBlock>
-              <TextBox Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
-                       Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
-                       CaretBrush="{DynamicResource TextPrimary}" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
+              <TextBox x:Name="LiverySearchBox" Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
+                       Background="Transparent" BorderThickness="0" MinHeight="0" Height="30"
+                       Foreground="{DynamicResource TextPrimary}" CaretBrush="{DynamicResource TextPrimary}"
+                       VerticalContentAlignment="Center" Padding="10,0,24,0" FontSize="12"/>
+              <Button Style="{StaticResource SearchClearButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Margin="0,0,3,0" ToolTip="清空搜索" Click="OnClearSearchClick"
+                      Visibility="{Binding HasSearchText, Converter={StaticResource BoolToVis}}"/>
             </Grid>
           </Border>
 
-          <ComboBox ItemsSource="{Binding CarFilters}" SelectedItem="{Binding SelectedCarFilter}"
-                    Style="{StaticResource DarkCombo}" Width="140" Height="34" Margin="8,0,0,0">
+          <ComboBox Grid.Column="1" ItemsSource="{Binding CarFilters}" SelectedItem="{Binding SelectedCarFilter}"
+                    Style="{StaticResource DarkCombo}" Width="148" Height="32" Margin="6,0,0,0">
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"/>
@@ -232,8 +325,8 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
-          <ComboBox ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
-                    Style="{StaticResource DarkCombo}" Width="140" Height="34" Margin="8,0,0,0">
+          <ComboBox Grid.Column="2" ItemsSource="{Binding SortOptions}" SelectedItem="{Binding SelectedSort}"
+                    Style="{StaticResource DarkCombo}" Width="116" Height="32" Margin="6,0,0,0">
             <ComboBox.ItemTemplate>
               <DataTemplate>
                 <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
@@ -241,278 +334,31 @@
             </ComboBox.ItemTemplate>
           </ComboBox>
 
-          <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="12,0,0,0"
-                     VerticalAlignment="Center"/>
-          <Slider Width="92" Minimum="25" Maximum="150" Value="{Binding ZoomPercent, Mode=TwoWay}"
-                  VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{DynamicResource Accent}"/>
-          <TextBlock Text="{Binding ZoomText}" Foreground="{DynamicResource TextSubtle}" FontSize="11"
-                     Width="40" VerticalAlignment="Center"/>
-        </StackPanel>
+          <ComboBox Grid.Column="3" ItemsSource="{Binding AppliedFilterOptions}"
+                    SelectedIndex="{Binding SelectedAppliedFilterIndex, Mode=TwoWay}"
+                    IsEnabled="{Binding CanFilterApplied}" Style="{StaticResource DarkCombo}"
+                    Width="98" Height="32" Margin="6,0,0,0"
+                    ToolTip="{Binding AppliedFilterTooltip}" ToolTipService.ShowOnDisabled="True">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
 
-        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="20,4,20,2">
-          <TextBlock Text="喷涂状态" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
-          <ComboBox ItemsSource="{Binding AppliedFilterOptions}" SelectedIndex="{Binding SelectedAppliedFilterIndex, Mode=TwoWay}"
-                    IsEnabled="{Binding CanFilterApplied}" Style="{StaticResource DarkCombo}" Width="108" Height="30"
-                    Margin="8,0,0,0"/>
-          <TextBlock Text="{Binding AppliedSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11"
-                     VerticalAlignment="Center" Margin="12,0,0,0"/>
-          <TextBlock Text="待检测：未找到或无法读取游戏缩略图清单 .manifest，已禁用喷涂筛选。" Foreground="{DynamicResource TextFaint}"
-                     FontSize="10" VerticalAlignment="Center" Margin="10,0,0,0">
-            <TextBlock.Style>
-              <Style TargetType="TextBlock">
-                <Setter Property="Visibility" Value="Collapsed"/>
-                <Style.Triggers>
-                  <DataTrigger Binding="{Binding CanFilterApplied}" Value="False">
-                    <Setter Property="Visibility" Value="Visible"/>
-                  </DataTrigger>
-                </Style.Triggers>
-              </Style>
-            </TextBlock.Style>
-          </TextBlock>
-        </StackPanel>
-
-        <ListBox Grid.Row="2" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
-               SelectionMode="Extended"
-               Background="Transparent" BorderThickness="0" Padding="20,20,4,20"
-               ScrollViewer.HorizontalScrollBarVisibility="Disabled"
-               ScrollViewer.VerticalScrollBarVisibility="Auto">
-        <ListBox.ItemsPanel>
-          <ItemsPanelTemplate>
-            <controls:CenteredWrapPanel/>
-          </ItemsPanelTemplate>
-        </ListBox.ItemsPanel>
-        <ListBox.ItemContainerStyle>
-          <Style TargetType="ListBoxItem">
-            <Setter Property="Margin" Value="0,0,16,16"/>
-            <Setter Property="Padding" Value="0"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-              <Setter.Value>
-                <ControlTemplate TargetType="ListBoxItem">
-                  <Border x:Name="B" CornerRadius="12" Background="{DynamicResource Card}"
-                          BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
-                    <ContentPresenter/>
-                  </Border>
-                  <ControlTemplate.Triggers>
-                    <Trigger Property="IsMouseOver" Value="True">
-                      <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
-                    </Trigger>
-                    <Trigger Property="IsSelected" Value="True">
-                      <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
-                      <Setter TargetName="B" Property="Background" Value="{DynamicResource CardSelected}"/>
-                    </Trigger>
-                  </ControlTemplate.Triggers>
-                </ControlTemplate>
-              </Setter.Value>
-            </Setter>
-          </Style>
-        </ListBox.ItemContainerStyle>
-        <ListBox.ItemTemplate>
-          <DataTemplate>
-            <StackPanel ToolTip="{Binding Tooltip}" Width="250"
-                        LayoutTransform="{Binding DataContext.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
-              <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
-                <Grid>
-                  <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
-                  <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
-                          Background="#B3000000" CornerRadius="6" Padding="6,2"
-                          Visibility="{Binding HasGamePosition, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="{Binding GamePositionText}" Foreground="#FFFFFF" FontSize="10" FontWeight="SemiBold"/>
-                  </Border>
-                  <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
-                          Background="#E69F00" CornerRadius="6" Padding="6,2"
-                          Visibility="{Binding ShowAppliedBadge, Converter={StaticResource BoolToVis}}">
-                    <TextBlock Text="已喷涂" Foreground="#1A1A1A" FontSize="10" FontWeight="SemiBold"/>
-                  </Border>
-                </Grid>
-              </Border>
-              <StackPanel Margin="12,10,12,12">
-                <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
-                           TextTrimming="CharacterEllipsis"/>
-                <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0"
-                           TextTrimming="CharacterEllipsis"/>
-                <Grid Margin="0,3,0,0">
-                  <TextBlock Text="{Binding Author}" Foreground="{DynamicResource TextMuted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
-                  <TextBlock Text="{Binding DateText}" Foreground="{DynamicResource TextFaint}" FontSize="11" HorizontalAlignment="Right"/>
-                </Grid>
-              </StackPanel>
-            </StackPanel>
-          </DataTemplate>
-        </ListBox.ItemTemplate>
-      </ListBox>
-      </Grid>
-
-      <!-- 详情 -->
-      <Border Grid.Column="1" Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="24,22" DataContext="{Binding Selected}">
-            <Border CornerRadius="12" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="228">
-              <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-            </Border>
-
-            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="21" FontWeight="SemiBold"
-                       Margin="0,18,0,0" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
-            <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,12,0,0"
-                       TextWrapping="Wrap" LineHeight="19"/>
-
-            <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
-
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="92"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="Auto"/>
-                <RowDefinition Height="28"/>
-                <RowDefinition Height="Auto"/>
-              </Grid.RowDefinitions>
-
-              <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="5" Text="涂装层数" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="6" Text="游戏内位置" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding GamePositionDetail}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="7" Text="按键路径" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding GamePathDetail}" Foreground="{DynamicResource TextValue}" FontSize="12"
-                         TextWrapping="Wrap" Margin="0,4,0,4"/>
-
-              <TextBlock Grid.Row="8" Text="喷涂状态" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppliedStateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="9" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
-                         FontSize="11" TextWrapping="Wrap" Margin="0,8,0,0">
-                <TextBlock.Style>
-                  <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding Mismatch}" Value="True">
-                        <Setter Property="Visibility" Value="Visible"/>
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </TextBlock.Style>
-              </TextBlock>
-            </Grid>
-
-            <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,16,0,0"
-                       TextWrapping="Wrap"/>
-
-            <Grid Margin="0,16,0,0">
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="36"/>
-                <RowDefinition Height="36"/>
-              </Grid.RowDefinitions>
-
-              <Button Grid.Row="0" Grid.Column="0" Content="查看大图" Click="OnViewLargeClick" Margin="0,0,4,4"/>
-              <Button Grid.Row="0" Grid.Column="1" Content="打开文件夹" Click="OnOpenFolderClick" Margin="4,0,0,4"/>
-              <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="0" Content="定位到游戏" Click="OnNavigateToGameClick"
-                      Margin="0,4,4,0"
-                      ToolTip="请在游戏内打开「我的设计」并停在 1行1列；发送期间按钮变为「取消定位」"/>
-              <Button Grid.Row="1" Grid.Column="1" Content="导出涂装包" Click="OnExportClick" Margin="4,4,0,0"
-                      Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
-            </Grid>
-            <TextBlock Text="定位请在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
-                       Foreground="{DynamicResource TextFaint}" FontSize="10" TextWrapping="Wrap" Margin="0,8,0,0"/>
+          <StackPanel Grid.Column="4" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Margin="10,0,0,0">
+            <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+            <Slider Width="78" Minimum="25" Maximum="150" Value="{Binding ZoomPercent, Mode=TwoWay}"
+                    VerticalAlignment="Center" Margin="6,0,6,0"/>
+            <TextBlock Text="{Binding ZoomText}" Foreground="{DynamicResource TextSubtle}" FontSize="11"
+                       Width="32" TextAlignment="Right" VerticalAlignment="Center"/>
           </StackPanel>
-        </ScrollViewer>
-      </Border>
-    </Grid>
+        </Grid>
 
-    <!-- 调校库 -->
-    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*"/>
-        <ColumnDefinition Width="350"/>
-      </Grid.ColumnDefinitions>
-
-      <Grid Grid.Column="0">
-        <Grid.RowDefinitions>
-          <RowDefinition Height="Auto"/>
-          <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
-
-        <StackPanel Orientation="Horizontal" Margin="20,16,20,4">
-          <Border Background="{DynamicResource InputBg}" CornerRadius="8" Height="34" Width="170">
-            <Grid>
-              <TextBlock Text="搜索调校 / 作者 / 车型" Foreground="{DynamicResource TextPlaceholder}" FontSize="12" Margin="12,0"
-                         VerticalAlignment="Center" IsHitTestVisible="False">
-                <TextBlock.Style>
-                  <Style TargetType="TextBlock">
-                    <Setter Property="Visibility" Value="Collapsed"/>
-                    <Style.Triggers>
-                      <DataTrigger Binding="{Binding Tuning.SearchText}" Value="">
-                        <Setter Property="Visibility" Value="Visible"/>
-                      </DataTrigger>
-                    </Style.Triggers>
-                  </Style>
-                </TextBlock.Style>
-              </TextBlock>
-              <TextBox Text="{Binding Tuning.SearchText, UpdateSourceTrigger=PropertyChanged}"
-                       Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
-                       CaretBrush="{DynamicResource TextPrimary}" VerticalContentAlignment="Center" Padding="12,0" FontSize="12"/>
-            </Grid>
-          </Border>
-          <ComboBox ItemsSource="{Binding Tuning.CarFilters}" SelectedItem="{Binding Tuning.SelectedCarFilter}"
-                    Style="{StaticResource DarkCombo}" Width="140" Height="34" Margin="8,0,0,0">
-            <ComboBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-
-          <ComboBox ItemsSource="{Binding Tuning.SortOptions}" SelectedItem="{Binding Tuning.SelectedSort}"
-                    Style="{StaticResource DarkCombo}" Width="140" Height="34" Margin="8,0,0,0">
-            <ComboBox.ItemTemplate>
-              <DataTemplate>
-                <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
-              </DataTemplate>
-            </ComboBox.ItemTemplate>
-          </ComboBox>
-
-          <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="12,0,0,0"
-                     VerticalAlignment="Center"/>
-          <Slider Width="92" Minimum="25" Maximum="150" Value="{Binding Tuning.ZoomPercent, Mode=TwoWay}"
-                  VerticalAlignment="Center" Margin="6,0,0,0" Foreground="{DynamicResource Accent}"/>
-          <TextBlock Text="{Binding Tuning.ZoomText}" Foreground="{DynamicResource TextSubtle}" FontSize="11"
-                     Width="40" VerticalAlignment="Center"/>
-
-          <TextBlock Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="14,0,0,0"
-                     VerticalAlignment="Center"/>
-        </StackPanel>
-
-        <ListBox Grid.Row="1" ItemsSource="{Binding Tuning.View}" SelectedItem="{Binding Tuning.Selected}"
-                 Background="Transparent" BorderThickness="0" Padding="20,12,4,20"
+        <ListBox Grid.Row="1" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
+                 SelectionMode="Extended"
+                 Background="Transparent" BorderThickness="0" Padding="20,10,4,16"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto">
           <ListBox.ItemsPanel>
@@ -525,6 +371,7 @@
               <Setter Property="Margin" Value="0,0,16,16"/>
               <Setter Property="Padding" Value="0"/>
               <Setter Property="Cursor" Value="Hand"/>
+              <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
@@ -549,7 +396,357 @@
           <ListBox.ItemTemplate>
             <DataTemplate>
               <StackPanel ToolTip="{Binding Tooltip}" Width="250"
-                        LayoutTransform="{Binding DataContext.Tuning.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
+                          LayoutTransform="{Binding DataContext.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
+                <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
+                  <Grid>
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                    <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
+                            CornerRadius="6" Padding="6,2"
+                            Visibility="{Binding HasGamePosition, Converter={StaticResource BoolToVis}}">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Background" Value="{DynamicResource PosBadgeBg}"/>
+                          <Style.Triggers>
+                            <MultiDataTrigger>
+                              <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
+                                <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
+                              </MultiDataTrigger.Conditions>
+                              <Setter Property="Background" Value="{DynamicResource AppliedBadgeBg}"/>
+                            </MultiDataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <TextBlock Text="{Binding GamePositionText}" FontSize="10" FontWeight="SemiBold">
+                        <TextBlock.Style>
+                          <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource PosBadgeFg}"/>
+                            <Style.Triggers>
+                              <MultiDataTrigger>
+                                <MultiDataTrigger.Conditions>
+                                  <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
+                                  <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
+                                </MultiDataTrigger.Conditions>
+                                <Setter Property="Foreground" Value="{DynamicResource AppliedBadgeFg}"/>
+                              </MultiDataTrigger>
+                            </Style.Triggers>
+                          </Style>
+                        </TextBlock.Style>
+                      </TextBlock>
+                    </Border>
+                    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
+                            Background="{DynamicResource AppliedBadgeBg}" CornerRadius="6" Padding="6,2">
+                      <Border.Style>
+                        <Style TargetType="Border">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                          <Style.Triggers>
+                            <MultiDataTrigger>
+                              <MultiDataTrigger.Conditions>
+                                <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
+                                <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False"/>
+                              </MultiDataTrigger.Conditions>
+                              <Setter Property="Visibility" Value="Visible"/>
+                            </MultiDataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </Border.Style>
+                      <TextBlock Text="已喷涂" Foreground="{DynamicResource AppliedBadgeFg}" FontSize="10" FontWeight="SemiBold"/>
+                    </Border>
+                  </Grid>
+                </Border>
+                <StackPanel Margin="12,10,12,12">
+                  <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextPrimary}" FontSize="14" FontWeight="SemiBold"
+                             TextTrimming="CharacterEllipsis"/>
+                  <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,4,0,0"
+                             TextTrimming="CharacterEllipsis"/>
+                  <Grid Margin="0,3,0,0">
+                    <TextBlock Text="{Binding Author}" Foreground="{DynamicResource TextMuted}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                    <TextBlock Text="{Binding DateText}" Foreground="{DynamicResource TextFaint}" FontSize="11" HorizontalAlignment="Right"/>
+                  </Grid>
+                </StackPanel>
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Grid>
+
+      <!-- 涂装详情（上方可滚动 + 底部吸底操作栏） -->
+      <Border Grid.Column="1" Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="20,18,20,14" DataContext="{Binding Selected}">
+              <Border CornerRadius="10" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="192">
+                <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+              </Border>
+
+              <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="19" FontWeight="SemiBold"
+                         Margin="0,14,0,0" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,5,0,0" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
+              <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,10,0,0"
+                         TextWrapping="Wrap" LineHeight="18"
+                         Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
+
+              <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14,0,10"/>
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="92"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <!-- 车号一致时合并为单行 -->
+                <Grid Grid.Row="3" Grid.ColumnSpan="2" Height="26">
+                  <Grid.Style>
+                    <Style TargetType="Grid">
+                      <Setter Property="Visibility" Value="Visible"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Grid.Style>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="92"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="车号" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                </Grid>
+
+                <!-- 仅车号不一致时展开文件/目录双行 -->
+                <StackPanel Grid.Row="4" Grid.ColumnSpan="2">
+                  <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </StackPanel.Style>
+                  <Grid Height="26">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="92"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                  </Grid>
+                  <Grid Height="26">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="92"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                  </Grid>
+                </StackPanel>
+
+                <TextBlock Grid.Row="5" Text="涂装层数" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding LayerText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="6" Text="游戏内位置" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="6" Grid.Column="1" Text="{Binding GamePositionDetail}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="7" Text="按键路径" Foreground="{DynamicResource TextMuted}" FontSize="12" Margin="0,4,0,4"/>
+                <TextBlock Grid.Row="7" Grid.Column="1" Text="{Binding GamePathDetail}" Foreground="{DynamicResource TextValue}" FontSize="12"
+                           TextWrapping="Wrap" Margin="0,4,0,4"/>
+
+                <TextBlock Grid.Row="8" Text="喷涂状态" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="8" Grid.Column="1" Text="{Binding AppliedStateText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="9" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
+                           FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+
+              <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,12,0,0"
+                         TextWrapping="Wrap"/>
+            </StackPanel>
+          </ScrollViewer>
+
+          <Border Grid.Row="1" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="34"/>
+                  <RowDefinition Height="34"/>
+                </Grid.RowDefinitions>
+
+                <Button Grid.Row="0" Grid.Column="0" Content="查看大图" Click="OnViewLargeClick" Margin="0,0,4,4"/>
+                <Button Grid.Row="0" Grid.Column="1" Content="打开文件夹" Click="OnOpenFolderClick" Margin="4,0,0,4"/>
+                <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="0" Content="定位到游戏" Click="OnNavigateToGameClick"
+                        Margin="0,4,4,0"
+                        ToolTip="请在游戏内打开「我的设计」并停在 1行1列；发送期间按钮变为「取消定位」"/>
+                <Button Grid.Row="1" Grid.Column="1" Content="导出涂装包" Click="OnExportClick" Margin="4,4,0,0"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
+              </Grid>
+              <TextBlock Text="定位请在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
+                         Foreground="{DynamicResource TextFaint}" FontSize="10" TextWrapping="Wrap" Margin="0,8,0,0"/>
+            </StackPanel>
+          </Border>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <!-- 调校库 -->
+    <Grid Grid.Row="1" Grid.Column="1" Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*"/>
+        <ColumnDefinition Width="344"/>
+      </Grid.ColumnDefinitions>
+
+      <Grid Grid.Column="0">
+        <Grid.RowDefinitions>
+          <RowDefinition Height="Auto"/>
+          <RowDefinition Height="*"/>
+        </Grid.RowDefinitions>
+
+        <Grid Grid.Row="0" Margin="20,12,20,6">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="Auto"/>
+            <ColumnDefinition Width="*"/>
+          </Grid.ColumnDefinitions>
+
+          <Border Grid.Column="0" Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource ButtonBorder}"
+                  BorderThickness="1" CornerRadius="8" Height="32" Width="160">
+            <Grid>
+              <TextBlock Text="搜索调校 / 作者 / 车型" Foreground="{DynamicResource TextPlaceholder}" FontSize="12"
+                         Margin="10,0,26,0" VerticalAlignment="Center" IsHitTestVisible="False">
+                <TextBlock.Style>
+                  <Style TargetType="TextBlock">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding Tuning.SearchText}" Value="">
+                        <Setter Property="Visibility" Value="Visible"/>
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </TextBlock.Style>
+              </TextBlock>
+              <TextBox x:Name="TuningSearchBox" Text="{Binding Tuning.SearchText, UpdateSourceTrigger=PropertyChanged}"
+                       Background="Transparent" BorderThickness="0" MinHeight="0" Height="30"
+                       Foreground="{DynamicResource TextPrimary}" CaretBrush="{DynamicResource TextPrimary}"
+                       VerticalContentAlignment="Center" Padding="10,0,24,0" FontSize="12"/>
+              <Button Style="{StaticResource SearchClearButton}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Margin="0,0,3,0" ToolTip="清空搜索" Click="OnClearTuningSearchClick"
+                      Visibility="{Binding Tuning.HasSearchText, Converter={StaticResource BoolToVis}}"/>
+            </Grid>
+          </Border>
+
+          <ComboBox Grid.Column="1" ItemsSource="{Binding Tuning.CarFilters}" SelectedItem="{Binding Tuning.SelectedCarFilter}"
+                    Style="{StaticResource DarkCombo}" Width="148" Height="32" Margin="6,0,0,0">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Display}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <ComboBox Grid.Column="2" ItemsSource="{Binding Tuning.SortOptions}" SelectedItem="{Binding Tuning.SelectedSort}"
+                    Style="{StaticResource DarkCombo}" Width="116" Height="32" Margin="6,0,0,0">
+            <ComboBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding Label}" FontSize="12" TextTrimming="CharacterEllipsis"/>
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+
+          <StackPanel Grid.Column="3" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center"
+                      Margin="10,0,0,0">
+            <TextBlock Text="缩放" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
+            <Slider Width="78" Minimum="25" Maximum="150" Value="{Binding Tuning.ZoomPercent, Mode=TwoWay}"
+                    VerticalAlignment="Center" Margin="6,0,6,0"/>
+            <TextBlock Text="{Binding Tuning.ZoomText}" Foreground="{DynamicResource TextSubtle}" FontSize="11"
+                       Width="32" TextAlignment="Right" VerticalAlignment="Center"/>
+          </StackPanel>
+        </Grid>
+
+        <ListBox Grid.Row="1" ItemsSource="{Binding Tuning.View}" SelectedItem="{Binding Tuning.Selected}"
+                 Background="Transparent" BorderThickness="0" Padding="20,10,4,16"
+                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 ScrollViewer.VerticalScrollBarVisibility="Auto">
+          <ListBox.ItemsPanel>
+            <ItemsPanelTemplate>
+              <controls:CenteredWrapPanel/>
+            </ItemsPanelTemplate>
+          </ListBox.ItemsPanel>
+          <ListBox.ItemContainerStyle>
+            <Style TargetType="ListBoxItem">
+              <Setter Property="Margin" Value="0,0,16,16"/>
+              <Setter Property="Padding" Value="0"/>
+              <Setter Property="Cursor" Value="Hand"/>
+              <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+              <Setter Property="Template">
+                <Setter.Value>
+                  <ControlTemplate TargetType="ListBoxItem">
+                    <Border x:Name="B" CornerRadius="12" Background="{DynamicResource Card}"
+                            BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
+                      <ContentPresenter/>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                      <Trigger Property="IsMouseOver" Value="True">
+                        <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
+                      </Trigger>
+                      <Trigger Property="IsSelected" Value="True">
+                        <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource Accent}"/>
+                        <Setter TargetName="B" Property="Background" Value="{DynamicResource CardSelected}"/>
+                      </Trigger>
+                    </ControlTemplate.Triggers>
+                  </ControlTemplate>
+                </Setter.Value>
+              </Setter>
+            </Style>
+          </ListBox.ItemContainerStyle>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <StackPanel ToolTip="{Binding Tooltip}" Width="250"
+                          LayoutTransform="{Binding DataContext.Tuning.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
                 <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
                   <Grid>
                     <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
@@ -585,79 +782,136 @@
         </ListBox>
       </Grid>
 
+      <!-- 调校详情（上方可滚动 + 底部吸底操作栏） -->
       <Border Grid.Column="1" Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="1,0,0,0">
-        <ScrollViewer VerticalScrollBarVisibility="Auto">
-          <StackPanel Margin="24,22" DataContext="{Binding Tuning.Selected}">
-            <Border CornerRadius="12" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="228">
-              <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
-            </Border>
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
 
-            <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="21" FontWeight="SemiBold"
-                       Margin="0,18,0,0" TextWrapping="Wrap"/>
-            <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,6,0,0" FontWeight="SemiBold"/>
-            <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
-            <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,12,0,0"
-                       TextWrapping="Wrap" LineHeight="19"/>
+          <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
+            <StackPanel Margin="20,18,20,14" DataContext="{Binding Tuning.Selected}">
+              <Border CornerRadius="10" Background="{DynamicResource InputBg}" ClipToBounds="True" Height="192">
+                <Image Source="{Binding Thumbnail}" Stretch="Uniform"/>
+              </Border>
 
-            <Border Height="1" Background="{DynamicResource Divider}" Margin="0,18,0,14"/>
+              <TextBlock Text="{Binding Title}" Foreground="{DynamicResource TextStrong}" FontSize="19" FontWeight="SemiBold"
+                         Margin="0,14,0,0" TextWrapping="Wrap"/>
+              <TextBlock Text="{Binding CarLabel}" Foreground="{DynamicResource Accent}" FontSize="13" Margin="0,5,0,0" FontWeight="SemiBold"/>
+              <TextBlock Text="{Binding CarModel}" Foreground="{DynamicResource TextMuted}" FontSize="11" Margin="0,2,0,0"/>
+              <TextBlock Text="{Binding Description}" Foreground="{DynamicResource TextSecondary}" FontSize="12" Margin="0,10,0,0"
+                         TextWrapping="Wrap" LineHeight="18"
+                         Visibility="{Binding HasDescription, Converter={StaticResource BoolToVis}, FallbackValue=Collapsed}"/>
 
+              <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14,0,10"/>
+
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="92"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="Auto"/>
+                  <RowDefinition Height="26"/>
+                  <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+
+                <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <Grid Grid.Row="3" Grid.ColumnSpan="2" Height="26">
+                  <Grid.Style>
+                    <Style TargetType="Grid">
+                      <Setter Property="Visibility" Value="Visible"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </Grid.Style>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="92"/>
+                    <ColumnDefinition Width="*"/>
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="车号" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                  <TextBlock Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                </Grid>
+
+                <StackPanel Grid.Row="4" Grid.ColumnSpan="2">
+                  <StackPanel.Style>
+                    <Style TargetType="StackPanel">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </StackPanel.Style>
+                  <Grid Height="26">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="92"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                  </Grid>
+                  <Grid Height="26">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="92"/>
+                      <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                    <TextBlock Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+                  </Grid>
+                </StackPanel>
+
+                <TextBlock Grid.Row="5" Text="数据版本" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+                <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding VersionText}" Foreground="{DynamicResource TextValue}" FontSize="12" VerticalAlignment="Center"/>
+
+                <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}"
+                           FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0">
+                  <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                      <Setter Property="Visibility" Value="Collapsed"/>
+                      <Style.Triggers>
+                        <DataTrigger Binding="{Binding Mismatch}" Value="True">
+                          <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger>
+                      </Style.Triggers>
+                    </Style>
+                  </TextBlock.Style>
+                </TextBlock>
+              </Grid>
+
+              <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,12,0,0"
+                         TextWrapping="Wrap"/>
+            </StackPanel>
+          </ScrollViewer>
+
+          <Border Grid.Row="1" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
             <Grid>
               <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="98"/>
+                <ColumnDefinition Width="*"/>
                 <ColumnDefinition Width="*"/>
               </Grid.ColumnDefinitions>
-              <Grid.RowDefinitions>
-                <RowDefinition Height="26"/>
-                <RowDefinition Height="26"/>
-                <RowDefinition Height="26"/>
-                <RowDefinition Height="26"/>
-                <RowDefinition Height="26"/>
-                <RowDefinition Height="26"/>
-              </Grid.RowDefinitions>
-
-              <TextBlock Grid.Row="0" Text="作者" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding Author}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="1" Text="创建时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding DateText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="2" Text="下载时间" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding DownloadText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="3" Text="车号（文件）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding CarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="4" Text="车号（目录）" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="4" Grid.Column="1" Text="{Binding ContainerCarIdText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
-
-              <TextBlock Grid.Row="5" Text="数据版本" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-              <TextBlock Grid.Row="5" Grid.Column="1" Text="{Binding VersionText}" Foreground="{DynamicResource TextValue}" FontSize="12"/>
+              <Button Grid.Column="0" FontSize="13" Content="打开文件夹" Click="OnTuningOpenFolderClick" Height="34" Margin="0,0,4,0"/>
+              <Button Grid.Column="1" FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Height="34" Margin="4,0,0,0"/>
             </Grid>
-
-            <TextBlock Text="{Binding MismatchText}" Foreground="{DynamicResource Warn}" FontSize="11" TextWrapping="Wrap"
-                       Margin="0,8,0,0">
-              <TextBlock.Style>
-                <Style TargetType="TextBlock">
-                  <Setter Property="Visibility" Value="Collapsed"/>
-                  <Style.Triggers>
-                    <DataTrigger Binding="{Binding Mismatch}" Value="True">
-                      <Setter Property="Visibility" Value="Visible"/>
-                    </DataTrigger>
-                  </Style.Triggers>
-                </Style>
-              </TextBlock.Style>
-            </TextBlock>
-
-            <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,14,0,0"
-                       TextWrapping="Wrap"/>
-
-            <StackPanel Orientation="Horizontal" Margin="0,14,0,0">
-              <Button FontSize="13" Content="打开文件夹" Click="OnTuningOpenFolderClick" Width="112" Height="34"/>
-              <Button FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Width="112" Height="34"
-                      Margin="10,0,0,0"/>
-            </StackPanel>
-          </StackPanel>
-        </ScrollViewer>
+          </Border>
+        </Grid>
       </Border>
     </Grid>
 
@@ -678,17 +932,20 @@
 
     <!-- 状态栏 -->
     <Border Grid.Row="2" Grid.Column="1" Background="{DynamicResource Panel}" BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,1,0,0">
-      <Grid Margin="24,0">
-        <StackPanel Orientation="Horizontal" VerticalAlignment="Center"
-                    Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}">
-          <TextBlock Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"/>
-          <TextBlock Text="{Binding AppliedSummary}" Foreground="{DynamicResource TextSecondary}" FontSize="11"
-                     VerticalAlignment="Center" Margin="14,0,0,0"/>
-        </StackPanel>
-        <TextBlock Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11" VerticalAlignment="Center"
+      <Grid Margin="20,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="*"/>
+          <ColumnDefinition Width="Auto"/>
+        </Grid.ColumnDefinitions>
+        <TextBlock Grid.Column="0" Text="{Binding Status}" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   Visibility="{Binding IsLiveryMode, Converter={StaticResource BoolToVis}}"/>
+        <TextBlock Grid.Column="0" Text="{Binding Tuning.Status}" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                    Visibility="{Binding IsTuningMode, Converter={StaticResource BoolToVis}}"/>
-        <TextBlock Text="{Binding SaveRoot}" Foreground="{DynamicResource TextGhost}" FontSize="10" HorizontalAlignment="Right"
-                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="760"/>
+        <TextBlock Grid.Column="1" Text="{Binding SaveRoot}" Foreground="{DynamicResource TextGhost}" FontSize="10"
+                   HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                   MaxWidth="520" Margin="16,0,0,0"/>
       </Grid>
     </Border>
   </Grid>

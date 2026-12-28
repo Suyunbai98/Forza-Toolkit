@@ -33,7 +33,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
 
         Items = new ObservableCollection<TuningCard>();
         View = CollectionViewSource.GetDefaultView(Items);
-        View.Filter = o => o is TuningCard card && MatchesFilter(card.Item.CarId, card.SearchBlob);
+        View.Filter = o => o is TuningCard card && MatchesFilter(card);
         ApplySort();
     }
 
@@ -96,25 +96,28 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         }
     }
 
-    private bool MatchesFilter(int carId, string searchBlob) =>
-        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == carId) &&
-        (string.IsNullOrWhiteSpace(SearchText) || searchBlob.Contains(SearchText.ToLowerInvariant()));
+    private bool MatchesFilter(TuningCard card) =>
+        (SelectedCarFilter?.Brand is null ||
+         string.Equals(SelectedCarFilter.Brand, card.Brand, StringComparison.OrdinalIgnoreCase)) &&
+        (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant()));
 
-    private void RebuildCarFilters()
+    internal void RebuildCarFilters()
     {
-        var previous = SelectedCarFilter?.CarId;
+        var previous = SelectedCarFilter?.Brand;
 
         CarFilters.Clear();
-        CarFilters.Add(new CarFilterOption(null, "全部车型", Items.Count));
+        CarFilters.Add(new CarFilterOption(null, Items.Count));
 
-        foreach (var group in Items.GroupBy(i => i.Item.CarId)
-                     .OrderBy(g => CarNameKey.StripYear(g.First().Item.CarName), StringComparer.CurrentCulture))
+        foreach (var group in Items.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
+                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
-            CarFilters.Add(new CarFilterOption(group.Key,
-                group.First().Item.CarName ?? $"Car #{group.Key}", group.Count()));
+            CarFilters.Add(new CarFilterOption(group.First().Brand, group.Count()));
         }
 
-        _selectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == previous) ?? CarFilters[0];
+        _selectedCarFilter = previous is null
+            ? CarFilters[0]
+            : CarFilters.FirstOrDefault(f => string.Equals(f.Brand, previous, StringComparison.OrdinalIgnoreCase)) ?? CarFilters[0];
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
         View.Refresh();
     }
@@ -127,9 +130,15 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         get => _searchText;
         set
         {
-            if (Set(ref _searchText, value ?? string.Empty)) View.Refresh();
+            if (Set(ref _searchText, value ?? string.Empty))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSearchText)));
+                View.Refresh();
+            }
         }
     }
+
+    public bool HasSearchText => !string.IsNullOrEmpty(_searchText);
 
     public TuningCard? Selected
     {
@@ -192,47 +201,13 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
 
     private CancellationTokenSource? _thumbnailCts;
 
-    private async Task LoadThumbnailsAsync(CancellationToken token)
-    {
-        using var gate = new SemaphoreSlim(6);
-        var tasks = Items.ToList().Select(async card =>
-        {
-            var path = card.Item.ThumbnailPath;
-            if (path is null || token.IsCancellationRequested) return;
-
-            var acquired = false;
-            try
-            {
-                await gate.WaitAsync(token).ConfigureAwait(false);
-                acquired = true;
-
-                var image = await Task.Run(() => ThumbnailLoader.Load(path, 360), token).ConfigureAwait(false);
-                if (image is null || token.IsCancellationRequested) return;
-
-                var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
-
-                await dispatcher.InvokeAsync(() =>
-                {
-                    if (!token.IsCancellationRequested) card.Thumbnail = image;
-                });
-            }
-            catch (OperationCanceledException)
-            {
-                // 切换时取消
-            }
-            catch (Exception)
-            {
-                // 窗口关闭瞬间的调度异常忽略
-            }
-            finally
-            {
-                if (acquired) gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks);
-    }
+    private Task LoadThumbnailsAsync(CancellationToken token) =>
+        ThumbnailBatchLoader.LoadAllAsync(
+            Items.ToList(),
+            card => card.Item.ThumbnailPath,
+            (card, image) => card.Thumbnail = image,
+            maxWidth: 360,
+            token);
 
     public void Dispose()
     {

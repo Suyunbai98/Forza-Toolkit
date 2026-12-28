@@ -36,6 +36,7 @@ public partial class SettingsView : UserControl
     {
         _loadingTheme = true;
         ThemeBox.SelectedIndex = ThemeManager.Current == ThemeManager.Light ? 1 : 0;
+        CompactBadgesBox.IsChecked = SettingsStore.Current.CompactLiveryBadges;
         _loadingTheme = false;
 
         var info = Assembly.GetExecutingAssembly()
@@ -283,6 +284,16 @@ public partial class SettingsView : UserControl
         if (_loadingTheme || ThemeBox.SelectedItem is not ComboBoxItem item) return;
         var theme = item.Tag as string ?? ThemeManager.Dark;
         ThemeManager.Apply(theme);
+    }
+
+    private void OnCompactBadgesChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingTheme || CompactBadgesBox is null) return;
+        var compact = CompactBadgesBox.IsChecked == true;
+        SettingsStore.Current.CompactLiveryBadges = compact;
+        SettingsStore.Save();
+        if (DataContext is MainViewModel vm)
+            vm.CompactLiveryBadges = compact;
     }
 
     private async void OnUpdateCarsClick(object sender, RoutedEventArgs e)

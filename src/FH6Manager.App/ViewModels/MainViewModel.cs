@@ -22,6 +22,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private bool _suppressReload;
     private int _loadGeneration;
     private bool _disposed;
+    private bool _isSidebarCollapsed;
+    private bool _compactLiveryBadges = SettingsStore.Current.CompactLiveryBadges;
 
     public MainViewModel()
     {
@@ -126,8 +128,21 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         View.Refresh();
     }
 
+    // ---- 侧栏折叠（仅运行时生效，不持久化）与简洁角标 ----
+    public bool IsSidebarCollapsed
+    {
+        get => _isSidebarCollapsed;
+        set => Set(ref _isSidebarCollapsed, value);
+    }
+
+    public bool CompactLiveryBadges
+    {
+        get => _compactLiveryBadges;
+        set => Set(ref _compactLiveryBadges, value);
+    }
+
     // ---- 已喷涂检测（.manifest 三态）----
-    public IReadOnlyList<string> AppliedFilterOptions { get; } = ["全部", "仅已喷涂", "仅未喷涂"];
+    public IReadOnlyList<string> AppliedFilterOptions { get; } = ["喷涂: 全部", "仅已喷涂", "仅未喷涂"];
 
     private int _selectedAppliedFilterIndex;
     public int SelectedAppliedFilterIndex
@@ -145,8 +160,16 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool CanFilterApplied
     {
         get => _canFilterApplied;
-        private set => Set(ref _canFilterApplied, value);
+        private set
+        {
+            if (Set(ref _canFilterApplied, value))
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AppliedFilterTooltip)));
+        }
     }
+
+    public string AppliedFilterTooltip => CanFilterApplied
+        ? "按游戏内是否已喷涂筛选"
+        : "待检测：未找到或无法读取游戏缩略图清单 .manifest，已禁用喷涂筛选。";
 
     private string _appliedSummary = "喷涂状态：待检测";
     public string AppliedSummary
@@ -252,6 +275,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     AppliedSummary = snapshot.Available
                         ? $"已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
                         : "喷涂状态：待检测";
+                    if (Status.StartsWith("涂装 ", StringComparison.Ordinal))
+                        Status = BuildSummaryStatus();
                     View.Refresh();
                 }
                 catch (Exception)
@@ -287,9 +312,15 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _searchText;
         set
         {
-            if (Set(ref _searchText, value ?? string.Empty)) View.Refresh();
+            if (Set(ref _searchText, value ?? string.Empty))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSearchText)));
+                View.Refresh();
+            }
         }
     }
+
+    public bool HasSearchText => !string.IsNullOrEmpty(_searchText);
 
     public LiveryCard? Selected
     {
@@ -420,9 +451,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (filterCarId is { } carId)
         {
             if (IsLiveryMode)
-                SelectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == carId);
+            {
+                var brand = Items.FirstOrDefault(i => i.Item.CarId == carId)?.Brand;
+                SelectedCarFilter = brand is null
+                    ? null
+                    : CarFilters.FirstOrDefault(f => string.Equals(f.Brand, brand, StringComparison.OrdinalIgnoreCase));
+            }
             else
-                Tuning.SelectedCarFilter = Tuning.CarFilters.FirstOrDefault(f => f.CarId == carId);
+            {
+                var brand = Tuning.Items.FirstOrDefault(i => i.Item.CarId == carId)?.Brand;
+                Tuning.SelectedCarFilter = brand is null
+                    ? null
+                    : Tuning.CarFilters.FirstOrDefault(f => string.Equals(f.Brand, brand, StringComparison.OrdinalIgnoreCase));
+            }
         }
     }
 
@@ -512,9 +553,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         ApplyInGameLayout();
 
-        var mismatched = Items.Count(i => i.Mismatch);
-        Status = $"{profile.DisplayName} · 涂装 {Items.Count} 个 · 车表 {CarCatalogCount} 条" +
-                 (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
+        CanFilterApplied = false;
+        Status = BuildSummaryStatus();
 
         Selected = Items.FirstOrDefault();
         Busy = false;
@@ -534,48 +574,13 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     private CancellationTokenSource? _thumbnailCts;
 
-    private async Task LoadThumbnailsAsync(CancellationToken token)
-    {
-        var cards = Items.ToList();
-        using var gate = new SemaphoreSlim(6);
-        var tasks = cards.Select(async card =>
-        {
-            var path = card.Item.ThumbnailPath;
-            if (path is null || token.IsCancellationRequested) return;
-
-            var acquired = false;
-            try
-            {
-                await gate.WaitAsync(token).ConfigureAwait(false);
-                acquired = true;
-
-                var image = await Task.Run(() => ThumbnailLoader.Load(path, 360), token).ConfigureAwait(false);
-                if (image is null || token.IsCancellationRequested) return;
-
-                var dispatcher = System.Windows.Application.Current?.Dispatcher;
-                if (dispatcher is null || dispatcher.HasShutdownStarted) return;
-
-                await dispatcher.InvokeAsync(() =>
-                {
-                    if (!token.IsCancellationRequested) card.Thumbnail = image;
-                });
-            }
-            catch (OperationCanceledException)
-            {
-                // 切换存档/模式时取消
-            }
-            catch (Exception)
-            {
-                // 窗口关闭瞬间的调度异常忽略
-            }
-            finally
-            {
-                if (acquired) gate.Release();
-            }
-        });
-
-        await Task.WhenAll(tasks);
-    }
+    private Task LoadThumbnailsAsync(CancellationToken token) =>
+        ThumbnailBatchLoader.LoadAllAsync(
+            Items.ToList(),
+            card => card.Item.ThumbnailPath,
+            (card, image) => card.Thumbnail = image,
+            maxWidth: 360,
+            token);
 
     public void Dispose()
     {
@@ -600,8 +605,19 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         if (!IsLiveryMode && SelectedProfile is not null) await Tuning.LoadAsync(SelectedProfile);
     }
 
+    private string BuildSummaryStatus()
+    {
+        var appliedPart = CanFilterApplied
+            ? $" · 已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
+            : string.Empty;
+        var mismatched = Items.Count(i => i.Mismatch);
+        var mismatchPart = mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty;
+        return $"涂装 {Items.Count} 个{appliedPart} · 车表 {CarCatalogCount} 条{mismatchPart}";
+    }
+
     private bool MatchesFilter(LiveryCard card) =>
-        (SelectedCarFilter?.CarId is null || SelectedCarFilter.CarId == card.Item.CarId) &&
+        (SelectedCarFilter?.Brand is null ||
+         string.Equals(SelectedCarFilter.Brand, card.Brand, StringComparison.OrdinalIgnoreCase)) &&
         (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant())) &&
         MatchesAppliedFilter(card);
 
@@ -615,21 +631,23 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _ => true,
     };
 
-    private void RebuildCarFilters()
+    internal void RebuildCarFilters()
     {
-        var previous = SelectedCarFilter?.CarId;
+        var previous = SelectedCarFilter?.Brand;
 
         CarFilters.Clear();
-        CarFilters.Add(new CarFilterOption(null, "全部车型", Items.Count));
+        CarFilters.Add(new CarFilterOption(null, Items.Count));
 
-        foreach (var group in Items.GroupBy(i => i.Item.CarId)
-                     .OrderBy(g => CarNameKey.StripYear(g.First().Item.CarName), StringComparer.CurrentCulture))
+        foreach (var group in Items.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
+                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
         {
-            CarFilters.Add(new CarFilterOption(group.Key,
-                group.First().Item.CarName ?? $"Car #{group.Key}", group.Count()));
+            CarFilters.Add(new CarFilterOption(group.First().Brand, group.Count()));
         }
 
-        _selectedCarFilter = CarFilters.FirstOrDefault(f => f.CarId == previous) ?? CarFilters[0];
+        _selectedCarFilter = previous is null
+            ? CarFilters[0]
+            : CarFilters.FirstOrDefault(f => string.Equals(f.Brand, previous, StringComparison.OrdinalIgnoreCase)) ?? CarFilters[0];
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
         View.Refresh();
     }

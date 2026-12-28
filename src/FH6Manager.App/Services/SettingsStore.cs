@@ -6,6 +6,7 @@ namespace FH6Manager.App.Services;
 public sealed class AppSettings
 {
     public string Theme { get; set; } = "Dark";
+    public bool CompactLiveryBadges { get; set; }
     public HudSettings Hud { get; set; } = new();
     public InGameNavigationSettings InGame { get; set; } = new();
 }

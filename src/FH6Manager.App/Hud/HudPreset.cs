@@ -15,6 +15,8 @@ public sealed record HudPreset(string Id, string Name, string Description, IHudR
             new DetailedInfoRenderer()),
         new HudPreset("f1-classic", "现代F1", "圆形仪表 · 速度 · 转速 · 挡位 · 踏板",
             new F1ClassicRenderer()),
+        new HudPreset("aero-curve", "流光弧影", "超透弧翼 · 速度 · 挡位 · 38 格自适应转速",
+            new AeroCurveRenderer()),
     ];
 
     public static HudPreset Default => All[0];

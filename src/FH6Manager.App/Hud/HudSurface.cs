@@ -15,43 +15,59 @@ internal sealed class HudSurface : IDisposable
     private WriteableBitmap? _bitmap;
     private int _width;
     private int _height;
+    private double _dpiX;
+    private double _dpiY;
 
     /// <summary>
     /// 像素快照回调：在 BackBuffer 仍处于 Lock 状态时调用（ptr,width,height,stride），
-    /// 供 OBS 推送器立即拷入复用双缓冲；无人订阅时回调内部快速返回。空目标（离屏 OBS）不触发。
+    /// 供 OBS 推送器立即拷入复用双缓冲；无人订阅时回调内部快速返回。
     /// </summary>
     public Action<IntPtr, int, int, int>? PixelsRendered { get; set; }
 
-    /// <summary>target 为 null 时按 1.0 DPI 离屏绘制（用于仅 OBS 在线、桌面 HUD 窗口已关闭）。</summary>
+    /// <summary>
+    /// target 为 null 时按 1.0 DPI 离屏绘制（用于仅 OBS 在线、桌面 HUD 窗口已关闭）。
+    /// minRenderScale > 0 时确保矢量渲染不低于该倍率（例如 OBS 2×/3× 超清推流），同时保持桌面显示 DIP 尺寸不变。
+    /// </summary>
     public WriteableBitmap Render<TState>(
         Visual? target,
         float designWidth,
         float designHeight,
         double scale,
         in TState state,
-        Action<SKCanvas, TState> draw)
+        Action<SKCanvas, TState> draw,
+        double minRenderScale = 0)
     {
-        double dpiScaleX, dpiScaleY;
+        double baseScaleX, baseScaleY;
         if (target is not null)
         {
             var dpi = VisualTreeHelper.GetDpi(target);
-            dpiScaleX = dpi.DpiScaleX;
-            dpiScaleY = dpi.DpiScaleY;
+            baseScaleX = scale * dpi.DpiScaleX;
+            baseScaleY = scale * dpi.DpiScaleY;
         }
         else
         {
-            dpiScaleX = 1.0;
-            dpiScaleY = 1.0;
+            baseScaleX = scale;
+            baseScaleY = scale;
         }
 
-        var w = Math.Max(1, (int)Math.Round(designWidth * scale * dpiScaleX));
-        var h = Math.Max(1, (int)Math.Round(designHeight * scale * dpiScaleY));
+        var effX = Math.Max(baseScaleX, minRenderScale);
+        var effY = Math.Max(baseScaleY, minRenderScale);
 
-        if (_bitmap is null || _width != w || _height != h)
+        var w = Math.Max(1, (int)Math.Round(designWidth * effX));
+        var h = Math.Max(1, (int)Math.Round(designHeight * effY));
+
+        var safeScale = Math.Max(0.01, scale);
+        var dpiX = 96.0 * (effX / safeScale);
+        var dpiY = 96.0 * (effY / safeScale);
+
+        if (_bitmap is null || _width != w || _height != h ||
+            Math.Abs(_dpiX - dpiX) > 0.01 || Math.Abs(_dpiY - dpiY) > 0.01)
         {
             _width = w;
             _height = h;
-            _bitmap = new WriteableBitmap(w, h, 96 * dpiScaleX, 96 * dpiScaleY, PixelFormats.Pbgra32, null);
+            _dpiX = dpiX;
+            _dpiY = dpiY;
+            _bitmap = new WriteableBitmap(w, h, dpiX, dpiY, PixelFormats.Pbgra32, null);
         }
 
         _bitmap.Lock();
@@ -82,5 +98,7 @@ internal sealed class HudSurface : IDisposable
         _bitmap = null;
         _width = 0;
         _height = 0;
+        _dpiX = 0;
+        _dpiY = 0;
     }
 }
