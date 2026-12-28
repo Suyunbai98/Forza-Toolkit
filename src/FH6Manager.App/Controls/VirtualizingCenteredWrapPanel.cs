@@ -170,8 +170,17 @@ public sealed class VirtualizingCenteredWrapPanel : VirtualizingPanel, IScrollIn
                 var child = generator.GenerateNext(out var newlyRealized) as UIElement;
                 if (child is null) continue;
 
-                if (newlyRealized)
+                // WPF 约定：从回收池复用的容器 GenerateNext 返回 newlyRealized == false；
+                // 只要当前位置不是该容器，都必须插回 InternalChildren 并调用 PrepareItemContainer 重新绑定数据。
+                if (newlyRealized || childIndex >= children.Count || !ReferenceEquals(children[childIndex], child))
                 {
+                    var existingIdx = children.IndexOf(child);
+                    if (existingIdx >= 0)
+                    {
+                        RemoveInternalChildRange(existingIdx, 1);
+                        if (existingIdx < childIndex) childIndex--;
+                    }
+
                     if (childIndex >= children.Count)
                         AddInternalChild(child);
                     else
@@ -254,6 +263,8 @@ public sealed class VirtualizingCenteredWrapPanel : VirtualizingPanel, IScrollIn
                 break;
 
             case NotifyCollectionChangedAction.Reset:
+                if (InternalChildren.Count > 0)
+                    RemoveInternalChildRange(0, InternalChildren.Count);
                 _verticalOffset = 0;
                 _firstRealizedIndex = -1;
                 _lastRealizedIndex = -1;

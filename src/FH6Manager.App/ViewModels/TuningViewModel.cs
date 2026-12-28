@@ -221,7 +221,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         Status = $"调校 {Items.Count} 个 · 车表 {result.catalog.Count} 条" +
                  (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
 
-        Selected = Items.FirstOrDefault();
+        Selected = View.Cast<TuningCard>().FirstOrDefault() ?? Items.FirstOrDefault();
 
         _viewportLoader = new ThumbnailViewportLoader<TuningCard>(
             card => card.Item.ThumbnailPath,
@@ -270,7 +270,8 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
             fetchEnd = Math.Min(viewCards.Count - 1, end + 12);
         }
 
-        var targets = new List<TuningCard>(fetchEnd - fetchStart + 1);
+        var targets = new List<TuningCard>(fetchEnd - fetchStart + 2);
+        if (Selected is { Thumbnail: null } selectedCard) targets.Add(selectedCard);
         for (var i = start; i <= end; i++) targets.Add(viewCards[i]);
         for (var i = end + 1; i <= fetchEnd; i++) targets.Add(viewCards[i]);
         for (var i = start - 1; i >= fetchStart; i--) targets.Add(viewCards[i]);

@@ -624,7 +624,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         CanFilterApplied = false;
         Status = BuildSummaryStatus();
-        Selected = Items.FirstOrDefault();
+        Selected = View.Cast<LiveryCard>().FirstOrDefault() ?? Items.FirstOrDefault();
         Busy = false;
 
         StartupDiagnostics.Mark("LoadLiveryAsync.UiBind", $"items={Items.Count} ms={uiBindSw.ElapsedMilliseconds}");
@@ -685,8 +685,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             fetchEnd = Math.Min(viewCards.Count - 1, end + 12);
         }
 
-        var targets = new List<LiveryCard>(fetchEnd - fetchStart + 1);
-        // 可见区卡片排最前，缓冲行排后面，确保首屏最先出现
+        var targets = new List<LiveryCard>(fetchEnd - fetchStart + 2);
+        // 当前选中项（详情栏展示）与可见区卡片排最前，缓冲行排后面，确保首屏与详情图最先出现
+        if (Selected is { Thumbnail: null } selectedCard) targets.Add(selectedCard);
         for (var i = start; i <= end; i++) targets.Add(viewCards[i]);
         for (var i = end + 1; i <= fetchEnd; i++) targets.Add(viewCards[i]);
         for (var i = start - 1; i >= fetchStart; i--) targets.Add(viewCards[i]);

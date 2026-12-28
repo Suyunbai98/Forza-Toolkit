@@ -360,15 +360,78 @@ public sealed class ThumbnailLoaderAndCrashLogTests : IDisposable
                 Assert.True(panel.ExtentHeight > 10_000);
                 Assert.Equal(0, panel.FirstRealizedIndex);
 
-                // 滚动到中部：容器数量仍保持低位，且已实例化索引向前推进
+                // 连续多次滚轮下滑 + 跳转中部 + 跳转底部 + 滚轮上滑回顶：
+                // 严格验证回收复用后的容器数量与 DataContext 始终完整匹配 [FirstRealizedIndex..LastRealizedIndex]，绝不丢失或变空！
+                void AssertRealizedConsistency()
+                {
+                    var expectedCount = panel.LastRealizedIndex - panel.FirstRealizedIndex + 1;
+                    Assert.True(expectedCount >= 8, $"Unexpected tiny visible range: {panel.FirstRealizedIndex}..{panel.LastRealizedIndex}");
+                    Assert.Equal(expectedCount, panel.Children.Count);
+                    for (var c = 0; c < panel.Children.Count; c++)
+                    {
+                        var container = Assert.IsType<ListBoxItem>(panel.Children[c]);
+                        var expectedItem = items[panel.FirstRealizedIndex + c];
+                        Assert.Equal(expectedItem, container.DataContext);
+                        Assert.True(container.RenderSize.Width > 50 && container.RenderSize.Height > 50);
+                    }
+                }
+
+                AssertRealizedConsistency();
+
+                // 模拟用户连续滚轮下滑 25 次（覆盖多轮容器回收与复用）
+                for (var step = 0; step < 25; step++)
+                {
+                    panel.MouseWheelDown();
+                    host.UpdateLayout();
+                    AssertRealizedConsistency();
+                }
+
+                // 跳转中部与底部
                 panel.SetVerticalOffset(5000);
                 host.UpdateLayout();
-                Assert.InRange(panel.Children.Count, 8, 48);
                 Assert.True(panel.FirstRealizedIndex > 40);
+                AssertRealizedConsistency();
+
+                panel.SetVerticalOffset(panel.ExtentHeight);
+                host.UpdateLayout();
+                Assert.Equal(1199, panel.LastRealizedIndex);
+                AssertRealizedConsistency();
+
+                // 连续滚轮上滑 15 次再回到顶部
+                for (var step = 0; step < 15; step++)
+                {
+                    panel.MouseWheelUp();
+                    host.UpdateLayout();
+                    AssertRealizedConsistency();
+                }
+
+                panel.SetVerticalOffset(0);
+                host.UpdateLayout();
+                Assert.Equal(0, panel.FirstRealizedIndex);
+                AssertRealizedConsistency();
+
+                // 缩放变化后重新布局仍保持完全一致
+                panel.ZoomScale = 1.2;
+                host.UpdateLayout();
+                AssertRealizedConsistency();
+                panel.ZoomScale = 0.5;
+                host.UpdateLayout();
+                AssertRealizedConsistency();
 
                 // Extended 全选（Ctrl+A 等价）在虚拟化回收模式下仍保留全部 1200 个数据项选中状态
                 listBox.SelectAll();
                 Assert.Equal(1200, listBox.SelectedItems.Count);
+
+                // 滚动到中部后再触发集合 Reset（模拟筛选/排序切换）：偏移归零且新首屏卡片全部正确渲染
+                panel.SetVerticalOffset(4000);
+                host.UpdateLayout();
+                var filtered = Enumerable.Range(0, 60).Select(i => $"Filtered #{i}").ToList();
+                listBox.ItemsSource = filtered;
+                host.UpdateLayout();
+                Assert.Equal(0, panel.VerticalOffset);
+                Assert.Equal(0, panel.FirstRealizedIndex);
+                Assert.Equal(panel.LastRealizedIndex - panel.FirstRealizedIndex + 1, panel.Children.Count);
+                Assert.Equal("Filtered #0", Assert.IsType<ListBoxItem>(panel.Children[0]).DataContext);
             }
             finally
             {
