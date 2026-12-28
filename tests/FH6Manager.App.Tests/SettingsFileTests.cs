@@ -101,6 +101,19 @@ public sealed class SettingsFileTests : IDisposable
             p => p.Name.Contains("Sidebar", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Fact]
+    public void SoftwareRenderingRoundTripsAndDefaultsToFalse()
+    {
+        var file = new SettingsFile(Path_);
+        Assert.False(file.Load().SoftwareRendering);
+
+        Assert.True(file.Save(new AppSettings { SoftwareRendering = true }));
+        Assert.True(file.Load().SoftwareRendering);
+
+        Assert.True(file.Save(new AppSettings { SoftwareRendering = false }));
+        Assert.False(file.Load().SoftwareRendering);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

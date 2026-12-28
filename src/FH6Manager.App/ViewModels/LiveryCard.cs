@@ -9,6 +9,7 @@ public sealed class LiveryCard : INotifyPropertyChanged
 {
     private ImageSource? _thumbnail;
     private bool? _isApplied;
+    private bool _compactBadges;
     private int _gameOrderIndex = int.MaxValue;
     private string _gamePositionText = string.Empty;
     private string _navigationPathText = string.Empty;
@@ -67,12 +68,29 @@ public sealed class LiveryCard : INotifyPropertyChanged
             _isApplied = value;
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsApplied)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowAppliedBadge)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowCompactAppliedStyle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSeparateAppliedBadge)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AppliedStateText)));
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(Tooltip)));
         }
     }
 
+    public bool CompactBadges
+    {
+        get => _compactBadges;
+        set
+        {
+            if (_compactBadges == value) return;
+            _compactBadges = value;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CompactBadges)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowCompactAppliedStyle)));
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(ShowSeparateAppliedBadge)));
+        }
+    }
+
     public bool ShowAppliedBadge => IsApplied == true;
+    public bool ShowCompactAppliedStyle => IsApplied == true && _compactBadges;
+    public bool ShowSeparateAppliedBadge => IsApplied == true && !_compactBadges;
     public string AppliedStateText => IsApplied switch { true => "已喷涂在车上", false => "未喷涂", _ => "待检测" };
 
     public int GameOrderIndex => _gameOrderIndex;

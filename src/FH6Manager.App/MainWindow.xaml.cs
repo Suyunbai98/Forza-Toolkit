@@ -43,6 +43,13 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+
+        if (App.NativeChromeOverride)
+        {
+            WindowStyle = WindowStyle.SingleBorderWindow;
+            System.Windows.Shell.WindowChrome.SetWindowChrome(this, null);
+        }
+
         DataContext = _viewModel;
 
         _livery = new LiveryWorkflow(_dialogs);
@@ -66,6 +73,7 @@ public partial class MainWindow : Window
 
         Loaded += async (_, _) =>
         {
+            StartupDiagnostics.Mark("MainWindow.Loaded");
             try
             {
                 await new StartupCoordinator(this, ShellRoot, _viewModel).RunAsync();
@@ -78,6 +86,30 @@ public partial class MainWindow : Window
         };
     }
 
+    private void OnLiveryPanelLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Controls.VirtualizingCenteredWrapPanel panel) return;
+        panel.VisibleRangeChanged -= OnLiveryVisibleRangeChanged;
+        panel.VisibleRangeChanged += OnLiveryVisibleRangeChanged;
+        if (panel.FirstRealizedIndex >= 0 && panel.LastRealizedIndex >= panel.FirstRealizedIndex)
+            _viewModel.RequestVisibleThumbnails(panel.FirstRealizedIndex, panel.LastRealizedIndex);
+    }
+
+    private void OnLiveryVisibleRangeChanged(int firstIndex, int lastIndex) =>
+        _viewModel.RequestVisibleThumbnails(firstIndex, lastIndex);
+
+    private void OnTuningPanelLoaded(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Controls.VirtualizingCenteredWrapPanel panel) return;
+        panel.VisibleRangeChanged -= OnTuningVisibleRangeChanged;
+        panel.VisibleRangeChanged += OnTuningVisibleRangeChanged;
+        if (panel.FirstRealizedIndex >= 0 && panel.LastRealizedIndex >= panel.FirstRealizedIndex)
+            _viewModel.Tuning.RequestVisibleThumbnails(panel.FirstRealizedIndex, panel.LastRealizedIndex);
+    }
+
+    private void OnTuningVisibleRangeChanged(int firstIndex, int lastIndex) =>
+        _viewModel.Tuning.RequestVisibleThumbnails(firstIndex, lastIndex);
+
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
@@ -88,34 +120,55 @@ public partial class MainWindow : Window
 
     private void TryApplyDwmChrome()
     {
+        var cornerHr = 0;
+        var darkHr = 0;
+        var cornerApplied = false;
+        var darkApplied = false;
         try
         {
             var hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero) return;
+            if (hwnd != IntPtr.Zero)
+            {
+                // DWMWA_WINDOW_CORNER_PREFERENCE (33) 仅在 Windows 11 (Build >= 22000) 且非软渲染/原生边框兼容模式下调用。
+                if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000) &&
+                    System.Windows.Media.RenderOptions.ProcessRenderMode != RenderMode.SoftwareOnly &&
+                    !App.NativeChromeOverride)
+                {
+                    var corner = DwmwcpRound;
+                    cornerHr = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
+                    cornerApplied = true;
+                }
 
-            var corner = DwmwcpRound;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaWindowCornerPreference, ref corner, sizeof(int));
-            TryApplyDwmDarkMode(hwnd);
+                (darkApplied, darkHr) = TryApplyDwmDarkMode(hwnd);
+            }
         }
         catch
         {
             // Windows 10 或不支持 DWM 圆角的系统静默降级
         }
+
+        StartupDiagnostics.Mark(
+            "MainWindow.OnSourceInitialized",
+            $"corner={(cornerApplied ? $"0x{cornerHr:X8}" : "skip")} dark={(darkApplied ? $"0x{darkHr:X8}" : "skip")}");
     }
 
-    private void TryApplyDwmDarkMode(IntPtr hwnd = default)
+    private (bool Applied, int HResult) TryApplyDwmDarkMode(IntPtr hwnd = default)
     {
+        if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 19041))
+            return (false, 0);
+
         try
         {
             if (hwnd == IntPtr.Zero) hwnd = new WindowInteropHelper(this).Handle;
-            if (hwnd == IntPtr.Zero) return;
+            if (hwnd == IntPtr.Zero) return (false, 0);
 
             var dark = ThemeManager.Current.Equals(ThemeManager.Dark, StringComparison.OrdinalIgnoreCase) ? 1 : 0;
-            _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int));
+            return (true, DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref dark, sizeof(int)));
         }
         catch
         {
             // 静默降级
+            return (false, 0);
         }
     }
 

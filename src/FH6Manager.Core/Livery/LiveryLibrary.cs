@@ -31,7 +31,11 @@ public static partial class LiveryLibrary
     private const long MaxPayloadFileBytes = 65L * 1024 * 1024;
     private const long MaxHeaderFileBytes = 1L * 1024 * 1024;
 
-    public static IReadOnlyList<LiveryItem> Scan(SaveLocation location, CarCatalog catalog, bool computeHash = false)
+    public static IReadOnlyList<LiveryItem> Scan(
+        SaveLocation location,
+        CarCatalog catalog,
+        bool computeHash = false,
+        bool parseSections = false)
     {
         var items = new List<LiveryItem>();
         foreach (var dir in Directory.EnumerateDirectories(location.ContainersRoot))
@@ -40,7 +44,7 @@ public static partial class LiveryLibrary
             {
                 var name = Path.GetFileName(dir);
                 if (!TryParseName(name, out _, out _)) continue;
-                if (TryRead(dir, catalog, out var item, out _)) items.Add(item);
+                if (TryRead(dir, catalog, out var item, out _, parseSections)) items.Add(item);
             }
             catch (Exception)
             {
@@ -51,7 +55,12 @@ public static partial class LiveryLibrary
         return items.OrderByDescending(i => i.SortTime).ToList();
     }
 
-    public static bool TryRead(string dir, CarCatalog catalog, out LiveryItem item, out string? error)
+    public static bool TryRead(
+        string dir,
+        CarCatalog catalog,
+        out LiveryItem item,
+        out string? error,
+        bool parseSections = false)
     {
         item = null!;
         error = null;
@@ -77,7 +86,8 @@ public static partial class LiveryLibrary
             return false;
         }
 
-        LiveryDocument doc;
+        LiveryHeader liveryHeader;
+        int sectionCount;
         LiveryEnvelope envelope;
         try
         {
@@ -89,7 +99,17 @@ public static partial class LiveryLibrary
             }
 
             envelope = env;
-            doc = LiveryCodec.Parse(env.Payload);
+            if (parseSections)
+            {
+                var doc = LiveryCodec.Parse(env.Payload);
+                liveryHeader = doc.Header;
+                sectionCount = doc.Tags.Count;
+            }
+            else
+            {
+                liveryHeader = LiveryCodec.ParseHeader(env.Payload);
+                sectionCount = 0;
+            }
         }
         catch (Exception ex)
         {
@@ -98,7 +118,7 @@ public static partial class LiveryLibrary
         }
 
         // 车号以文件内为准
-        var carId = doc.Header.CarOrdinal ?? containerCarId;
+        var carId = liveryHeader.CarOrdinal ?? containerCarId;
 
         SaveHeader? header = null;
         var headerPath = Path.Combine(dir, "header");
@@ -135,8 +155,8 @@ public static partial class LiveryLibrary
             Author = header?.Author,
             CreatedAt = header?.CreatedAt,
             ModifiedAt = File.GetLastWriteTimeUtc(payloadPath),
-            PayloadVersion = (int)doc.Header.Version,
-            SectionCount = doc.Tags.Count,
+            PayloadVersion = (int)liveryHeader.Version,
+            SectionCount = sectionCount,
             PayloadBytes = envelope.UncompressedLength,
             ThumbnailPath = thumbnail?.FullName,
             ThumbnailFileName = thumbnail?.Name,

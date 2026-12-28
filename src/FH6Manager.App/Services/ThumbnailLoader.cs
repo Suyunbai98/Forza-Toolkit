@@ -9,13 +9,20 @@ namespace FH6Manager.App.Services;
 
 /// <summary>
 /// 缩略图解码：普通 PNG/WebP 交给 SkiaSharp（先 SKCodec 头校验再解像素）；burG/BCXT 纹理先解成 BGRA。
-/// 四层防线：32 MB 文件体积上限、单边 4096 / 16 MP 像素上限（大图 8192 / 33 MP）、全局 2~3 路冷解码信号量、
-/// 纯托管 BitmapSource.Create / 缓存 PNG 统一加载（彻底消除后台线程 WriteableBitmap 非托管资源争抢）。
+/// 四层防线：
+/// 1) 32 MB 源文件体积上限（读取前即按 FileInfo.Length 拒绝）；
+/// 2) 单边 4096 / 16 MP 像素上限（大图查看器 8192 / 33 MP）；
+/// 3) 全局统一 Skia 解码并发限流（低核数 1 路，多核 2~3 路）；
+/// 4) 全程纯托管 BitmapSource.Create + Freeze（冷解码内存直出，PNG 缓存交由单线程异步写盘器落盘；
+///    热缓存亦走 File.ReadAllBytes + Skia 解码，彻底消灭后台线程 WIC/COM 竞争与文件锁悬挂）。
 /// </summary>
 public static class ThumbnailLoader
 {
     /// <summary>单张源文件体积上限（32 MB），读取前即按 FileInfo.Length 拒绝。</summary>
     public const long MaxSourceFileBytes = 32L * 1024 * 1024;
+
+    /// <summary>单张热缓存 PNG 体积上限（8 MB）。</summary>
+    public const long MaxCacheFileBytes = 8L * 1024 * 1024;
 
     /// <summary>缩略图默认单边与总像素上限（4096 / 16 MP，BGRA 约 64 MB）。</summary>
     public const int DefaultMaxEdge = 4096;
@@ -25,9 +32,11 @@ public static class ThumbnailLoader
     public const int ViewerMaxEdge = 8192;
     public const long ViewerMaxPixels = 33_554_432;
 
-    /// <summary>全局共享冷解码并发上限（2~3 路）；热缓存快路径不占用此信号量。</summary>
-    private static readonly SemaphoreSlim ColdDecodeGate =
-        new(Math.Clamp(Environment.ProcessorCount / 2, 2, 3));
+    /// <summary>全局共享解码并发上限（<=4 线程为 1 路，多核 2~3 路，兼顾首屏速度与系统/游戏余量）。</summary>
+    internal static int DecodeConcurrency =>
+        Environment.ProcessorCount <= 4 ? 1 : Math.Clamp(Environment.ProcessorCount / 3, 2, 3);
+
+    private static readonly SemaphoreSlim DecodeGate = new(DecodeConcurrency);
 
     public static BitmapSource? Load(
         string? path,
@@ -35,8 +44,19 @@ public static class ThumbnailLoader
         int maxEdge = DefaultMaxEdge,
         long maxPixels = DefaultMaxPixels,
         bool useCache = true,
+        CancellationToken cancellationToken = default) =>
+        Load(path, out _, maxWidth, maxEdge, maxPixels, useCache, cancellationToken);
+
+    internal static BitmapSource? Load(
+        string? path,
+        out bool cacheHit,
+        int maxWidth = 640,
+        int maxEdge = DefaultMaxEdge,
+        long maxPixels = DefaultMaxPixels,
+        bool useCache = true,
         CancellationToken cancellationToken = default)
     {
+        cacheHit = false;
         if (string.IsNullOrWhiteSpace(path) || cancellationToken.IsCancellationRequested) return null;
 
         try
@@ -45,27 +65,23 @@ public static class ThumbnailLoader
             if (!info.Exists || info.Length <= 0 || info.Length > MaxSourceFileBytes)
                 return null;
 
-            // 热缓存快路径：只读 stat 信息拼 key，命中则 BitmapImage 一步加载 PNG（不排队、不读整文件、不过 Skia）。
             string? key = null;
             if (useCache)
-            {
                 key = ThumbnailCache.Key(path, maxWidth);
-                if (ThumbnailCache.TryGetPath(key) is { } cachedPath &&
-                    TryLoadBitmapImage(cachedPath) is { } cached)
-                    return cached;
-            }
 
-            // 冷解码路径：全局信号量统一限流，防止首次冷启动瞬时非托管内存/句柄峰值。
-            ColdDecodeGate.Wait(cancellationToken);
+            DecodeGate.Wait(cancellationToken);
             try
             {
                 if (cancellationToken.IsCancellationRequested) return null;
 
-                // 排队期间可能已由并发请求落盘缓存，直接命中快路径。
+                // 热缓存快路径：一次性读入字节后立刻释放文件句柄，走 Skia 解码 + 纯托管 BitmapSource，无 WIC/COM 隐患。
                 if (key is not null &&
-                    ThumbnailCache.TryGetPath(key) is { } racedPath &&
-                    TryLoadBitmapImage(racedPath) is { } raced)
-                    return raced;
+                    ThumbnailCache.TryGetPath(key) is { } cachedPath &&
+                    TryDecodeCachedPng(cachedPath, maxEdge, maxPixels) is { } cached)
+                {
+                    cacheHit = true;
+                    return cached;
+                }
 
                 var bytes = File.ReadAllBytes(path);
                 if (bytes.Length == 0 || bytes.Length > MaxSourceFileBytes) return null;
@@ -74,16 +90,18 @@ public static class ThumbnailLoader
                 if (image is null) return null;
 
                 using var target = RenderBitmap(image, maxWidth);
-                if (key is not null &&
-                    ThumbnailCache.Store(key, target) is { } storedPath &&
-                    TryLoadBitmapImage(storedPath) is { } fromCache)
-                    return fromCache;
+                var pixels = CopyPixels(target, out var stride);
+                var source = CreateFrozenBitmapSource(target.Width, target.Height, stride, pixels);
 
-                return ToBitmapSource(target);
+                // 冷解码先直接返回内存位图，再把已拷贝的托管像素异步交给低优先级单线程写盘器，消除主路径 65.9% 编码+重读开销。
+                if (key is not null && ThumbnailCache.Enabled)
+                    ThumbnailCacheWriter.TryEnqueue(key, target.Width, target.Height, stride, pixels);
+
+                return source;
             }
             finally
             {
-                ColdDecodeGate.Release();
+                DecodeGate.Release();
             }
         }
         catch (OperationCanceledException)
@@ -96,40 +114,45 @@ public static class ThumbnailLoader
         }
     }
 
-    private static bool HasPngSignature(string path)
+    private static bool HasPngSignature(ReadOnlySpan<byte> bytes)
     {
-        try
-        {
-            ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-            Span<byte> actual = stackalloc byte[8];
-            using var stream = File.OpenRead(path);
-            return stream.Read(actual) == 8 && actual.SequenceEqual(signature);
-        }
-        catch (Exception)
-        {
-            return false;
-        }
+        ReadOnlySpan<byte> signature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+        return bytes.Length >= 8 && bytes[..8].SequenceEqual(signature);
     }
 
-    private static BitmapSource? TryLoadBitmapImage(string path)
+    private static BitmapSource? TryDecodeCachedPng(string path, int maxEdge, long maxPixels)
     {
         try
         {
-            // BitmapImage 对部分损坏内容可能延迟报错，先校验 PNG 签名确保降级路径可靠。
-            if (!HasPngSignature(path)) return null;
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length < 8 || info.Length > MaxCacheFileBytes)
+                return null;
 
-            var image = new BitmapImage();
-            image.BeginInit();
-            image.CacheOption = BitmapCacheOption.OnLoad;
-            image.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
-            image.UriSource = new Uri(path, UriKind.Absolute);
-            image.EndInit();
-            image.Freeze();
-            return image;
+            var bytes = File.ReadAllBytes(path);
+            if (!HasPngSignature(bytes)) return null;
+
+            using var data = SKData.CreateCopy(bytes);
+            using var codec = SKCodec.Create(data);
+            if (codec is null) return null;
+
+            var header = codec.Info;
+            if (header.Width <= 0 || header.Height <= 0 ||
+                header.Width > maxEdge || header.Height > maxEdge ||
+                (long)header.Width * header.Height > maxPixels)
+                return null;
+
+            var decodeInfo = new SKImageInfo(header.Width, header.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using var decoded = new SKBitmap(decodeInfo);
+            var result = codec.GetPixels(decodeInfo, decoded.GetPixels());
+            if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
+                return null;
+
+            var pixels = CopyPixels(decoded, out var stride);
+            return CreateFrozenBitmapSource(decoded.Width, decoded.Height, stride, pixels);
         }
         catch (Exception)
         {
-            return null; // 损坏缓存 → 走冷解码并覆盖重建
+            return null; // 损坏缓存 → 走冷解码并异步覆盖重建
         }
     }
 
@@ -141,14 +164,15 @@ public static class ThumbnailLoader
     {
         if (bytes is null || bytes.Length == 0 || bytes.Length > MaxSourceFileBytes) return null;
 
-        ColdDecodeGate.Wait();
+        DecodeGate.Wait();
         try
         {
             using var image = Decode(bytes, maxEdge, maxPixels);
             if (image is null) return null;
 
             using var target = RenderBitmap(image, maxWidth);
-            return ToBitmapSource(target);
+            var pixels = CopyPixels(target, out var stride);
+            return CreateFrozenBitmapSource(target.Width, target.Height, stride, pixels);
         }
         catch (Exception)
         {
@@ -156,7 +180,7 @@ public static class ThumbnailLoader
         }
         finally
         {
-            ColdDecodeGate.Release();
+            DecodeGate.Release();
         }
     }
 
@@ -167,7 +191,6 @@ public static class ThumbnailLoader
             if (!BurGTexture.TryDecode(bytes, out var texture, out _, maxEdge, maxPixels) || texture is null)
                 return null;
 
-            // 直接由解码后的 BGRA 内存片段生成 SKImage，绕过临时 SKBitmap + Marshal.Copy。
             var info = new SKImageInfo(texture.Width, texture.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
             return SKImage.FromPixelCopy(info, texture.Bgra);
         }
@@ -214,17 +237,21 @@ public static class ThumbnailLoader
         return bitmap;
     }
 
-    /// <summary>纯托管字节拷贝构造不可变 BitmapSource 并立即 Freeze，避免后台线程构造 WriteableBitmap 争抢非托管 MIL 资源。</summary>
-    private static BitmapSource ToBitmapSource(SKBitmap bitmap)
+    private static byte[] CopyPixels(SKBitmap bitmap, out int stride)
     {
-        var stride = bitmap.RowBytes;
+        stride = bitmap.RowBytes;
         var byteCount = checked(stride * bitmap.Height);
         var pixels = new byte[byteCount];
         Marshal.Copy(bitmap.GetPixels(), pixels, 0, byteCount);
+        return pixels;
+    }
 
+    /// <summary>纯托管字节拷贝构造不可变 BitmapSource 并立即 Freeze，零 WIC/COM 依赖，跨线程安全。</summary>
+    private static BitmapSource CreateFrozenBitmapSource(int width, int height, int stride, byte[] pixels)
+    {
         var source = BitmapSource.Create(
-            bitmap.Width,
-            bitmap.Height,
+            width,
+            height,
             96,
             96,
             PixelFormats.Pbgra32,

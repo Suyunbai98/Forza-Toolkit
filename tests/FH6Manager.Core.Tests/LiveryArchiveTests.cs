@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO.Compression;
 using System.Text;
+using FH6Manager.Core.Backup;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Codecs;
 using FH6Manager.Core.Livery;
@@ -198,6 +200,67 @@ public sealed class LiveryArchiveTests : IDisposable
 
         Assert.Equal("old", File.ReadAllText(dest));
         Assert.Empty(Directory.GetFiles(outDir, "*.tmp-*"));
+    }
+
+    [Fact]
+    public void ScanDefaultsToHeaderOnlyAndParseSectionsPreservesSectionCount()
+    {
+        var name = "Livery_0123_20260102030405";
+        var dir = CreateContainer(name, 123);
+        var saveRoot = Path.GetDirectoryName(dir)!;
+        var loc = new SaveLocation
+        {
+            ContainersRoot = saveRoot,
+            PgsUserRoot = saveRoot,
+            CurrentLink = saveRoot,
+            VersionFolder = "1",
+        };
+
+        // 默认 parseSections = false：走轻量 ParseHeader，车号与层数正确且 SectionCount == 0
+        var fast = Assert.Single(LiveryLibrary.Scan(loc, CarCatalog.Empty));
+        Assert.Equal(123, fast.CarId);
+        Assert.Equal(0, fast.SectionCount);
+        Assert.Equal("Test Livery", fast.Title);
+
+        // parseSections = true（CLI JSON 兼容）：保留完整 SectionCount
+        var full = Assert.Single(LiveryLibrary.Scan(loc, CarCatalog.Empty, parseSections: true));
+        Assert.Equal(123, full.CarId);
+        Assert.True(full.SectionCount > 0, $"Expected SectionCount > 0 with parseSections: true, got {full.SectionCount}");
+    }
+
+    [Fact]
+    public void SaveProfilesMeasureSkipsDirectoryReparsePointsWithoutLooping()
+    {
+        var containersRoot = Path.Combine(_root, "measure-root");
+        var container = Path.Combine(containersRoot, "Livery_0100_20260101000000");
+        Directory.CreateDirectory(container);
+        var sampleFile = Path.Combine(container, "sample.bin");
+        File.WriteAllBytes(sampleFile, new byte[128]);
+
+        // 在容器内构造指向父目录的 NTFS Junction（重解析点环），验证 Measure 跳过重解析点不陷入死循环。
+        var loopLink = Path.Combine(container, "loop-junction");
+        var psi = new ProcessStartInfo("cmd.exe", $"/c mklink /J \"{loopLink}\" \"{containersRoot}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+        };
+        using (var proc = Process.Start(psi)!)
+            proc.WaitForExit(5000);
+
+        try
+        {
+            var (count, bytes, modified) = SaveProfiles.Measure(containersRoot);
+            Assert.Equal(1, count);
+            Assert.Equal(128, bytes);
+            Assert.NotEqual(DateTimeOffset.MinValue, modified);
+        }
+        finally
+        {
+            // 删除目录联接本身（不递归删目标）
+            try { if (Directory.Exists(loopLink)) Directory.Delete(loopLink, recursive: false); } catch { }
+        }
     }
 
     public void Dispose()

@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.IO;
 using System.Text;
 using System.Windows.Threading;
@@ -289,6 +290,111 @@ public sealed class StartupAndViewModelTests : IDisposable
             Assert.Single(vm.Tuning.View.Cast<TuningCard>());
             return Task.CompletedTask;
         });
+    }
+
+    [Fact]
+    public void SoftwareRenderingCliAndEnvFlagsWork()
+    {
+        App.ParseArgs(["--software", "--native-chrome"]);
+        Assert.True(App.SoftwareRenderingOverride);
+        Assert.True(App.NativeChromeOverride);
+        Assert.True(App.ShouldUseSoftwareRendering(settingValue: false, envValue: ""));
+
+        App.ParseArgs([]);
+        Assert.False(App.SoftwareRenderingOverride);
+        Assert.False(App.NativeChromeOverride);
+        Assert.False(App.ShouldUseSoftwareRendering(settingValue: false, envValue: ""));
+        Assert.True(App.ShouldUseSoftwareRendering(settingValue: true, envValue: ""));
+        Assert.True(App.ShouldUseSoftwareRendering(settingValue: false, envValue: "1"));
+        Assert.True(App.ShouldUseSoftwareRendering(settingValue: false, envValue: "true"));
+    }
+
+    [Fact]
+    public async Task LoadLiveryConsolidatesViewRefreshAndManifestPollingSkipsUnfilteredRefresh()
+    {
+        var save = CreateSaveWithLiveries(12);
+        var profile = new SaveProfile
+        {
+            Key = "u_refresh_test",
+            AccountId = "test",
+            DisplayName = "Test",
+            Location = new SaveLocation
+            {
+                ContainersRoot = save,
+                PgsUserRoot = _root,
+                CurrentLink = _root,
+                VersionFolder = "1",
+                Game = GameTitle.FH6,
+            },
+            ContainerCount = 12,
+            TotalBytes = 100,
+            LastModified = DateTimeOffset.Now,
+            GameRunning = false,
+        };
+
+        await RunOnStaDispatcherAsync(async () =>
+        {
+            using var vm = new MainViewModel();
+            var resetCount = 0;
+            ((INotifyCollectionChanged)vm.View).CollectionChanged += (_, e) =>
+            {
+                if (e.Action == NotifyCollectionChangedAction.Reset)
+                    resetCount++;
+            };
+
+            await vm.LoadLiveryAsync(profile);
+
+            // 启动加载期间合并为 <= 1 次全量 View.Refresh（旧版为 3 次 + 逐项 Add）
+            Assert.Equal(12, vm.Items.Count);
+            Assert.True(resetCount <= 1, $"Expected <= 1 View Reset during LoadLiveryAsync, got {resetCount}");
+
+            // 非筛选态（SelectedAppliedFilterIndex == 0）刷新 .manifest 不得触发 View.Refresh()
+            resetCount = 0;
+            Assert.Equal(0, vm.SelectedAppliedFilterIndex);
+            await vm.RefreshAppliedStateAsync(force: true);
+            Assert.Equal(0, resetCount);
+        });
+    }
+
+    [Fact]
+    public void StartupDiagnosticsWritesRotatesAt256KbAndIgnoresUnwritableTargets()
+    {
+        var logDir = Path.Combine(_root, "diag-logs");
+        var logPath = Path.Combine(logDir, "startup.log");
+
+        Assert.True(StartupDiagnostics.BeginSession(softwareRendering: true, logPath: logPath));
+        Assert.True(StartupDiagnostics.Mark("Phase.Scan", "count=42", logPath: logPath));
+        var text = File.ReadAllText(logPath, Encoding.UTF8);
+        Assert.Contains("Startup Session", text);
+        Assert.Contains("SoftwareRequested=True", text);
+        Assert.Contains("Phase.Scan | count=42", text);
+
+        // 超过 256 KB 自动轮转到 startup.log.1
+        using (var fs = new FileStream(logPath, FileMode.Create, FileAccess.Write))
+            fs.SetLength(StartupDiagnostics.MaxLogBytes);
+
+        Assert.True(StartupDiagnostics.TryWriteLine("after-rotation-line", logPath));
+        Assert.True(File.Exists(logPath + ".1"));
+        Assert.Equal(StartupDiagnostics.MaxLogBytes, new FileInfo(logPath + ".1").Length);
+        Assert.True(new FileInfo(logPath).Length < 4096);
+        Assert.Contains("after-rotation-line", File.ReadAllText(logPath, Encoding.UTF8));
+
+        // 不可写路径（父目录被普通文件占用 / 只读文件）绝不抛异常，安全返回 false
+        var blockingFile = Path.Combine(_root, "block-diag");
+        File.WriteAllText(blockingFile, "x");
+        Assert.False(StartupDiagnostics.TryWriteLine("ignored", Path.Combine(blockingFile, "startup.log")));
+
+        var roPath = Path.Combine(logDir, "ro-startup.log");
+        File.WriteAllText(roPath, "locked");
+        File.SetAttributes(roPath, FileAttributes.ReadOnly);
+        try
+        {
+            Assert.False(StartupDiagnostics.TryWriteLine("ignored", roPath));
+        }
+        finally
+        {
+            File.SetAttributes(roPath, FileAttributes.Normal);
+        }
     }
 
     public void Dispose()

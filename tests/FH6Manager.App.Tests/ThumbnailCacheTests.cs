@@ -52,21 +52,23 @@ public sealed class ThumbnailCacheTests
             Assert.NotNull(first);
             Assert.Equal(64, first!.PixelWidth);
             Assert.Equal(43, first.PixelHeight);
+            Assert.True(ThumbnailCacheWriter.WaitUntilIdle(5000));
             Assert.True(File.Exists(cachePath));
 
-            // 热缓存：只读 stat 键 + BitmapImage 直接加载 PNG。
+            // 热缓存：只读 stat 键 + Skia 解码 PNG（无文件句柄锁）。
             var hot = ThumbnailLoader.Load(source, 64);
             Assert.NotNull(hot);
             Assert.Equal(64, hot!.PixelWidth);
 
-            // 损坏缓存：自动冷解码并覆盖重建。
+            // 损坏缓存：立即覆盖写文件不得因文件锁失败；再次加载自动冷解码并异步覆盖重建。
             File.WriteAllText(cachePath, "not a png");
             var repaired = ThumbnailLoader.Load(source, 64);
             Assert.NotNull(repaired);
             Assert.Equal(64, repaired!.PixelWidth);
+            Assert.True(ThumbnailCacheWriter.WaitUntilIdle(5000));
             Assert.True(new FileInfo(cachePath).Length > 20);
 
-            // 同一次运行内再次访问重建后的同一缓存路径：IgnoreImageCache 必须读到新文件。
+            // 同一次运行内再次访问重建后的同一缓存路径：立即读到新文件。
             var hotAfterRepair = ThumbnailLoader.Load(source, 64);
             Assert.NotNull(hotAfterRepair);
             Assert.Equal(64, hotAfterRepair!.PixelWidth);

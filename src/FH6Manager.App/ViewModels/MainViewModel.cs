@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
+using System.Diagnostics;
 using System.IO;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Data;
+using System.Windows.Media.Imaging;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Backup;
 using FH6Manager.Core.Cars;
@@ -39,11 +41,14 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _selectedSort = SortOptions[0];
         _selectedNav = NavItems[0];
 
-        Items = new ObservableCollection<LiveryCard>();
+        _items = new BulkObservableCollection<LiveryCard>();
+        Items = _items;
         View = CollectionViewSource.GetDefaultView(Items);
         View.Filter = o => o is LiveryCard card && MatchesFilter(card);
         ApplySort();
     }
+
+    private readonly BulkObservableCollection<LiveryCard> _items;
 
     public TuningViewModel Tuning { get; } = new();
 
@@ -93,6 +98,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             View.SortDescriptions.Clear();
             View.SortDescriptions.Add(new SortDescription(_selectedSort.Property, _selectedSort.Direction));
         }
+
+        RequestInitialViewportThumbnails();
     }
 
     private CarFilterOption? _selectedCarFilter;
@@ -102,7 +109,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         get => _selectedCarFilter;
         set
         {
-            if (Set(ref _selectedCarFilter, value)) View.Refresh();
+            if (Set(ref _selectedCarFilter, value))
+            {
+                View.Refresh();
+                RequestInitialViewportThumbnails();
+            }
         }
     }
 
@@ -138,7 +149,12 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public bool CompactLiveryBadges
     {
         get => _compactLiveryBadges;
-        set => Set(ref _compactLiveryBadges, value);
+        set
+        {
+            if (!Set(ref _compactLiveryBadges, value)) return;
+            foreach (var card in Items)
+                card.CompactBadges = value;
+        }
     }
 
     // ---- 已喷涂检测（.manifest 三态）----
@@ -152,7 +168,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         {
             var clamped = Math.Clamp(value, 0, 2);
             if (!CanFilterApplied && clamped != 0) clamped = 0;
-            if (Set(ref _selectedAppliedFilterIndex, clamped)) View.Refresh();
+            if (Set(ref _selectedAppliedFilterIndex, clamped))
+            {
+                View.Refresh();
+                RequestInitialViewportThumbnails();
+            }
         }
     }
 
@@ -255,14 +275,17 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     _manifestAccountId = accountId;
                     _manifestSignature = snapshot.Signature;
 
+                    var appliedCount = 0;
                     if (snapshot.Available)
                     {
                         foreach (var card in Items)
                         {
                             var tokens = card.Item.LiveryTokens;
-                            card.IsApplied = tokens.Count > 0
+                            var applied = tokens.Count > 0
                                 ? tokens.Any(snapshot.Tokens.Contains)
-                                : null;
+                                : (bool?)null;
+                            card.IsApplied = applied;
+                            if (applied == true) appliedCount++;
                         }
                     }
                     else
@@ -271,13 +294,25 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
                     }
 
                     CanFilterApplied = snapshot.Available;
+                    var filterIndexBefore = SelectedAppliedFilterIndex;
                     if (!snapshot.Available) SelectedAppliedFilterIndex = 0; // 待检测时绝不筛选“未喷涂”
                     AppliedSummary = snapshot.Available
-                        ? $"已喷涂 {Items.Count(c => c.IsApplied == true)} 个"
+                        ? $"已喷涂 {appliedCount} 个"
                         : "喷涂状态：待检测";
                     if (Status.StartsWith("涂装 ", StringComparison.Ordinal))
                         Status = BuildSummaryStatus();
-                    View.Refresh();
+
+                    // 仅在启用已喷涂/未喷涂筛选且未被上述归零触发刷新时才重建 View，避免常规态 2.5s 轮询反复整表重排。
+                    if (SelectedAppliedFilterIndex != 0)
+                    {
+                        View.Refresh();
+                        RequestInitialViewportThumbnails();
+                    }
+                    else if (currentForce)
+                    {
+                        StartupDiagnostics.Mark("RefreshAppliedStateAsync", $"available={snapshot.Available} applied={appliedCount}");
+                    }
+                    _ = filterIndexBefore;
                 }
                 catch (Exception)
                 {
@@ -316,6 +351,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
             {
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSearchText)));
                 View.Refresh();
+                RequestInitialViewportThumbnails();
             }
         }
     }
@@ -325,7 +361,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public LiveryCard? Selected
     {
         get => _selected;
-        set => Set(ref _selected, value);
+        set
+        {
+            if (Set(ref _selected, value) && value is { Thumbnail: null })
+                _viewportLoader?.Prioritize([value]);
+        }
     }
 
     public SaveProfile? SelectedProfile
@@ -470,7 +510,11 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     public async Task InitializeAsync(string? rootOverride = null)
     {
         Status = "正在查找存档…";
+        var discoverSw = Stopwatch.StartNew();
         var profiles = await Task.Run(SaveProfiles.DiscoverAll);
+        StartupDiagnostics.Mark(
+            "SaveProfiles.DiscoverAll",
+            $"profiles={profiles.Count} containers={profiles.Sum(p => p.ContainerCount)} ms={discoverSw.ElapsedMilliseconds}");
 
         if (!string.IsNullOrWhiteSpace(rootOverride) && Directory.Exists(rootOverride))
         {
@@ -526,39 +570,64 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         await LoadLiveryAsync(SelectedProfile);
     }
 
+    private const int InitialPrefetchCount = 36;
+    private const int SmallLibraryEagerThreshold = 60;
+
     public async Task LoadLiveryAsync(SaveProfile profile)
     {
         var gen = Interlocked.Increment(ref _loadGeneration);
-        _thumbnailCts?.Cancel();
+        _viewportLoader?.Dispose();
+        _viewportLoader = null;
 
         Busy = true;
         Status = $"正在扫描 {profile.DisplayName}…";
 
+        var timing = SettingsStore.Current.InGame.Snapshot();
+        var compactBadges = _compactLiveryBadges;
+        var scanSw = Stopwatch.StartNew();
+
         var result = await Task.Run(() =>
         {
             var catalog = CarCatalog.LoadDefault(profile.Location.Game);
-            return new LoadResult(catalog, LiveryLibrary.Scan(profile.Location, catalog));
+            var liveries = LiveryLibrary.Scan(profile.Location, catalog);
+            var layout = InGameLiveryLayout.Build(liveries, timing.Rows, timing.ServerLiveriesOffset);
+            var cards = new List<LiveryCard>(liveries.Count);
+            var withThumb = 0;
+
+            foreach (var item in liveries)
+            {
+                var card = new LiveryCard(item) { CompactBadges = compactBadges };
+                if (layout.TryGetSlot(item.ContainerName, out var slot))
+                    card.SetGameSlot(slot);
+                if (!string.IsNullOrWhiteSpace(item.ThumbnailPath))
+                    withThumb++;
+                cards.Add(card);
+            }
+
+            var filters = BuildCarFilters(cards);
+            return new LoadResult(catalog, layout, cards, filters, withThumb);
         });
+
+        StartupDiagnostics.Mark(
+            "LiveryLibrary.Scan",
+            $"count={result.Cards.Count} withThumb={result.WithThumbnailCount} ms={scanSw.ElapsedMilliseconds}");
 
         if (gen != _loadGeneration || _disposed) return;
 
-        Items.Clear();
+        var uiBindSw = Stopwatch.StartNew();
         Selected = null;
-
         CarCatalogCount = result.Catalog.Count;
         SaveRoot = profile.Location.ContainersRoot;
-
-        foreach (var item in result.Liveries)
-            Items.Add(new LiveryCard(item));
-
-        ApplyInGameLayout();
+        GameLayout = result.Layout;
+        ApplyCarFilters(result.Filters, refreshView: false);
+        _items.ReplaceAll(result.Cards);
 
         CanFilterApplied = false;
         Status = BuildSummaryStatus();
-
         Selected = Items.FirstOrDefault();
         Busy = false;
-        RebuildCarFilters();
+
+        StartupDiagnostics.Mark("LoadLiveryAsync.UiBind", $"items={Items.Count} ms={uiBindSw.ElapsedMilliseconds}");
 
         _manifestSignature = null;
         _manifestPath = null;
@@ -567,20 +636,68 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
         EnsureManifestTimer();
 
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = new CancellationTokenSource();
-        _ = LoadThumbnailsAsync(_thumbnailCts.Token);
+        _viewportLoader = new ThumbnailViewportLoader<LiveryCard>(
+            card => card.Item.ThumbnailPath,
+            card => card.Thumbnail as BitmapSource,
+            (card, image) => card.Thumbnail = image,
+            () => Selected,
+            maxWidth: 360,
+            diagnosticsTag: "ThumbnailBatchLoader.Livery");
+
+        RequestInitialViewportThumbnails();
     }
 
-    private CancellationTokenSource? _thumbnailCts;
+    private ThumbnailViewportLoader<LiveryCard>? _viewportLoader;
 
-    private Task LoadThumbnailsAsync(CancellationToken token) =>
-        ThumbnailBatchLoader.LoadAllAsync(
-            Items.ToList(),
-            card => card.Item.ThumbnailPath,
-            (card, image) => card.Thumbnail = image,
-            maxWidth: 360,
-            token);
+    private void RequestInitialViewportThumbnails()
+    {
+        if (_viewportLoader is null) return;
+        var count = Items.Count;
+        if (count == 0) return;
+
+        var last = count <= SmallLibraryEagerThreshold ? count - 1 : Math.Min(count - 1, InitialPrefetchCount - 1);
+        RequestVisibleThumbnails(0, last);
+    }
+
+    /// <summary>由虚拟化面板通知当前可见索引区间（按 View 实际排序顺序优先解码视口卡片）。</summary>
+    public void RequestVisibleThumbnails(int firstIndex, int lastIndex)
+    {
+        var loader = _viewportLoader;
+        if (loader is null || _disposed) return;
+
+        var viewCards = View.Cast<LiveryCard>().ToList();
+        if (viewCards.Count == 0) return;
+
+        var start = Math.Clamp(firstIndex, 0, viewCards.Count - 1);
+        var end = Math.Clamp(lastIndex, start, viewCards.Count - 1);
+
+        // 小库全量预加载；大库仅优先解码可见区 + 适量邻近缓冲，严格控内存与 CPU。
+        int fetchStart;
+        int fetchEnd;
+        if (viewCards.Count <= SmallLibraryEagerThreshold)
+        {
+            fetchStart = 0;
+            fetchEnd = viewCards.Count - 1;
+        }
+        else
+        {
+            fetchStart = Math.Max(0, start - 6);
+            fetchEnd = Math.Min(viewCards.Count - 1, end + 12);
+        }
+
+        var targets = new List<LiveryCard>(fetchEnd - fetchStart + 1);
+        // 可见区卡片排最前，缓冲行排后面，确保首屏最先出现
+        for (var i = start; i <= end; i++) targets.Add(viewCards[i]);
+        for (var i = end + 1; i <= fetchEnd; i++) targets.Add(viewCards[i]);
+        for (var i = start - 1; i >= fetchStart; i--) targets.Add(viewCards[i]);
+
+        var retainStart = Math.Max(0, start - 36);
+        var retainEnd = Math.Min(viewCards.Count - 1, end + 36);
+        var retainWindow = new List<LiveryCard>(retainEnd - retainStart + 1);
+        for (var i = retainStart; i <= retainEnd; i++) retainWindow.Add(viewCards[i]);
+
+        loader.Prioritize(targets, retainWindow);
+    }
 
     public void Dispose()
     {
@@ -590,9 +707,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _manifestTimer?.Stop();
         _manifestTimer = null;
 
-        try { _thumbnailCts?.Cancel(); } catch { /* 忽略 */ }
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = null;
+        _viewportLoader?.Dispose();
+        _viewportLoader = null;
 
         Tuning.Dispose();
     }
@@ -631,28 +747,42 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _ => true,
     };
 
-    internal void RebuildCarFilters()
+    internal void RebuildCarFilters() => ApplyCarFilters(BuildCarFilters(Items), refreshView: true);
+
+    private static List<CarFilterOption> BuildCarFilters(IReadOnlyList<LiveryCard> cards)
+    {
+        var list = new List<CarFilterOption> { new(null, cards.Count) };
+        foreach (var group in cards.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
+                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(new CarFilterOption(group.First().Brand, group.Count()));
+        }
+
+        return list;
+    }
+
+    private void ApplyCarFilters(IReadOnlyList<CarFilterOption> filters, bool refreshView)
     {
         var previous = SelectedCarFilter?.Brand;
 
         CarFilters.Clear();
-        CarFilters.Add(new CarFilterOption(null, Items.Count));
-
-        foreach (var group in Items.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
-                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            CarFilters.Add(new CarFilterOption(group.First().Brand, group.Count()));
-        }
+        foreach (var option in filters)
+            CarFilters.Add(option);
 
         _selectedCarFilter = previous is null
             ? CarFilters[0]
             : CarFilters.FirstOrDefault(f => string.Equals(f.Brand, previous, StringComparison.OrdinalIgnoreCase)) ?? CarFilters[0];
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
-        View.Refresh();
+        if (refreshView) View.Refresh();
     }
 
-    private sealed record LoadResult(CarCatalog Catalog, IReadOnlyList<LiveryItem> Liveries);
+    private sealed record LoadResult(
+        CarCatalog Catalog,
+        InGameLiveryLayout Layout,
+        List<LiveryCard> Cards,
+        List<CarFilterOption> Filters,
+        int WithThumbnailCount);
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)
     {

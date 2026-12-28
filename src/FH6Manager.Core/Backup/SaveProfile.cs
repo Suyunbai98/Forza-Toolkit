@@ -49,23 +49,50 @@ public static class SaveProfiles
         return result.OrderByDescending(p => p.LastModified).ToList();
     }
 
-    private static (int Count, long Bytes, DateTimeOffset Modified) Measure(string root)
+    internal static (int Count, long Bytes, DateTimeOffset Modified) Measure(string root)
     {
         var count = 0;
         long bytes = 0;
         var modified = DateTimeOffset.MinValue;
 
+        var dirOptions = new EnumerationOptions
+        {
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+        };
+        var fileOptions = new EnumerationOptions
+        {
+            RecurseSubdirectories = true,
+            IgnoreInaccessible = true,
+            AttributesToSkip = FileAttributes.ReparsePoint,
+            MaxRecursionDepth = 4,
+        };
+
         try
         {
-            foreach (var dir in Directory.EnumerateDirectories(root))
+            foreach (var dir in Directory.EnumerateDirectories(root, "*", dirOptions))
             {
                 count++;
-                foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+                try
                 {
-                    var info = new FileInfo(file);
-                    bytes += info.Length;
-                    if (info.LastWriteTimeUtc > modified.UtcDateTime)
-                        modified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                    foreach (var file in Directory.EnumerateFiles(dir, "*", fileOptions))
+                    {
+                        try
+                        {
+                            var info = new FileInfo(file);
+                            bytes += info.Length;
+                            if (info.LastWriteTimeUtc > modified.UtcDateTime)
+                                modified = new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero);
+                        }
+                        catch (Exception)
+                        {
+                            // 单文件不可访问忽略
+                        }
+                    }
+                }
+                catch (Exception)
+                {
+                    // 单个坏目录不影响其余容器统计
                 }
             }
         }

@@ -17,6 +17,7 @@ public partial class SettingsView : UserControl
     private bool _loadingTheme;
     private bool _loadingHud;
     private bool _loadingInGame;
+    private int _statsGeneration;
 
     private static readonly (int Hold, int Interval, int Wrap, int Turn, int Switch)[] InGamePresets =
     [
@@ -28,7 +29,8 @@ public partial class SettingsView : UserControl
     public SettingsView()
     {
         InitializeComponent();
-        Loaded += (_, _) => Refresh();
+        // 延迟至首次可见再刷新，避免启动期在隐藏态同步构造 HudService、Skia 渲染器与重复解析车表。
+        Loaded += (_, _) => { if (IsVisible) Refresh(); };
         IsVisibleChanged += (_, e) => { if (e.NewValue is true) Refresh(); };
     }
 
@@ -37,6 +39,7 @@ public partial class SettingsView : UserControl
         _loadingTheme = true;
         ThemeBox.SelectedIndex = ThemeManager.Current == ThemeManager.Light ? 1 : 0;
         CompactBadgesBox.IsChecked = SettingsStore.Current.CompactLiveryBadges;
+        SoftwareRenderingBox.IsChecked = SettingsStore.Current.SoftwareRendering;
         _loadingTheme = false;
 
         var info = Assembly.GetExecutingAssembly()
@@ -47,11 +50,13 @@ public partial class SettingsView : UserControl
         RefreshHud();
         RefreshInGame();
 
-        var catalog = CarCatalog.LoadDefault((DataContext as MainViewModel)?.SelectedProfile?.Location.Game ?? Core.Save.GameTitle.FH6);
-        CarTableText.Text = $"{catalog.Count} 条（在线表 + 本地表合并）";
+        var vm = DataContext as MainViewModel;
+        if (vm is not null && vm.CarCatalogCount > 0)
+            CarTableText.Text = $"{vm.CarCatalogCount} 条（在线表 + 本地表合并）";
+        else
+            CarTableText.Text = "读取中…";
 
-        var (files, bytes) = ThumbnailCache.GetStats();
-        CacheText.Text = $"{files} 个文件 · {bytes / 1024.0 / 1024:0.0} MB";
+        CacheText.Text = "统计中…";
         CachePathText.Text = ThumbnailCache.Root;
 
         BackupPathText.Text = BackupService.DefaultRoot;
@@ -61,7 +66,31 @@ public partial class SettingsView : UserControl
         SettingsErrorText.Visibility = string.IsNullOrEmpty(SettingsStore.LastError)
             ? Visibility.Collapsed
             : Visibility.Visible;
-        SavePathText.Text = (DataContext as MainViewModel)?.SelectedProfile?.Location.ContainersRoot ?? "-";
+        SavePathText.Text = vm?.SelectedProfile?.Location.ContainersRoot ?? "-";
+
+        _ = RefreshAsyncStatsAsync(vm?.SelectedProfile?.Location.Game ?? Core.Save.GameTitle.FH6, vm?.CarCatalogCount ?? 0);
+    }
+
+    private async Task RefreshAsyncStatsAsync(Core.Save.GameTitle game, int knownCatalogCount)
+    {
+        var gen = Interlocked.Increment(ref _statsGeneration);
+        try
+        {
+            var stats = await Task.Run(() =>
+            {
+                var catalogCount = knownCatalogCount > 0 ? knownCatalogCount : CarCatalog.LoadDefault(game).Count;
+                var cache = ThumbnailCache.GetStats();
+                return (catalogCount, cache.Files, cache.Bytes);
+            });
+
+            if (gen != _statsGeneration || !IsLoaded) return;
+            CarTableText.Text = $"{stats.catalogCount} 条（在线表 + 本地表合并）";
+            CacheText.Text = $"{stats.Files} 个文件 · {stats.Bytes / 1024.0 / 1024:0.0} MB";
+        }
+        catch (Exception)
+        {
+            // 异步统计异常不影响设置页显示
+        }
     }
 
     private void RefreshHud()
@@ -294,6 +323,13 @@ public partial class SettingsView : UserControl
         SettingsStore.Save();
         if (DataContext is MainViewModel vm)
             vm.CompactLiveryBadges = compact;
+    }
+
+    private void OnSoftwareRenderingChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingTheme || SoftwareRenderingBox is null) return;
+        SettingsStore.Current.SoftwareRendering = SoftwareRenderingBox.IsChecked == true;
+        SettingsStore.Save();
     }
 
     private async void OnUpdateCarsClick(object sender, RoutedEventArgs e)

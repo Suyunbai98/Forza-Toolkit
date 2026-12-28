@@ -23,7 +23,7 @@ internal static class LiveryCommand
         if (catalog.Count == 0)
             Console.Error.WriteLine("[warn] 未找到 car_ids.json，车名将显示为 Car #<id>");
 
-        var items = LiveryLibrary.Scan(location, catalog);
+        var items = LiveryLibrary.Scan(location, catalog, parseSections: true);
 
         if (args.Contains("--json"))
         {

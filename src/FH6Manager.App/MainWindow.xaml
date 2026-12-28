@@ -358,27 +358,35 @@
 
         <ListBox Grid.Row="1" x:Name="Cards" ItemsSource="{Binding View}" SelectedItem="{Binding Selected}"
                  SelectionMode="Extended"
-                 Background="Transparent" BorderThickness="0" Padding="20,10,4,16"
+                 Background="Transparent" BorderThickness="0" Padding="20,10,20,16"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto">
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
-              <controls:CenteredWrapPanel/>
+              <controls:VirtualizingCenteredWrapPanel
+                  ItemBaseWidth="252" ItemBaseHeight="220" ItemSpacingX="16" ItemSpacingY="16"
+                  ZoomScale="{Binding DataContext.ZoomScale, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                  Loaded="OnLiveryPanelLoaded"/>
             </ItemsPanelTemplate>
           </ListBox.ItemsPanel>
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
-              <Setter Property="Margin" Value="0,0,16,16"/>
+              <Setter Property="Margin" Value="0"/>
               <Setter Property="Padding" Value="0"/>
               <Setter Property="Cursor" Value="Hand"/>
               <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="B" CornerRadius="12" Background="{DynamicResource Card}"
-                            BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
-                      <ContentPresenter/>
-                    </Border>
+                    <Viewbox Stretch="Fill">
+                      <Border x:Name="B" Width="252" Height="220" CornerRadius="12" Background="{DynamicResource Card}"
+                              BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
+                        <ContentPresenter/>
+                      </Border>
+                    </Viewbox>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsMouseOver" Value="True">
                         <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
@@ -395,11 +403,10 @@
           </ListBox.ItemContainerStyle>
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <StackPanel ToolTip="{Binding Tooltip}" Width="250"
-                          LayoutTransform="{Binding DataContext.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
+              <StackPanel ToolTip="{Binding Tooltip}" Width="250" Height="218">
                 <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
                   <Grid>
-                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="Linear"/>
                     <Border HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,6,0"
                             CornerRadius="6" Padding="6,2"
                             Visibility="{Binding HasGamePosition, Converter={StaticResource BoolToVis}}">
@@ -407,13 +414,9 @@
                         <Style TargetType="Border">
                           <Setter Property="Background" Value="{DynamicResource PosBadgeBg}"/>
                           <Style.Triggers>
-                            <MultiDataTrigger>
-                              <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
-                                <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
-                              </MultiDataTrigger.Conditions>
+                            <DataTrigger Binding="{Binding ShowCompactAppliedStyle}" Value="True">
                               <Setter Property="Background" Value="{DynamicResource AppliedBadgeBg}"/>
-                            </MultiDataTrigger>
+                            </DataTrigger>
                           </Style.Triggers>
                         </Style>
                       </Border.Style>
@@ -422,34 +425,17 @@
                           <Style TargetType="TextBlock">
                             <Setter Property="Foreground" Value="{DynamicResource PosBadgeFg}"/>
                             <Style.Triggers>
-                              <MultiDataTrigger>
-                                <MultiDataTrigger.Conditions>
-                                  <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
-                                  <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
-                                </MultiDataTrigger.Conditions>
+                              <DataTrigger Binding="{Binding ShowCompactAppliedStyle}" Value="True">
                                 <Setter Property="Foreground" Value="{DynamicResource AppliedBadgeFg}"/>
-                              </MultiDataTrigger>
+                              </DataTrigger>
                             </Style.Triggers>
                           </Style>
                         </TextBlock.Style>
                       </TextBlock>
                     </Border>
                     <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="6,6,0,0"
-                            Background="{DynamicResource AppliedBadgeBg}" CornerRadius="6" Padding="6,2">
-                      <Border.Style>
-                        <Style TargetType="Border">
-                          <Setter Property="Visibility" Value="Collapsed"/>
-                          <Style.Triggers>
-                            <MultiDataTrigger>
-                              <MultiDataTrigger.Conditions>
-                                <Condition Binding="{Binding ShowAppliedBadge}" Value="True"/>
-                                <Condition Binding="{Binding DataContext.CompactLiveryBadges, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="False"/>
-                              </MultiDataTrigger.Conditions>
-                              <Setter Property="Visibility" Value="Visible"/>
-                            </MultiDataTrigger>
-                          </Style.Triggers>
-                        </Style>
-                      </Border.Style>
+                            Background="{DynamicResource AppliedBadgeBg}" CornerRadius="6" Padding="6,2"
+                            Visibility="{Binding ShowSeparateAppliedBadge, Converter={StaticResource BoolToVis}}">
                       <TextBlock Text="已喷涂" Foreground="{DynamicResource AppliedBadgeFg}" FontSize="10" FontWeight="SemiBold"/>
                     </Border>
                   </Grid>
@@ -707,28 +693,36 @@
           </StackPanel>
         </Grid>
 
-        <ListBox Grid.Row="1" ItemsSource="{Binding Tuning.View}" SelectedItem="{Binding Tuning.Selected}"
-                 Background="Transparent" BorderThickness="0" Padding="20,10,4,16"
+        <ListBox Grid.Row="1" x:Name="TuningCards" ItemsSource="{Binding Tuning.View}" SelectedItem="{Binding Tuning.Selected}"
+                 Background="Transparent" BorderThickness="0" Padding="20,10,20,16"
+                 ScrollViewer.CanContentScroll="True"
+                 VirtualizingPanel.IsVirtualizing="True"
+                 VirtualizingPanel.VirtualizationMode="Recycling"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                  ScrollViewer.VerticalScrollBarVisibility="Auto">
           <ListBox.ItemsPanel>
             <ItemsPanelTemplate>
-              <controls:CenteredWrapPanel/>
+              <controls:VirtualizingCenteredWrapPanel
+                  ItemBaseWidth="252" ItemBaseHeight="220" ItemSpacingX="16" ItemSpacingY="16"
+                  ZoomScale="{Binding DataContext.Tuning.ZoomScale, RelativeSource={RelativeSource AncestorType=ListBox}}"
+                  Loaded="OnTuningPanelLoaded"/>
             </ItemsPanelTemplate>
           </ListBox.ItemsPanel>
           <ListBox.ItemContainerStyle>
             <Style TargetType="ListBoxItem">
-              <Setter Property="Margin" Value="0,0,16,16"/>
+              <Setter Property="Margin" Value="0"/>
               <Setter Property="Padding" Value="0"/>
               <Setter Property="Cursor" Value="Hand"/>
               <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
-                    <Border x:Name="B" CornerRadius="12" Background="{DynamicResource Card}"
-                            BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
-                      <ContentPresenter/>
-                    </Border>
+                    <Viewbox Stretch="Fill">
+                      <Border x:Name="B" Width="252" Height="220" CornerRadius="12" Background="{DynamicResource Card}"
+                              BorderBrush="{DynamicResource CardBorder}" BorderThickness="1">
+                        <ContentPresenter/>
+                      </Border>
+                    </Viewbox>
                     <ControlTemplate.Triggers>
                       <Trigger Property="IsMouseOver" Value="True">
                         <Setter TargetName="B" Property="BorderBrush" Value="{DynamicResource CardBorderHover}"/>
@@ -745,11 +739,10 @@
           </ListBox.ItemContainerStyle>
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <StackPanel ToolTip="{Binding Tooltip}" Width="250"
-                          LayoutTransform="{Binding DataContext.Tuning.ZoomTransform, RelativeSource={RelativeSource AncestorType=ListBox}}">
+              <StackPanel ToolTip="{Binding Tooltip}" Width="250" Height="218">
                 <Border Height="134" CornerRadius="11,11,0,0" Background="{DynamicResource InputBg}" ClipToBounds="True">
                   <Grid>
-                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill"/>
+                    <Image Source="{Binding Thumbnail}" Stretch="UniformToFill" RenderOptions.BitmapScalingMode="Linear"/>
                     <TextBlock Text="无预览" Foreground="{DynamicResource TextGhost}" FontSize="11" HorizontalAlignment="Center"
                                VerticalAlignment="Center">
                       <TextBlock.Style>

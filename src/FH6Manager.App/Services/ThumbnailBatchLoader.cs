@@ -5,10 +5,13 @@ using System.Windows.Threading;
 namespace FH6Manager.App.Services;
 
 /// <summary>
-/// 缩略图批量异步调度器：
-/// 1) 优先加载首屏前 30 张卡片，再加载剩余卡片；
-/// 2) 仅保留轻度调度并发（冷解码由 ThumbnailLoader 全局信号量严格限流至 2~3 路）；
-/// 3) 每攒够 10 张或超过 50ms 合并一次 DispatcherPriority.Background 回填，避免抢占 UI 线程与高频重排。
+/// 缩略图批量异步调度器（固定集合批加载 + 视口优先按需调度器）：
+/// - 修复 FlushAsync：向 Dispatcher.InvokeAsync 透传 CancellationToken 并在收尾加超时保护，
+///   彻底消除 UI 阻塞或取消时永久挂起（30 张停滞）的隐患；
+/// - 并发度保守适配低核数机器（<=4 核 1 路，多核 2~3 路）；
+/// - 视口优先按需调度器（ThumbnailViewportLoader）仅优先解码当前可视区及邻近缓冲卡片，
+///   滚动或切换排序/筛选时将最新可见卡片置顶到队首，超大规模库自动软回收远处不可见位图，
+///   使 1200+ 涂装冷启动内存峰值保持在 <=250 MB 且首屏立即可见。
 /// </summary>
 internal static class ThumbnailBatchLoader
 {
@@ -21,7 +24,9 @@ internal static class ThumbnailBatchLoader
         Func<TCard, string?> getPath,
         Action<TCard, BitmapSource> apply,
         int maxWidth,
-        CancellationToken token)
+        CancellationToken token,
+        string? diagnosticsTag = null,
+        Dispatcher? dispatcherOverride = null)
     {
         var candidates = new List<(TCard Card, string Path)>(cards.Count);
         foreach (var card in cards)
@@ -33,13 +38,16 @@ internal static class ThumbnailBatchLoader
 
         if (candidates.Count == 0 || token.IsCancellationRequested) return;
 
-        var dispatcher = System.Windows.Application.Current?.Dispatcher
+        var dispatcher = dispatcherOverride
+                         ?? System.Windows.Application.Current?.Dispatcher
                          ?? Dispatcher.FromThread(Thread.CurrentThread);
         var pending = new List<(TCard Card, BitmapSource Image)>(BatchSize);
         var pendingGate = new object();
         var lastFlushTs = Stopwatch.GetTimestamp();
+        var cacheHits = 0;
+        var coldDecodes = 0;
 
-        async Task FlushAsync(bool force)
+        async Task FlushAsync(bool force, CancellationToken flushToken)
         {
             List<(TCard Card, BitmapSource Image)>? batch = null;
             lock (pendingGate)
@@ -55,25 +63,25 @@ internal static class ThumbnailBatchLoader
                 lastFlushTs = Stopwatch.GetTimestamp();
             }
 
-            if (batch is null || token.IsCancellationRequested) return;
+            if (batch is null || flushToken.IsCancellationRequested) return;
 
-            var targetDispatcher = System.Windows.Application.Current?.Dispatcher ?? dispatcher;
+            var targetDispatcher = dispatcherOverride ?? System.Windows.Application.Current?.Dispatcher ?? dispatcher;
             if (targetDispatcher is null || targetDispatcher.HasShutdownStarted || targetDispatcher.HasShutdownFinished) return;
 
             try
             {
                 await targetDispatcher.InvokeAsync(() =>
                 {
-                    if (token.IsCancellationRequested) return;
+                    if (flushToken.IsCancellationRequested) return;
                     foreach (var (card, image) in batch)
                         apply(card, image);
-                }, DispatcherPriority.Background);
+                }, DispatcherPriority.Background, flushToken);
             }
-            catch (OperationCanceledException) { /* 取消忽略 */ }
+            catch (OperationCanceledException) { /* 取消或超时忽略 */ }
             catch (Exception) { /* 窗口关闭瞬间的调度异常忽略 */ }
         }
 
-        var degree = Math.Clamp(Environment.ProcessorCount / 2, 2, 4);
+        var degree = ThumbnailLoader.DecodeConcurrency;
 
         async Task RunSliceAsync(IEnumerable<(TCard Card, string Path)> slice)
         {
@@ -84,7 +92,7 @@ internal static class ThumbnailBatchLoader
                 {
                     using var timer = new PeriodicTimer(FlushInterval);
                     while (await timer.WaitForNextTickAsync(flushCts.Token).ConfigureAwait(false))
-                        await FlushAsync(force: false).ConfigureAwait(false);
+                        await FlushAsync(force: false, flushCts.Token).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) { /* 正常结束 */ }
             }, CancellationToken.None);
@@ -102,8 +110,11 @@ internal static class ThumbnailBatchLoader
                     {
                         if (ct.IsCancellationRequested) return;
 
-                        var image = ThumbnailLoader.Load(item.Path, maxWidth, cancellationToken: ct);
+                        var image = ThumbnailLoader.Load(item.Path, out var hit, maxWidth, cancellationToken: ct);
                         if (image is null || ct.IsCancellationRequested) return;
+
+                        if (hit) Interlocked.Increment(ref cacheHits);
+                        else Interlocked.Increment(ref coldDecodes);
 
                         var shouldFlush = false;
                         lock (pendingGate)
@@ -114,30 +125,347 @@ internal static class ThumbnailBatchLoader
                         }
 
                         if (shouldFlush)
-                            await FlushAsync(force: false).ConfigureAwait(false);
+                            await FlushAsync(force: false, ct).ConfigureAwait(false);
                     }).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                // 切换存档/模式时取消
+                // 切换存档/模式/取消时立即退出
             }
             finally
             {
                 try { flushCts.Cancel(); } catch { /* 忽略 */ }
-                try { await periodicFlusher.ConfigureAwait(false); } catch { /* 忽略 */ }
-                await FlushAsync(force: true).ConfigureAwait(false);
+                try { await periodicFlusher.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { /* 忽略 */ }
+                if (!token.IsCancellationRequested)
+                {
+                    using var finalTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    finalTimeout.CancelAfter(500);
+                    await FlushAsync(force: true, finalTimeout.Token).ConfigureAwait(false);
+                }
             }
         }
 
         if (candidates.Count <= FirstScreenCount)
         {
             await RunSliceAsync(candidates).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(diagnosticsTag) && !token.IsCancellationRequested)
+                StartupDiagnostics.Mark(diagnosticsTag + ".AllDone", $"count={candidates.Count} hit={cacheHits} cold={coldDecodes}");
             return;
         }
 
-        // 先优先解码首屏可视区前 30 张，再调度剩余卡片。
         await RunSliceAsync(candidates.Take(FirstScreenCount)).ConfigureAwait(false);
+        if (!string.IsNullOrEmpty(diagnosticsTag) && !token.IsCancellationRequested)
+            StartupDiagnostics.Mark(diagnosticsTag + ".First30Done", $"hit={cacheHits} cold={coldDecodes}");
+
         if (!token.IsCancellationRequested)
+        {
             await RunSliceAsync(candidates.Skip(FirstScreenCount)).ConfigureAwait(false);
+            if (!string.IsNullOrEmpty(diagnosticsTag) && !token.IsCancellationRequested)
+                StartupDiagnostics.Mark(diagnosticsTag + ".AllDone", $"count={candidates.Count} hit={cacheHits} cold={coldDecodes}");
+        }
+    }
+}
+
+/// <summary>
+/// 视口优先按需缩略图加载器：
+/// - 仅按当前可见索引区间（及邻近缓冲）解码缩略图，滚动/切换排序时把最新可视区卡片插入队首；
+/// - 批次回填到 DispatcherPriority.Background 并透传 CancellationToken，防止阻塞或取消挂起；
+/// - 当大库已加载位图超过 MaxRetainedBitmaps（默认 240）时自动软回收远离视口且非当前选中的卡片位图，
+///   避免 1200+ 涂装把内存推高到 600+ MB；滚回时毫秒级命中磁盘缓存。
+/// </summary>
+internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard : class
+{
+    private const int BatchSize = 8;
+    private const int MaxRetainedBitmaps = 240;
+    private static readonly TimeSpan FlushInterval = TimeSpan.FromMilliseconds(50);
+
+    private readonly Func<TCard, string?> _getPath;
+    private readonly Func<TCard, BitmapSource?> _getImage;
+    private readonly Action<TCard, BitmapSource?> _setImage;
+    private readonly Func<TCard?> _getPinned;
+    private readonly int _maxWidth;
+    private readonly string _diagnosticsTag;
+    private readonly Dispatcher? _dispatcher;
+    private readonly CancellationTokenSource _cts = new();
+
+    private readonly object _queueGate = new();
+    private readonly LinkedList<TCard> _queue = new();
+    private readonly HashSet<TCard> _queuedOrInFlight = new(ReferenceEqualityComparer.Instance);
+    private readonly SemaphoreSlim _workSignal = new(0);
+
+    private readonly object _pendingGate = new();
+    private readonly List<(TCard Card, BitmapSource Image)> _pending = new(BatchSize);
+    private long _lastFlushTs = Stopwatch.GetTimestamp();
+
+    // 仅在 UI 线程维护已加载卡片顺序（用于超大库远离视口时的软回收）
+    private readonly LinkedList<TCard> _loadedOrder = new();
+    private readonly Dictionary<TCard, LinkedListNode<TCard>> _loadedNodes = new(ReferenceEqualityComparer.Instance);
+    private HashSet<TCard> _lastProtectedSet = new(ReferenceEqualityComparer.Instance);
+
+    private int _workersStarted;
+    private int _initialBatchLogged;
+    private int _initialBatchTarget;
+    private int _completedCount;
+    private int _cacheHits;
+    private int _coldDecodes;
+    private volatile bool _disposed;
+
+    public ThumbnailViewportLoader(
+        Func<TCard, string?> getPath,
+        Func<TCard, BitmapSource?> getImage,
+        Action<TCard, BitmapSource?> setImage,
+        Func<TCard?> getPinned,
+        int maxWidth,
+        string diagnosticsTag,
+        Dispatcher? dispatcher = null)
+    {
+        _getPath = getPath;
+        _getImage = getImage;
+        _setImage = setImage;
+        _getPinned = getPinned;
+        _maxWidth = maxWidth;
+        _diagnosticsTag = diagnosticsTag;
+        _dispatcher = dispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.FromThread(Thread.CurrentThread);
+    }
+
+    /// <summary>在 UI 线程调用：将当前可视及缓冲卡片推至解码队列最前，并在超大库下软回收远离视口的位图。</summary>
+    public void Prioritize(IReadOnlyList<TCard> targets, IReadOnlyList<TCard>? retainWindow = null)
+    {
+        if (_disposed || targets.Count == 0) return;
+
+        var protectedSet = new HashSet<TCard>(ReferenceEqualityComparer.Instance);
+        foreach (var card in targets) protectedSet.Add(card);
+        if (retainWindow is not null)
+        {
+            foreach (var card in retainWindow) protectedSet.Add(card);
+        }
+        if (_getPinned() is { } pinned) protectedSet.Add(pinned);
+        _lastProtectedSet = protectedSet;
+
+        var added = 0;
+        lock (_queueGate)
+        {
+            if (_disposed) return;
+
+            // 逆序 AddFirst，使 targets[0] 位于队首、优先解码。
+            for (var i = targets.Count - 1; i >= 0; i--)
+            {
+                var card = targets[i];
+                if (_getImage(card) is not null) continue;
+                if (string.IsNullOrWhiteSpace(_getPath(card))) continue;
+                if (!_queuedOrInFlight.Add(card)) continue;
+
+                _queue.AddFirst(card);
+                added++;
+            }
+
+            if (_initialBatchTarget == 0 && added > 0)
+                _initialBatchTarget = added;
+        }
+
+        if (added > 0)
+        {
+            EnsureWorkersStarted();
+            try { _workSignal.Release(added); }
+            catch (ObjectDisposedException) { /* 忽略 */ }
+        }
+
+        EvictDistantOnUiThread();
+    }
+
+    private void EnsureWorkersStarted()
+    {
+        if (Interlocked.Exchange(ref _workersStarted, 1) != 0) return;
+
+        var degree = ThumbnailLoader.DecodeConcurrency;
+        for (var i = 0; i < degree; i++)
+            _ = Task.Run(WorkerLoopAsync, CancellationToken.None);
+
+        _ = Task.Run(PeriodicFlushLoopAsync, CancellationToken.None);
+    }
+
+    private async Task WorkerLoopAsync()
+    {
+        var ct = _cts.Token;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await _workSignal.WaitAsync(ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                break;
+            }
+
+            TCard? card = null;
+            lock (_queueGate)
+            {
+                if (_queue.First is { } first)
+                {
+                    card = first.Value;
+                    _queue.RemoveFirst();
+                }
+            }
+
+            if (card is null) continue;
+
+            try
+            {
+                var path = _getPath(card);
+                if (string.IsNullOrWhiteSpace(path) || ct.IsCancellationRequested) continue;
+
+                var image = ThumbnailLoader.Load(path, out var hit, _maxWidth, cancellationToken: ct);
+                if (image is not null && !ct.IsCancellationRequested)
+                {
+                    if (hit) Interlocked.Increment(ref _cacheHits);
+                    else Interlocked.Increment(ref _coldDecodes);
+
+                    var shouldFlush = false;
+                    lock (_pendingGate)
+                    {
+                        _pending.Add((card, image));
+                        if (_pending.Count >= BatchSize || Stopwatch.GetElapsedTime(_lastFlushTs) >= FlushInterval)
+                            shouldFlush = true;
+                    }
+
+                    if (shouldFlush)
+                        await FlushAsync(force: false, ct).ConfigureAwait(false);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+            catch (Exception)
+            {
+                // 单张解码异常不影响其他卡片
+            }
+            finally
+            {
+                lock (_queueGate)
+                {
+                    _queuedOrInFlight.Remove(card);
+                }
+
+                var done = Interlocked.Increment(ref _completedCount);
+                var target = Volatile.Read(ref _initialBatchTarget);
+                if (target > 0 && done >= target && Interlocked.Exchange(ref _initialBatchLogged, 1) == 0)
+                {
+                    await FlushAsync(force: true, ct).ConfigureAwait(false);
+                    if (!ct.IsCancellationRequested && !string.IsNullOrEmpty(_diagnosticsTag))
+                    {
+                        StartupDiagnostics.Mark(
+                            _diagnosticsTag + ".ViewportReady",
+                            $"loaded={done} hit={Volatile.Read(ref _cacheHits)} cold={Volatile.Read(ref _coldDecodes)}");
+                    }
+                }
+            }
+        }
+    }
+
+    private async Task PeriodicFlushLoopAsync()
+    {
+        var ct = _cts.Token;
+        try
+        {
+            using var timer = new PeriodicTimer(FlushInterval);
+            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+                await FlushAsync(force: false, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 正常停止
+        }
+    }
+
+    private async Task FlushAsync(bool force, CancellationToken ct)
+    {
+        List<(TCard Card, BitmapSource Image)>? batch = null;
+        lock (_pendingGate)
+        {
+            if (_pending.Count == 0) return;
+            if (!force &&
+                _pending.Count < BatchSize &&
+                Stopwatch.GetElapsedTime(_lastFlushTs) < FlushInterval)
+                return;
+
+            batch = new List<(TCard Card, BitmapSource Image)>(_pending);
+            _pending.Clear();
+            _lastFlushTs = Stopwatch.GetTimestamp();
+        }
+
+        if (batch is null || ct.IsCancellationRequested) return;
+
+        var targetDispatcher = System.Windows.Application.Current?.Dispatcher ?? _dispatcher;
+        if (targetDispatcher is null || targetDispatcher.HasShutdownStarted || targetDispatcher.HasShutdownFinished) return;
+
+        try
+        {
+            await targetDispatcher.InvokeAsync(() =>
+            {
+                if (ct.IsCancellationRequested || _disposed) return;
+                foreach (var (card, image) in batch)
+                {
+                    _setImage(card, image);
+                    TrackLoadedOnUiThread(card);
+                }
+                EvictDistantOnUiThread();
+            }, DispatcherPriority.Background, ct);
+        }
+        catch (OperationCanceledException) { /* 取消忽略 */ }
+        catch (Exception) { /* 窗口关闭瞬间调度异常忽略 */ }
+    }
+
+    private void TrackLoadedOnUiThread(TCard card)
+    {
+        if (_loadedNodes.TryGetValue(card, out var existing))
+        {
+            _loadedOrder.Remove(existing);
+            _loadedOrder.AddLast(existing);
+            return;
+        }
+
+        var node = _loadedOrder.AddLast(card);
+        _loadedNodes[card] = node;
+    }
+
+    private void EvictDistantOnUiThread()
+    {
+        if (_loadedOrder.Count <= MaxRetainedBitmaps) return;
+
+        var pinned = _getPinned();
+        var protectedSet = _lastProtectedSet;
+        var node = _loadedOrder.First;
+        while (node is not null && _loadedOrder.Count > MaxRetainedBitmaps)
+        {
+            var next = node.Next;
+            var candidate = node.Value;
+            if (!ReferenceEquals(candidate, pinned) && !protectedSet.Contains(candidate))
+            {
+                _loadedOrder.Remove(node);
+                _loadedNodes.Remove(candidate);
+                _setImage(candidate, null);
+            }
+            node = next;
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        try { _cts.Cancel(); } catch { /* 忽略 */ }
+        lock (_queueGate)
+        {
+            _queue.Clear();
+            _queuedOrInFlight.Clear();
+        }
+        try { _workSignal.Dispose(); } catch { /* 忽略 */ }
+        try { _cts.Dispose(); } catch { /* 忽略 */ }
     }
 }

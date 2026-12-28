@@ -40,7 +40,10 @@ public static class ThumbnailCache
         return $"{hash}_{info.Length}_{info.LastWriteTimeUtc.Ticks}_{maxWidth}";
     }
 
-    /// <summary>热缓存快路径：仅 stat 检查缓存文件，命中返回路径供 BitmapImage 直接加载。</summary>
+    /// <summary>快速无损 PNG 编码参数：用于单线程后台落盘，极大降低编码 CPU 开销。</summary>
+    private static readonly SKPngEncoderOptions FastPngOptions = new(SKPngEncoderFilterFlags.None, zLibLevel: 1);
+
+    /// <summary>热缓存快路径：仅 stat 检查缓存文件（完全只读，不修改访问时间以避免触发文件过滤驱动）。</summary>
     public static string? TryGetPath(string key)
     {
         if (!Enabled) return null;
@@ -48,13 +51,51 @@ public static class ThumbnailCache
         try
         {
             var path = PathFor(key);
-            if (!File.Exists(path)) return null;
-            try { File.SetLastAccessTimeUtc(path, DateTime.UtcNow); } catch { /* 忽略 */ }
+            return File.Exists(path) ? path : null;
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>将托管 BGRA 像素数组编码为快速 PNG 并原子写入磁盘缓存；成功返回路径，禁用或失败返回 null。</summary>
+    public static unsafe string? StorePixels(string key, int width, int height, int stride, byte[] pixels)
+    {
+        if (!Enabled || width <= 0 || height <= 0 || stride < width * 4 || pixels.Length < stride * height)
+            return null;
+
+        var temp = "";
+        try
+        {
+            var path = PathFor(key);
+            var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            SKData? encoded;
+            fixed (byte* ptr = pixels)
+            {
+                using var pixmap = new SKPixmap(info, (IntPtr)ptr, stride);
+                using var wstream = new SKDynamicMemoryWStream();
+                if (!pixmap.Encode(wstream, FastPngOptions)) return null;
+                encoded = wstream.DetachAsData();
+            }
+
+            if (encoded is null) return null;
+            using (encoded)
+            {
+                temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..6];
+                using (var stream = File.Create(temp)) encoded.SaveTo(stream);
+                File.Move(temp, path, overwrite: true);
+            }
+
             return path;
         }
         catch (Exception)
         {
             return null;
+        }
+        finally
+        {
+            try { if (temp.Length > 0 && File.Exists(temp)) File.Delete(temp); } catch { /* 忽略 */ }
         }
     }
 

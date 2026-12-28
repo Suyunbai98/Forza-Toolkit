@@ -28,6 +28,8 @@ public partial class App : Application
     public static string? HudTireScreenshotPath { get; private set; }
     public static string? HudSuspensionScreenshotPath { get; private set; }
     public static string? PresetOverride { get; private set; }
+    public static bool SoftwareRenderingOverride { get; private set; }
+    public static bool NativeChromeOverride { get; private set; }
 
     internal static void ParseArgs(string[] args)
     {
@@ -54,6 +56,8 @@ public partial class App : Application
         HudTireScreenshotPath = null;
         HudSuspensionScreenshotPath = null;
         PresetOverride = null;
+        SoftwareRenderingOverride = false;
+        NativeChromeOverride = false;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -82,8 +86,18 @@ public partial class App : Application
                 case "--screenshot-susp": if (TryTakeArg(args, ref i, out var sss)) HudSuspensionScreenshotPath = sss; break;
                 case "--preset": if (TryTakeArg(args, ref i, out var preset)) PresetOverride = preset; break;
                 case "--screenshot-import": if (TryTakeArg(args, ref i, out var iss)) ImportScreenshotPath = iss; break;
+                case "--software": SoftwareRenderingOverride = true; break;
+                case "--native-chrome": NativeChromeOverride = true; break;
             }
         }
+    }
+
+    internal static bool ShouldUseSoftwareRendering(bool settingValue, string? envValue = null)
+    {
+        if (SoftwareRenderingOverride || settingValue) return true;
+        var env = envValue ?? Environment.GetEnvironmentVariable("FH6_SOFTWARE_RENDER");
+        return string.Equals(env?.Trim(), "1", StringComparison.Ordinal) ||
+               string.Equals(env?.Trim(), "true", StringComparison.OrdinalIgnoreCase);
     }
 
     private static bool TryTakeArg(string[] args, ref int i, out string val)
@@ -110,6 +124,15 @@ public partial class App : Application
         ParseArgs(e.Args);
 
         Services.SettingsStore.Load();
+
+        // 在任意窗口创建前应用 WPF 软渲染兼容模式（--software / FH6_SOFTWARE_RENDER=1 / 设置项），规避 D3D9/MPO/G-SYNC 卡死。
+        var useSoftwareRendering = ShouldUseSoftwareRendering(Services.SettingsStore.Current.SoftwareRendering);
+        if (useSoftwareRendering)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+
+        Services.StartupDiagnostics.BeginSession(useSoftwareRendering);
+        Services.StartupDiagnostics.StartUiStallWatchdog(Dispatcher);
+
         if (!string.IsNullOrWhiteSpace(ThemeOverride))
             Services.ThemeManager.Apply(ThemeOverride!, persist: false);
         else
@@ -158,6 +181,8 @@ public partial class App : Application
 
     protected override void OnExit(ExitEventArgs e)
     {
+        try { Services.StartupDiagnostics.StopWatchdog(); } catch { /* 忽略 */ }
+        try { Services.ThumbnailCacheWriter.Stop(timeoutMs: 500); } catch { /* 退出清理失败不影响关闭 */ }
         try { Services.SettingsStore.FlushPendingSave(); } catch { /* 退出清理失败不影响关闭 */ }
         try { Hud.HudService.Instance.Dispose(); } catch { /* 退出清理失败不影响关闭 */ }
         try { Hud.HudPreset.DisposeAll(); } catch { /* 全局预设渲染器统一释放 */ }

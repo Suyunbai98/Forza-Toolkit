@@ -3,6 +3,7 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Windows.Data;
+using System.Windows.Media.Imaging;
 using FH6Manager.App.Services;
 using FH6Manager.Core.Backup;
 using FH6Manager.Core.Cars;
@@ -31,11 +32,14 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         ];
         _selectedSort = SortOptions[0];
 
-        Items = new ObservableCollection<TuningCard>();
+        _items = new BulkObservableCollection<TuningCard>();
+        Items = _items;
         View = CollectionViewSource.GetDefaultView(Items);
         View.Filter = o => o is TuningCard card && MatchesFilter(card);
         ApplySort();
     }
+
+    private readonly BulkObservableCollection<TuningCard> _items;
 
     public IReadOnlyList<SortOption> SortOptions { get; }
 
@@ -59,6 +63,8 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
             View.SortDescriptions.Clear();
             View.SortDescriptions.Add(new SortDescription(_selectedSort.Property, _selectedSort.Direction));
         }
+
+        RequestInitialViewportThumbnails();
     }
 
     private double _zoomPercent = 85;
@@ -92,7 +98,11 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         get => _selectedCarFilter;
         set
         {
-            if (Set(ref _selectedCarFilter, value)) View.Refresh();
+            if (Set(ref _selectedCarFilter, value))
+            {
+                View.Refresh();
+                RequestInitialViewportThumbnails();
+            }
         }
     }
 
@@ -101,25 +111,34 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
          string.Equals(SelectedCarFilter.Brand, card.Brand, StringComparison.OrdinalIgnoreCase)) &&
         (string.IsNullOrWhiteSpace(SearchText) || card.SearchBlob.Contains(SearchText.ToLowerInvariant()));
 
-    internal void RebuildCarFilters()
+    internal void RebuildCarFilters() => ApplyCarFilters(BuildCarFilters(Items), refreshView: true);
+
+    private static List<CarFilterOption> BuildCarFilters(IReadOnlyList<TuningCard> cards)
+    {
+        var list = new List<CarFilterOption> { new(null, cards.Count) };
+        foreach (var group in cards.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
+                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
+                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
+        {
+            list.Add(new CarFilterOption(group.First().Brand, group.Count()));
+        }
+
+        return list;
+    }
+
+    private void ApplyCarFilters(IReadOnlyList<CarFilterOption> filters, bool refreshView)
     {
         var previous = SelectedCarFilter?.Brand;
 
         CarFilters.Clear();
-        CarFilters.Add(new CarFilterOption(null, Items.Count));
-
-        foreach (var group in Items.GroupBy(i => i.Brand, StringComparer.OrdinalIgnoreCase)
-                     .OrderBy(g => string.Equals(g.Key, CarNameKey.UnknownBrand, StringComparison.Ordinal) ? 1 : 0)
-                     .ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            CarFilters.Add(new CarFilterOption(group.First().Brand, group.Count()));
-        }
+        foreach (var option in filters)
+            CarFilters.Add(option);
 
         _selectedCarFilter = previous is null
             ? CarFilters[0]
             : CarFilters.FirstOrDefault(f => string.Equals(f.Brand, previous, StringComparison.OrdinalIgnoreCase)) ?? CarFilters[0];
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(SelectedCarFilter)));
-        View.Refresh();
+        if (refreshView) View.Refresh();
     }
 
     public ObservableCollection<TuningCard> Items { get; }
@@ -134,6 +153,7 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
             {
                 PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(HasSearchText)));
                 View.Refresh();
+                RequestInitialViewportThumbnails();
             }
         }
     }
@@ -143,7 +163,11 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
     public TuningCard? Selected
     {
         get => _selected;
-        set => Set(ref _selected, value);
+        set
+        {
+            if (Set(ref _selected, value) && value is { Thumbnail: null })
+                _viewportLoader?.Prioritize([value]);
+        }
     }
 
     public string Status
@@ -154,10 +178,14 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
 
     public bool IsLoaded => _loadedProfileKey is not null;
 
+    private const int InitialPrefetchCount = 36;
+    private const int SmallLibraryEagerThreshold = 60;
+
     public void Reset()
     {
         Interlocked.Increment(ref _loadGeneration);
-        _thumbnailCts?.Cancel();
+        _viewportLoader?.Dispose();
+        _viewportLoader = null;
         _loadedProfileKey = null;
         Items.Clear();
         CarFilters.Clear();
@@ -169,7 +197,8 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
     {
         if (_loadedProfileKey == profile.Key) return;
         var gen = Interlocked.Increment(ref _loadGeneration);
-        _thumbnailCts?.Cancel();
+        _viewportLoader?.Dispose();
+        _viewportLoader = null;
 
         _loadedProfileKey = profile.Key;
         Status = "正在扫描调校…";
@@ -178,44 +207,88 @@ public sealed class TuningViewModel : INotifyPropertyChanged, IDisposable
         {
             var catalog = CarCatalog.LoadDefault(profile.Location.Game);
             var items = TuningLibrary.Scan(profile.Location, catalog);
-            return (catalog, items);
+            var cards = items.Select(item => new TuningCard(item)).ToList();
+            var filters = BuildCarFilters(cards);
+            return (catalog, cards, filters);
         });
 
         if (gen != _loadGeneration || _disposed) return;
 
-        Items.Clear();
-        foreach (var item in result.items)
-            Items.Add(new TuningCard(item));
+        ApplyCarFilters(result.filters, refreshView: false);
+        _items.ReplaceAll(result.cards);
 
         var mismatched = Items.Count(i => i.Mismatch);
         Status = $"调校 {Items.Count} 个 · 车表 {result.catalog.Count} 条" +
                  (mismatched > 0 ? $" · {mismatched} 个车号不一致" : string.Empty);
 
         Selected = Items.FirstOrDefault();
-        RebuildCarFilters();
 
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = new CancellationTokenSource();
-        _ = LoadThumbnailsAsync(_thumbnailCts.Token);
+        _viewportLoader = new ThumbnailViewportLoader<TuningCard>(
+            card => card.Item.ThumbnailPath,
+            card => card.Thumbnail as BitmapSource,
+            (card, image) => card.Thumbnail = image,
+            () => Selected,
+            maxWidth: 360,
+            diagnosticsTag: "ThumbnailBatchLoader.Tuning");
+
+        RequestInitialViewportThumbnails();
     }
 
-    private CancellationTokenSource? _thumbnailCts;
+    private ThumbnailViewportLoader<TuningCard>? _viewportLoader;
 
-    private Task LoadThumbnailsAsync(CancellationToken token) =>
-        ThumbnailBatchLoader.LoadAllAsync(
-            Items.ToList(),
-            card => card.Item.ThumbnailPath,
-            (card, image) => card.Thumbnail = image,
-            maxWidth: 360,
-            token);
+    private void RequestInitialViewportThumbnails()
+    {
+        if (_viewportLoader is null) return;
+        var count = Items.Count;
+        if (count == 0) return;
+
+        var last = count <= SmallLibraryEagerThreshold ? count - 1 : Math.Min(count - 1, InitialPrefetchCount - 1);
+        RequestVisibleThumbnails(0, last);
+    }
+
+    public void RequestVisibleThumbnails(int firstIndex, int lastIndex)
+    {
+        var loader = _viewportLoader;
+        if (loader is null || _disposed) return;
+
+        var viewCards = View.Cast<TuningCard>().ToList();
+        if (viewCards.Count == 0) return;
+
+        var start = Math.Clamp(firstIndex, 0, viewCards.Count - 1);
+        var end = Math.Clamp(lastIndex, start, viewCards.Count - 1);
+
+        int fetchStart;
+        int fetchEnd;
+        if (viewCards.Count <= SmallLibraryEagerThreshold)
+        {
+            fetchStart = 0;
+            fetchEnd = viewCards.Count - 1;
+        }
+        else
+        {
+            fetchStart = Math.Max(0, start - 6);
+            fetchEnd = Math.Min(viewCards.Count - 1, end + 12);
+        }
+
+        var targets = new List<TuningCard>(fetchEnd - fetchStart + 1);
+        for (var i = start; i <= end; i++) targets.Add(viewCards[i]);
+        for (var i = end + 1; i <= fetchEnd; i++) targets.Add(viewCards[i]);
+        for (var i = start - 1; i >= fetchStart; i--) targets.Add(viewCards[i]);
+
+        var retainStart = Math.Max(0, start - 36);
+        var retainEnd = Math.Min(viewCards.Count - 1, end + 36);
+        var retainWindow = new List<TuningCard>(retainEnd - retainStart + 1);
+        for (var i = retainStart; i <= retainEnd; i++) retainWindow.Add(viewCards[i]);
+
+        loader.Prioritize(targets, retainWindow);
+    }
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
-        try { _thumbnailCts?.Cancel(); } catch { /* 忽略 */ }
-        _thumbnailCts?.Dispose();
-        _thumbnailCts = null;
+        _viewportLoader?.Dispose();
+        _viewportLoader = null;
     }
 
     private bool Set<T>(ref T field, T value, [CallerMemberName] string? name = null)

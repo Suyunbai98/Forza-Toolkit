@@ -36,6 +36,20 @@
                       Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"
                       Checked="OnCompactBadgesChanged" Unchecked="OnCompactBadgesChanged"/>
           </Grid>
+
+          <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14"/>
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="渲染兼容" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <CheckBox x:Name="SoftwareRenderingBox" Grid.Column="1"
+                      Content="兼容模式（禁用 GPU 硬件加速，解决部分电脑卡顿/鼠标卡死，重启生效）"
+                      Foreground="{DynamicResource TextSecondary}" FontSize="12" VerticalAlignment="Center"
+                      Checked="OnSoftwareRenderingChanged" Unchecked="OnSoftwareRenderingChanged"/>
+          </Grid>
         </StackPanel>
       </Border>
 

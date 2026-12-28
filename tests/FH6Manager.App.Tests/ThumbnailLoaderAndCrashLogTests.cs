@@ -1,8 +1,13 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using FH6Manager.App.Controls;
 using FH6Manager.App.Services;
 using SkiaSharp;
 using Xunit;
@@ -188,6 +193,202 @@ public sealed class ThumbnailLoaderAndCrashLogTests : IDisposable
         {
             File.SetAttributes(roPath, FileAttributes.Normal);
         }
+    }
+
+    [Fact]
+    public void ColdDecodeDirectMemoryReturnsFrozenAndAsyncWriterPersistsWithoutLocking()
+    {
+        var source = Path.Combine(_root, "direct_async.png");
+        WriteSolidImage(source, 360, 202, SKEncodedImageFormat.Png, new SKColor(10, 180, 120));
+        TrackCacheKey(source, 180);
+        var cachePath = Path.Combine(ThumbnailCache.Root, ThumbnailCache.Key(source, 180) + ".png");
+
+        // 1) 冷解码内存直出：立即返回 Frozen BitmapSource，cacheHit == false
+        var cold = ThumbnailLoader.Load(source, out var hit1, maxWidth: 180, useCache: true);
+        Assert.NotNull(cold);
+        Assert.False(hit1);
+        Assert.True(cold!.IsFrozen);
+        Assert.Equal(180, cold.PixelWidth);
+
+        // 2) 异步单线程写盘队列最终生成有效缓存 PNG
+        Assert.True(ThumbnailCacheWriter.WaitUntilIdle(5000));
+        Assert.True(File.Exists(cachePath));
+        var cachedHeader = File.ReadAllBytes(cachePath);
+        Assert.True(cachedHeader.Length > 8);
+        Assert.Equal(0x89, cachedHeader[0]);
+        Assert.Equal(0x50, cachedHeader[1]);
+
+        // 3) 热缓存命中（cacheHit == true），且加载后立刻删除缓存文件绝不报文件锁异常
+        var hot = ThumbnailLoader.Load(source, out var hit2, maxWidth: 180, useCache: true);
+        Assert.NotNull(hot);
+        Assert.True(hit2);
+        Assert.True(hot!.IsFrozen);
+        Assert.Equal(180, hot.PixelWidth);
+
+        File.Delete(cachePath);
+        Assert.False(File.Exists(cachePath));
+    }
+
+    [Fact]
+    public void AsyncCacheWriterHandlesBackpressureBurstWithoutThrowingOrBlocking()
+    {
+        var pixels = new byte[16 * 16 * 4];
+        Array.Fill(pixels, (byte)200);
+        var keys = new List<string>(100);
+
+        var sw = Stopwatch.StartNew();
+        for (var i = 0; i < 100; i++)
+        {
+            var key = "burst_" + Guid.NewGuid().ToString("N")[..12];
+            keys.Add(key);
+            _cacheFilesToClean.Add(Path.Combine(ThumbnailCache.Root, key + ".png"));
+            ThumbnailCacheWriter.TryEnqueue(key, 16, 16, 16 * 4, pixels);
+        }
+        sw.Stop();
+
+        // 100 次超容量（64）突发射入应瞬时非阻塞完成（DropOldest 背压）
+        Assert.True(sw.ElapsedMilliseconds < 2000, $"TryEnqueue burst took {sw.ElapsedMilliseconds}ms");
+        Assert.True(ThumbnailCacheWriter.WaitUntilIdle(10_000));
+        // 至少有部分最新提交项成功落盘
+        Assert.Contains(keys, k => File.Exists(Path.Combine(ThumbnailCache.Root, k + ".png")));
+    }
+
+    [Fact]
+    public async Task BatchLoaderExitsPromptlyWhenCancelledUnderStalledUiDispatcher()
+    {
+        var cards = new List<StubCard>(6);
+        for (var i = 0; i < 6; i++)
+        {
+            var path = Path.Combine(_root, $"cancel_{i}.png");
+            WriteSolidImage(path, 64, 36, SKEncodedImageFormat.Png);
+            TrackCacheKey(path, 64);
+            cards.Add(new StubCard(path));
+        }
+
+        using var uiBlocked = new ManualResetEventSlim(false);
+        using var releaseUi = new ManualResetEventSlim(false);
+        Dispatcher? stalledDispatcher = null;
+        using var dispatcherReady = new ManualResetEventSlim(false);
+
+        var uiThread = new Thread(() =>
+        {
+            stalledDispatcher = Dispatcher.CurrentDispatcher;
+            dispatcherReady.Set();
+            stalledDispatcher.BeginInvoke(() =>
+            {
+                uiBlocked.Set();
+                releaseUi.Wait(TimeSpan.FromSeconds(8));
+                stalledDispatcher.InvokeShutdown();
+            });
+            Dispatcher.Run();
+        });
+        uiThread.SetApartmentState(ApartmentState.STA);
+        uiThread.IsBackground = true;
+        uiThread.Start();
+
+        Assert.True(dispatcherReady.Wait(3000));
+        Assert.True(uiBlocked.Wait(3000));
+
+        try
+        {
+            using var cts = new CancellationTokenSource(150);
+            var sw = Stopwatch.StartNew();
+            // 直接传入阻塞中的 Dispatcher：即使 Background 优先级永远排不到，取消令牌触发后也必须在短时间内退出，绝不永久挂起。
+            await ThumbnailBatchLoader.LoadAllAsync(
+                cards,
+                c => c.Path,
+                (c, img) => c.Image = img,
+                maxWidth: 64,
+                cts.Token,
+                dispatcherOverride: stalledDispatcher);
+            sw.Stop();
+            Assert.True(sw.ElapsedMilliseconds < 3000, $"LoadAllAsync hung on cancel: {sw.ElapsedMilliseconds}ms");
+        }
+        finally
+        {
+            releaseUi.Set();
+            uiThread.Join(3000);
+        }
+    }
+
+    [Fact]
+    public async Task VirtualizingCenteredWrapPanelRealizesOnlyViewportSubsetFor1200Items()
+    {
+        await RunOnStaDispatcherAsync(() =>
+        {
+            var items = Enumerable.Range(0, 1200).Select(i => $"Card #{i}").ToList();
+            var factory = new FrameworkElementFactory(typeof(VirtualizingCenteredWrapPanel));
+            factory.SetValue(VirtualizingCenteredWrapPanel.ItemBaseWidthProperty, 252.0);
+            factory.SetValue(VirtualizingCenteredWrapPanel.ItemBaseHeightProperty, 220.0);
+            factory.SetValue(VirtualizingCenteredWrapPanel.ItemSpacingXProperty, 16.0);
+            factory.SetValue(VirtualizingCenteredWrapPanel.ItemSpacingYProperty, 16.0);
+            factory.SetValue(VirtualizingCenteredWrapPanel.ZoomScaleProperty, 0.85);
+
+            var listBox = new ListBox
+            {
+                Width = 960,
+                Height = 640,
+                SelectionMode = SelectionMode.Extended,
+                ItemsSource = items,
+                ItemsPanel = new ItemsPanelTemplate(factory),
+            };
+            ScrollViewer.SetCanContentScroll(listBox, true);
+            VirtualizingPanel.SetIsVirtualizing(listBox, true);
+            VirtualizingPanel.SetVirtualizationMode(listBox, VirtualizationMode.Recycling);
+
+            var host = new Window
+            {
+                Width = 980,
+                Height = 680,
+                ShowInTaskbar = false,
+                WindowStyle = WindowStyle.None,
+                AllowsTransparency = false,
+                Left = -20000,
+                Top = -20000,
+                Content = listBox,
+            };
+
+            try
+            {
+                host.Show();
+                host.UpdateLayout();
+
+                var panel = FindVisualChild<VirtualizingCenteredWrapPanel>(listBox);
+                Assert.NotNull(panel);
+                // 1200 项列表只应实例化首屏 + 缓冲行少量容器（远小于 1200）
+                Assert.InRange(panel!.Children.Count, 8, 48);
+                Assert.True(panel.ExtentHeight > 10_000);
+                Assert.Equal(0, panel.FirstRealizedIndex);
+
+                // 滚动到中部：容器数量仍保持低位，且已实例化索引向前推进
+                panel.SetVerticalOffset(5000);
+                host.UpdateLayout();
+                Assert.InRange(panel.Children.Count, 8, 48);
+                Assert.True(panel.FirstRealizedIndex > 40);
+
+                // Extended 全选（Ctrl+A 等价）在虚拟化回收模式下仍保留全部 1200 个数据项选中状态
+                listBox.SelectAll();
+                Assert.Equal(1200, listBox.SelectedItems.Count);
+            }
+            finally
+            {
+                host.Close();
+            }
+
+            return Task.CompletedTask;
+        });
+    }
+
+    private static T? FindVisualChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is T match) return match;
+            if (FindVisualChild<T>(child) is { } nested) return nested;
+        }
+
+        return null;
     }
 
     private sealed class StubCard(string path)
