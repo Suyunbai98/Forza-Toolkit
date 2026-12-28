@@ -1,7 +1,7 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.0.8
-- **日期**：2026-12-09
+- **版本**：V1.0.9
+- **日期**：2026-12-28
 - **目标平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 本地存档、涂装、调校、备份与遥测 HUD 工具箱
 
@@ -29,8 +29,8 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.Core | 类库 | net10.0 | BCnEncoder.Net 2.3.0、SharpCompress 0.50.9 | 存档、涂装、调校、备份、车型表、遥测解析 |
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、Core | 桌面 UI、HUD 渲染、主题、设置 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core | 定位/扫描/导入导出/回放/备份运维 |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（192 项） |
-| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图/OBS/导入预览/并发测试（56 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为与格式回归测试（193 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/缩略图限流/崩溃日志/OBS/导入预览/并发测试（97 项） |
 
 ### 2.2 依赖方向
 
@@ -65,7 +65,7 @@ src/FH6Manager.App/
   MainWindow.xaml(.cs)        外壳、侧栏、页面导航
   ViewModels/                MainViewModel、TuningViewModel、卡片模型
   Views/                     Livery/Tuning/Backup/Telemetry/Settings 页面
-  Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailCache、CarNameKey
+  Services/                  SettingsStore、ThemeManager、ThumbnailLoader、ThumbnailBatchLoader、ThumbnailCache、CrashLogger、CarNameKey
   Hud/                       HudService（门面）、HudRuntime/TelemetryAdapter/WindowManager/RenderLoop/PresetManager/FrameRenderer、窗口、设置、帧、Rendering/
   Themes/                    Dark.xaml、Light.xaml
   Assets/                    图标、嵌入字体
@@ -136,13 +136,17 @@ C:\\XboxGames\\GameSave\\pgs\\u_<xuid>_16D460\current\ContainersRoot
 - MainViewModel 每 2.5s 仅 stat .manifest 的 (Length, LastWriteTimeUtc) 签名，变化才重读解析并刷新卡片与已喷涂计数。
 - 涂装库详情按钮为 查看大图 / 打开文件夹 / 定位到游戏 / 导出涂装包（已删除复制名称）。
 
-**缩略图**
+**缩略图与冷启动限流（V1.0.9）**
 
-- BurGTexture 解析 burG + TXCB + TXCH 纹理，支持 BC7 及 BC1–BC6/部分未压缩格式。
-- ThumbnailLoader 热缓存：键 = 标准化路径哈希 + Length + LastWriteTimeUtc.Ticks + maxWidth（仅 stat，不读文件），
-  命中 ThumbnailCache.TryGetPath 后 BitmapImage(OnLoad).Freeze() 一步加载；损坏 PNG 经签名校验后自动冷解码并覆盖重建。
-- 冷解码：BurG 用 SKImage.FromPixelCopy 直接由 BGRA 内存生成 SKImage；BcDecoder 按线程复用（ThreadLocal）。
-  缓存位于 cache/thumbs，上限 256 MB，不可写时自动禁用。
+- BurGTexture 解析 burG + TXCB + TXCH 纹理，支持 BC7 及 BC1–BC6/部分未压缩格式；默认强制校验单边 ≤ 4096、总像素 ≤ 16 MP（大图查看器放宽至 8192 / 33 MP），超限在头解析阶段直接拒绝。
+- ThumbnailLoader 四层防线：
+  1. 体积上限：读取前先按 `FileInfo.Length` 拒绝超过 32 MB 的异常源文件；
+  2. 头尺寸校验：普通 PNG/WebP 先走 `SKCodec.Create` 校验头宽高与总像素（4096 / 16 MP；大图 8192 / 33 MP），超限不分配像素缓冲；
+  3. 全局冷解码限流：热缓存快路径仅 stat + `BitmapImage(OnLoad)` 直接加载（不排队、不过 Skia），冷解码统一受全局共享 `ColdDecodeGate`（`SemaphoreSlim(Math.Clamp(ProcessorCount / 2, 2, 3))`）串行限流；
+  4. 零后台 WriteableBitmap：冷解码落盘 PNG 后复用 `TryLoadBitmapImage` 统一回读，缓存不可用或 `useCache: false` 时回退到纯托管 `Marshal.Copy` + `BitmapSource.Create` + `Freeze()`，彻底消除后台线程争抢非托管 MIL 资源导致的闪退/卡死。
+- ThumbnailBatchLoader：涂装库与调校库共享批处理调度器，优先解码首屏前 30 张卡片，再加载剩余卡片；按每 10 张或 50 ms 合并一次 `DispatcherPriority.Background` 回填，避免抢占 UI 线程与高频重排。
+- ImageViewerWindow：构造函数不再同步读盘，改为 `Loaded` 异步调用 `ThumbnailLoader.Load`（`maxWidth: 2400`、`ViewerMaxEdge: 8192`、`ViewerMaxPixels: 33 MP`、`useCache: false`），`Closed` 时取消解码并置空 `Picture.Source` 释放内存。
+- 缓存位于 `cache/thumbs`，上限 256 MB，不可写时自动禁用；损坏 PNG 经签名校验后自动冷解码并覆盖重建。
 
 ### 4.3 调校
 
@@ -224,8 +228,8 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 
 ### 5.1 启动与外壳
 
-- App.xaml.cs 解析开发参数（--root、--page、--screenshot、--hud、--preview 等），加载主题与设置。
-- MainWindow 只保留外壳、绑定与 UI 生命周期（标题栏、页面容器、状态栏）；页面按 CurrentPage 切换。
+- App.xaml.cs 在 `OnStartup` 最顶部注册全局未捕获异常监听（`DispatcherUnhandledException` / `AppDomain.UnhandledException` / `TaskScheduler.UnobservedTaskException`），经 `CrashLogger` 写入软件根目录 `logs/crash.log`（2 MB 自动轮转 `.1`，目录只读静默忽略不抛二次异常，UI 异常弹出友好提示）；随后解析开发参数并加载主题与设置。
+- MainWindow 只保留外壳、绑定与 UI 生命周期（自定义深色标题栏、DWM 原生圆角与暗色框架、可折叠侧边栏动效、页面容器、状态栏）；页面按 CurrentPage 切换。
 - 业务职责已移出窗口代码：
   - StartupCoordinator：启动覆盖项、页面导航、HUD 启动与截图验证流程；
   - DialogService：文件/目录选择、导入预览窗口与提示框；
@@ -244,7 +248,7 @@ BackupService 以“每个存档配置一个 ZIP 槽位”工作：
 | 遥测 | TelemetryView + HudService | 仪表盘/副 HUD 开关、预设、预览、HUD 设置 |
 | 设置 | SettingsView + SettingsStore/ThemeManager | 主题、车型表、缓存、HUD 全局参数、EMA、热键 |
 
-MainViewModel 的涂装加载在后台 Task.Run 中完成，缩略图以 6 个并发任务加载，解码完成后回到 WPF Dispatcher 更新 UI。
+MainViewModel 与 TuningViewModel 的扫描在后台 `Task.Run` 中完成，缩略图由 `ThumbnailBatchLoader` 优先加载首屏前 30 张并经全局 2~3 路冷解码信号量限流，按 10 张/50ms 合并到 `DispatcherPriority.Background` 更新 UI。
 
 ### 5.3 设置与主题
 
@@ -307,22 +311,20 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | racing-classic | 竞速经典 | 450×140 | RacingStripRenderer |
 | detailed-info | 详实信息 | 580×210 | DetailedInfoRenderer |
 | f1-classic | 现代F1 | 520×520 | F1ClassicRenderer |
-| aero-curve（前端入口暂已切断，待重构） | 流光弧影 | 580×136 | AeroCurveRenderer |
+| aero-curve | 流光弧影 | 620×124 | AeroCurveRenderer |
 
 - HudPreset 是注册表，HudPresetSettings 保存每预设独立的位置/缩放/透明度/底板。
-- HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One。
+- HudFonts 从嵌入资源加载 Rajdhani / Saira Stencil One / Barlow Condensed。
 - 渲染器复用字体、画笔、渐变、模糊对象，避免每帧分配。
-- AeroCurveRenderer（流光弧影）：_staticLayer（烟熏玻璃底板/反光高光/顶边右下勾边/SPEED 水印/蓝光横线/32 格未点亮底槽，按 backdrop 或 DPI 缩放重建）；
-  _litGlowLayer（32 格满格发光，一次烘焙）；33 个 _glowClips 预计算裁剪路径；动态层绘制点亮格（Fill+1.2px 黑描边）与斜体主读数。
-  弧轨 10 格沿椭圆弧长按 7.5→36px 二次渐宽并留分缝；主读数 3 位固定等宽槽 + 前导零暗显，超 999 左扩；Stale 层 alpha 55%。
+- AeroCurveRenderer（流光弧影）：620×124 设计尺寸；_staticLayer（超透挡风玻璃舱罩/2×2 曲面窗格反光/四重银白顶弧/SPEED 水印/电光蓝激光线/1 格静态锚定条 + #1..#31 错位 2.5D 静态阴影与 #32..#38 严格零影/38 格幽灵底槽，按 backdrop 或 DPI 缩放重建）；_litGlowLayer（#1..#27 克制微光层一次烘焙，硬裁剪不渗染 #28..#38）；动态层按归一化 RpmRatio 自适应点亮 38 格（25 直轨 + 13 尾翼），主读数采用 Barlow Condensed 字体与 3 位固定等宽槽（前导零暗显，>999 钳位于 999），Stale 层 alpha 55%。
 
 **OBS 浏览器源（V1.0.8）**
 
-- 遥测页可开启仅回环服务（默认 127.0.0.1:18560；HudSettings.ObsEnabled/ObsPort/ObsFps），独立于桌面 HUD 生命周期；关闭桌面窗仍可推流。
-- ObsStreamServer：TcpListener 仅 Loopback；内嵌 4 个透明 HTML 页面（/hud /gforce /tire /suspension），手写 RFC6455 握手与 /ws/{channel} 广播，客户端断开自动清理；端口冲突行内提示、退出释放端口。
-- ObsFramePusher：每频道后台编码线程，Ping-Pong 双缓冲 + 无订阅早退 + 目标 FPS 节流 + 单槽最新帧；WebP 质量 85，保留 Alpha。
-- HudSurface 在 BackBuffer Lock 内把像素拷入 Pusher；HudFrameRenderer 绑定 4 个 Pusher 并支持无窗口（1.0 DPI）离屏渲染；Tick* 在各频道有订阅时即使窗口隐藏/关闭也继续渲染，新订阅到达强制补发当前帧。
-- OBS 推荐宽高 = 当前预设 DesignSize × Scale；UI 展示连接数、4 个 URL 与复制按钮。
+- 遥测页可开启仅回环服务（默认 127.0.0.1:18560；HudSettings.ObsEnabled/ObsPort/ObsFps/ObsScale，清晰度倍率支持 1×/2×/3×，默认 2× 超清），独立于桌面 HUD 生命周期；关闭桌面窗仍可推流。
+- ObsStreamServer：TcpListener 仅 Loopback；内嵌 4 个透明 HTML 页面（/hud /gforce /tire /suspension，画布启用高质量抗锯齿缩放），手写 RFC6455 握手与 /ws/{channel} 广播，客户端断开自动清理；端口冲突行内提示、退出释放端口。
+- ObsFramePusher：每频道后台编码线程，Ping-Pong 双缓冲 + 复用发送缓冲 + 无订阅早退 + 目标 FPS 节流 + 单槽最新帧；极速无损 PNG（`FilterFlags.None`, `zLibLevel=1`），100% 精确还原 RGB 与 Alpha（零 YUV 4:2:0 色度串扰）。
+- HudSurface 在 BackBuffer Lock 内把像素拷入 Pusher，并支持 `minRenderScale`（有 OBS 订阅时按 `max(桌面缩放×DPI, ObsScale)` 直接矢量渲染，桌面窗通过 `HighQuality` 缩放与同步 DPI 元数据保持原 DIP 尺寸；无订阅时零额外开销）；HudFrameRenderer 绑定 4 个 Pusher 并支持无窗口离屏渲染；Tick* 在各频道有订阅时即使窗口隐藏/关闭也继续渲染，新订阅或清晰度变更立即补发当前帧。
+- OBS 推荐宽高 = 当前预设 DesignSize × max(桌面缩放, ObsScale)；UI 展示连接数、清晰度倍率、4 个 URL 与复制按钮。
 
 **窗口层**
 
@@ -350,12 +352,13 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 | 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
 | 软件根目录 数据/（开发态 data/） | car_ids.json、cars-gitee.json、drs-cars.json（在线更新直接写回，不写 C 盘） | 安装包 / CarTableUpdater |
 | 软件根目录 备份/ 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP（兼容读取/迁移旧版 Documents/FH6Manager/Backups） | BackupService |
+| 软件根目录 logs/crash.log | 全局未捕获异常崩溃日志（2 MB 轮转 `.1`，只读目录静默跳过，不写 C 盘） | CrashLogger |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.0.8）目录：
+发布包（V1.0.9）目录：
 
 ~~~
-FH6工具箱-V1.0.8/
+FH6工具箱-V1.0.9/
   启动 FH6 工具箱.exe        # 启动器（自包含单文件，只负责转发参数）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时）
   数据/*.json
@@ -376,8 +379,8 @@ CarCatalog 会向上查找 data/数据，因此程序放在 程序/ 时仍能读
   → 选择 SaveProfile
   → Task.Run: CarCatalog.LoadDefault + LiveryLibrary.Scan
   → MainViewModel.Items（LiveryCard）
-  → 6 并发缩略图加载 → Dispatcher 更新卡片
-  → 搜索/筛选/排序（CarNameKey、CarFilterOption、SortOption）
+  → ThumbnailBatchLoader（首屏前 30 优先 + 全局 2~3 路冷解码限流 + Background 批次回填）
+  → 搜索/按品牌筛选/排序（CarNameKey、CarFilterOption、SortOption）
 ~~~
 
 ### 7.2 备份
@@ -435,15 +438,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.8"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.0.9"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.8"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.0.9"
 ~~~
 
-- 测试：192/192（Core）+ 56/56（App）。
+- 测试：193/193（Core）+ 97/97（App）。
 - 发布：程序改为多文件自包含发布（不再单文件）；根目录启动器是独立 exe，只负责启动 程序/FH6Manager.exe 并转发参数。
-- 版本：1.0.8（正式发行版）。
+- 版本：1.0.9（正式发行版）。
 - 发布包结构见第 6 节；根目录只有一个启动 exe。
 
 ---
@@ -497,8 +500,9 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 | MainWindow.xaml / Views/* | 外壳、页面与交互（窗口代码仅绑定与 UI 生命周期） |
 | StartupCoordinator / DialogService | 启动流程、对话框与提示集中管理 |
 | LiveryWorkflow / CarTableWorkflow | 涂装导入导出、车型表更新的应用服务 |
+| ThumbnailLoader / ThumbnailBatchLoader / CrashLogger | 缩略图四层限流解码、首屏优先批次回填、全局崩溃日志落盘 |
 | SettingsStore.cs / ThemeManager.cs | 设置持久化与主题 |
 
 ---
 
-_文档随 V1.0.8 代码更新，架构图位于 docs/arch/。_
+_文档随 V1.0.9 代码更新，架构图位于 docs/arch/。_

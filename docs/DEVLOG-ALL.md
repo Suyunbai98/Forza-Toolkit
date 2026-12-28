@@ -1,7 +1,7 @@
 # FH6 工具箱 · 全版本开发日志
 
-- **最新版本**：V1.0.8
-- **整理日期**：2026-12-09
+- **最新版本**：V1.0.9
+- **整理日期**：2026-12-28
 - **平台**：Windows 11 x64 / .NET 10 / WPF
 - **定位**：Forza Horizon 6 存档、涂装、调校、备份与遥测工具箱
 
@@ -14,7 +14,7 @@
 | FH6Manager.Core | 存档定位、容器解析、涂装/调校读取、备份、车型表、UDP 遥测、DRS 规则 |
 | FH6Manager.App | WPF 桌面端：涂装库、调校库、备份、遥测 HUD、设置 |
 | FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新 |
-| FH6Manager.Core.Tests | xUnit 测试，V1.0.8 共 192 项（另有 App 测试 56 项） |
+| FH6Manager.Core.Tests | xUnit 测试，V1.0.9 共 193 项（另有 App 测试 97 项） |
 
 HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享同一个 UDP 监听器。
 
@@ -45,6 +45,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 | V1.0.6 | HUD 零拷贝直绘/静态图层缓存/帧值量化与副窗降频；备份单遍流式哈希与分级压缩；缩略图元数据热缓存与冷解码减拷贝 |
 | V1.0.7 | 涂装导入审查：任意层外层目录/垃圾过滤/嵌套递归解包/ImportMany 单遍扫描；预览覆盖与重复项勾选；防重入与游戏进程复核 |
 | V1.0.8 | 游戏内涂装定位与已喷涂检测（多账号分桶 + 正向锚点双 GUID）；OBS 浏览器源；便携化存储写回软件目录；全量安全与交互加固 |
+| V1.0.9 | 首次启动缩略图冷解码限流与崩溃治理；全局 UI 重构（可折叠侧边栏/品牌筛选/DWM 质感）；预设 04「流光弧影」重构回归；OBS 无损 PNG 与 1×/2×/3× 清晰度 |
 
 ---
 
@@ -194,6 +195,18 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 - 预设 04「流光弧影」前端入口暂已切断（保留 `AeroCurveRenderer` 源码待重构），发行版提供「竞速经典 / 详实信息 / 现代F1」三套主 HUD 预设。
 - 测试：Core 192 + App 56。
 
+### V1.0.9
+
+- 首次启动卡死/闪退根因治理：
+  - P0-1：`ThumbnailLoader` 与 `BurGTexture` 建立四层防线——32 MB 文件体积预检、`SKCodec.Create` 与 `BurGTexture` 头尺寸校验（默认 4096 / 16 MP，大图查看器 8192 / 33 MP，超限不分配像素缓冲）、全局 2~3 路冷解码信号量 `ColdDecodeGate`（热缓存快路径不排队）、彻底移除后台线程 `new WriteableBitmap(...)`，冷解码落盘 PNG 统一走 `BitmapImage` 回读并在无缓存/只读场景回退至纯托管 `BitmapSource.Create` + `Freeze()`。
+  - P0-2：新增 `ThumbnailBatchLoader` 取代涂装库与调校库各自的 `SemaphoreSlim(6)`，优先解码首屏前 30 张卡片，按每 10 张或 50 ms 合并一次 `DispatcherPriority.Background` 回填，彻底避免冷启动阶段抢占 UI 线程。
+  - P0-3：新增 `CrashLogger` 并在 `App.OnStartup` 最顶部注册 `DispatcherUnhandledException` / `AppDomain.UnhandledException` / `TaskScheduler.UnobservedTaskException`，堆栈写入软件根目录 `logs/crash.log`（2 MB 自动轮转 `.1`，只读目录静默忽略不抛二次异常，UI 异常弹出友好提示）。
+  - P1-1：`ImageViewerWindow` 改在 `Loaded` 异步调用 `ThumbnailLoader.Load`（`maxWidth: 2400`、`8192 / 33 MP`、`useCache: false`），`Closed` 时取消任务并置空 `Picture.Source`。
+- UI 视觉与交互重构：新增可平滑折叠侧边栏与折叠态顶栏品牌徽标、Windows 11 DWM 原生圆角与暗色标题栏适配、深浅双主题配色与控件样式精修、搜索框一键清空按钮、紧凑涂装角标开关，以及 `CarNameKey.ExtractBrand` 规范化多词品牌分组筛选（涂装库与调校库同步支持）。
+- 预设 04「流光弧影」重构完成并重新连通前端入口与 CLI `--preset 4/流光弧影/aero-curve`：620×124 超透挡风玻璃舱罩、38 格自适应转速弧轨（25 直轨 + 13 尾翼）、2.5D 错位阴影与克制微光层，嵌入 Barlow Condensed 字体与前导零车速槽。
+- OBS 浏览器源画质升级：编码切换为极速无损 PNG（零 YUV 4:2:0 色度串扰），新增 `1× / 2× (默认超清) / 3× (4K)` 清晰度倍率（`ObsScale`）与 `minRenderScale` 直接高倍矢量渲染，页面与测试同步更新。
+- 测试：Core 193 + App 97（共 290 项全部通过）。
+
 ---
 
 ## 4. V1.0.1 打包结构
@@ -218,7 +231,7 @@ FH6工具箱-V1.0.1/
 
 ## 5. 验证与已知限制
 
-- 单元测试：V1.0.8 Core 192/192、App 56/56 通过。
+- 单元测试：V1.0.9 Core 193/193、App 97/97 通过。
 - 单文件发布在「程序/数据」分离结构下实测可启动，车型表 691 条。
 - 已知限制：
   1. DRS 为遥测推断，不是游戏内部标志。
