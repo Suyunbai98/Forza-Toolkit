@@ -34,4 +34,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
+  <ItemGroup>
+    <Resource Include="Assets\Fonts\Ui\*.otf" />
+  </ItemGroup>
 </Project>

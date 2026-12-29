@@ -16,6 +16,7 @@
   </shell:WindowChrome.WindowChrome>
 
   <Window.Resources>
+    <FontFamily x:Key="SidebarBrandFont">pack://application:,,,/Assets/Fonts/Ui/#Noto Sans CJK SC, Microsoft YaHei UI</FontFamily>
     <Style x:Key="TitleBarButton" TargetType="Button">
       <Setter Property="Width" Value="46"/>
       <Setter Property="Height" Value="30"/>
@@ -109,10 +110,12 @@
           </Canvas>
         </Button>
         <StackPanel x:Name="CollapsedBrand" Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center"
-                    IsHitTestVisible="False" Opacity="0" Visibility="Collapsed">
+                    IsHitTestVisible="False" Opacity="0" Visibility="Collapsed"
+                    TextElement.FontFamily="{StaticResource SidebarBrandFont}"
+                    TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
           <Border Width="3" Height="13" CornerRadius="1.5" Background="{DynamicResource Accent}" Margin="0,0,7,0"/>
-          <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextSecondary}" FontSize="11"
-                     FontWeight="SemiBold" VerticalAlignment="Center"/>
+          <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextSecondary}" FontSize="11.5"
+                     FontWeight="Medium" VerticalAlignment="Center" Margin="0,-0.5,0,0"/>
         </StackPanel>
       </StackPanel>
 
@@ -144,7 +147,9 @@
     <Border x:Name="SidebarPanel" Grid.Column="0" Grid.RowSpan="3" Width="204"
             ClipToBounds="True" HorizontalAlignment="Left"
             Background="{DynamicResource Panel}"
-            BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,1,0">
+            BorderBrush="{DynamicResource PanelBorder}" BorderThickness="0,0,1,0"
+            TextElement.FontFamily="{StaticResource SidebarBrandFont}"
+            TextOptions.TextFormattingMode="Ideal" TextOptions.TextRenderingMode="Grayscale">
       <Border Width="203" HorizontalAlignment="Left" Padding="14">
         <Grid>
         <Grid.RowDefinitions>
@@ -157,8 +162,8 @@
           <Border Width="4" Height="28" CornerRadius="2" Background="{DynamicResource Accent}" Margin="0,0,10,0"/>
           <StackPanel VerticalAlignment="Center">
             <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
-                       FontFamily="Segoe UI"/>
-            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                       LineHeight="19" LineStackingStrategy="BlockLineHeight"/>
+            <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
               <TextBlock x:Name="VersionBadge" Text="V1.0.9" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
@@ -209,7 +214,7 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
-                <TextBlock Text="{Binding Title}" FontSize="14" Margin="8,0,0,0" VerticalAlignment="Center">
+                <TextBlock Text="{Binding Title}" FontSize="14" Margin="8,-1,0,0" VerticalAlignment="Center">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
                       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
@@ -217,7 +222,7 @@
                       <Style.Triggers>
                         <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
                           <Setter Property="Foreground" Value="{DynamicResource TextStrong}"/>
-                          <Setter Property="FontWeight" Value="SemiBold"/>
+                          <Setter Property="FontWeight" Value="Medium"/>
                         </DataTrigger>
                       </Style.Triggers>
                     </Style>
