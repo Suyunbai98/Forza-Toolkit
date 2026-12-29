@@ -21,10 +21,11 @@
 - 源码：`src/`、`tests/`（含 Fixtures）、`FH6Manager.slnx`
 - 文档源：`docs/*.md`、`docs/arch/*.png`、`docs/hud/*.png`
 - 数据表：`data/*.json`
-- 根目录：`README.md`、`LICENSE`、`AGENTS.md`、`.gitignore`
+- 根目录：`README.md`、`LICENSE`、`.gitignore`
 
 明确**不允许**入库：
 
+- `AGENTS.md`（本地代理约定文件，仅本地保留，已列入 `.gitignore`，不提交也不推送到远端仓库）
 - 任何发布物（`*.zip` 安装包/源码包）、`dist/`、`releases/`
 - 开发测试数据（`_restore-test/`、`_export*/`、`_backup/` 等）
 - 文档成品 `docs/*.docx`（`.md` 是唯一源，`.docx` 只在发行包里生成）
