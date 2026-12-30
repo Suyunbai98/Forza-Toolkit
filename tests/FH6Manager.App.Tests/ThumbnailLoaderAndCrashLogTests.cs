@@ -627,6 +627,61 @@ public sealed class ThumbnailLoaderAndCrashLogTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task ViewportLoaderRapidPrioritizeAndDisposeProducesNoUnobservedExceptions()
+    {
+        var unobserved = new List<Exception>();
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) =>
+        {
+            lock (unobserved) unobserved.Add(e.Exception);
+            e.SetObserved();
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+
+        try
+        {
+            await RunOnStaDispatcherAsync(async () =>
+            {
+                var bitmap = CreateTinyFrozenBitmap();
+                for (var round = 0; round < 50; round++)
+                {
+                    var cards = Enumerable.Range(0, 12).Select(i => new StubCard($"card_{round}_{i}.png")).ToList();
+                    var loader = new ThumbnailViewportLoader<StubCard>(
+                        c => c.Path,
+                        c => c.Image,
+                        (c, img) => c.Image = img,
+                        () => null,
+                        maxWidth: 64,
+                        diagnosticsTag: "RaceTest",
+                        dispatcher: Dispatcher.CurrentDispatcher,
+                        decodeOverride: (_, ct) =>
+                        {
+                            ct.ThrowIfCancellationRequested();
+                            return (bitmap, true);
+                        },
+                        workerDegreeOverride: 2);
+
+                    // 并发发起 Prioritize 与 Dispose，验证无 ObjectDisposedException 泄漏为未观察异常。
+                    var disposeTask = Task.Run(() => loader.Dispose());
+                    loader.Prioritize(cards, cards);
+                    await disposeTask;
+                    loader.Dispose();
+                }
+            });
+
+            await Task.Delay(100);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+        }
+        finally
+        {
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+
+        Assert.Empty(unobserved);
+    }
+
     private static BitmapSource CreateTinyFrozenBitmap()
     {
         var bmp = BitmapSource.Create(1, 1, 96, 96, PixelFormats.Pbgra32, null, new byte[4], 4);

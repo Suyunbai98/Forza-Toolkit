@@ -51,10 +51,10 @@ public sealed class BackupService
 
     public string Root { get; }
 
-    private void EnsureGameNotRunning()
+    private void EnsureGameNotRunning(string action = "恢复")
     {
         if (_isGameRunning())
-            throw new InvalidOperationException("游戏正在运行，已阻止恢复。请先退出游戏。");
+            throw new InvalidOperationException($"游戏正在运行，已阻止{action}。请先退出游戏。");
     }
 
     public static string DefaultRoot
@@ -134,8 +134,11 @@ public sealed class BackupService
         }
     }
 
-    public BackupSummary Create(SaveProfile profile, Action<string>? progress = null)
+    public BackupSummary Create(SaveProfile profile, Action<string>? progress = null, bool allowWhileRunning = false)
     {
+        if (!allowWhileRunning)
+            EnsureGameNotRunning("备份");
+
         Directory.CreateDirectory(Root);
         var destination = ArchivePath(profile.Key);
         var temp = destination + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
@@ -198,6 +201,9 @@ public sealed class BackupService
             {
                 ArrayPool<byte>.Shared.Return(buffer);
             }
+
+            if (!allowWhileRunning)
+                EnsureGameNotRunning("备份");
 
             progress?.Invoke("校验压缩包…");
             var verification = VerifyArchive(temp, manifest);
@@ -347,6 +353,7 @@ public sealed class BackupService
         EnsureGameNotRunning();
 
         var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.Location.ContainersRoot));
+        EnsureTargetNotReparsePoint(target);
         var parent = Path.GetDirectoryName(target)
             ?? throw new InvalidOperationException("无法确定存档目录的上级路径");
 
@@ -484,6 +491,7 @@ public sealed class BackupService
         BackupManifest manifest, string staging, string target, string rollback,
         List<AppliedChange> applied, Action<string>? progress)
     {
+        EnsureTargetNotReparsePoint(target);
         Directory.CreateDirectory(target);
         Directory.CreateDirectory(rollback);
 
@@ -758,6 +766,13 @@ public sealed class BackupService
             yield return Path.GetRelativePath(root, file);
     }
 
+    private static void EnsureTargetNotReparsePoint(string target)
+    {
+        if (Directory.Exists(target) && (File.GetAttributes(target) & FileAttributes.ReparsePoint) != 0)
+            throw new InvalidOperationException(
+                $"存档根目录本身是符号链接或目录联接（ReparsePoint），已拒绝恢复：{target}");
+    }
+
     private static void EnsureNoReparsePointSubdirectories(string root)
     {
         var pending = new Stack<string>();
@@ -843,12 +858,16 @@ public sealed class BackupService
         }
     }
 
+    private const long MaxTopLevelJsonBytes = 4L * 1024 * 1024;
+
     private static void CopyTopLevelJson(SaveProfile profile, ZipArchive zip)
     {
         try
         {
             foreach (var file in Directory.EnumerateFiles(profile.Location.PgsUserRoot, "*.json", SearchOption.TopDirectoryOnly))
             {
+                var info = new FileInfo(file);
+                if (info.Length > MaxTopLevelJsonBytes) continue;
                 var name = $"{profile.Key}/{Path.GetFileName(file)}";
                 WriteEntry(zip, name, File.ReadAllBytes(file));
             }

@@ -7,8 +7,10 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>FH6Launcher</AssemblyName>
     <RootNamespace>FH6Launcher</RootNamespace>
-    <Version>1.0.9</Version>
     <ApplicationIcon>..\FH6Manager.App\Assets\app.ico</ApplicationIcon>
     <InvariantGlobalization>true</InvariantGlobalization>
   </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="FH6Manager.App.Tests" />
+  </ItemGroup>
 </Project>

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO;
 using SkiaSharp;
 
 namespace FH6Manager.App.Hud.Obs;
@@ -16,15 +17,17 @@ internal sealed class ObsFramePusher : IDisposable
     private readonly object _gate = new();
     private readonly SemaphoreSlim _signal = new(0, 1);
     private readonly CancellationTokenSource _cts = new();
+    private readonly CancellationToken _token;
     private readonly Task _worker;
+    private int _syncPrimitivesDisposed;
 
     // 预编码 1x1 全透明无损 PNG，用于 HUD 隐藏时向 OBS 推送清屏帧。
     private static readonly byte[] TransparentPng = CreateTransparentPng();
 
-    // Ping-Pong 双缓冲 + 编码发送复用缓冲：避免每帧分配几百 KB 数组触发 LOH GC。
+    // Ping-Pong 双缓冲 + 复用托管编码输出流：避免每帧分配几百 KB 数组与原生堆二次拷贝。
     private byte[] _writeBuf = [];
     private byte[] _encodeBuf = [];
-    private byte[] _sendBuf = [];
+    private readonly MemoryStream _encodeStream = new(64 * 1024);
     private int _pendingWidth;
     private int _pendingHeight;
     private int _pendingRowBytes;
@@ -38,6 +41,7 @@ internal sealed class ObsFramePusher : IDisposable
     {
         _channel = channel;
         _server = server;
+        _token = _cts.Token;
         _worker = Task.Run(EncodeLoopAsync);
     }
 
@@ -94,122 +98,130 @@ internal sealed class ObsFramePusher : IDisposable
 
     private async Task EncodeLoopAsync()
     {
-        var token = _cts.Token;
+        var token = _token;
         long lastFrameStartTicks = 0;
 
-        while (!token.IsCancellationRequested)
+        try
         {
-            try
-            {
-                await _signal.WaitAsync(token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-
             while (!token.IsCancellationRequested)
             {
-                int width = 0, height = 0, rowBytes = 0;
-                var sendClear = false;
-                var waitMs = 0;
-
-                lock (_gate)
+                try
                 {
-                    if (_pendingClear)
-                    {
-                        sendClear = true;
-                        _pendingClear = false;
-                    }
-                    else if (_hasPending)
-                    {
-                        var minMs = 1000.0 / Math.Clamp(TargetFps, 10, 60);
-                        if (lastFrameStartTicks != 0)
-                        {
-                            var elapsed = Stopwatch.GetElapsedTime(lastFrameStartTicks).TotalMilliseconds;
-                            if (elapsed < minMs)
-                                waitMs = (int)Math.Ceiling(minMs - elapsed);
-                        }
-
-                        if (waitMs == 0)
-                        {
-                            (_writeBuf, _encodeBuf) = (_encodeBuf, _writeBuf); // 交换缓冲，零拷贝
-                            width = _pendingWidth;
-                            height = _pendingHeight;
-                            rowBytes = _pendingRowBytes;
-                            _hasPending = false;
-                        }
-                    }
-                    else
-                    {
-                        break;
-                    }
+                    await _signal.WaitAsync(token).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
                 }
 
-                if (waitMs > 0)
+                while (!token.IsCancellationRequested)
                 {
-                    // 节流等待期间若收到 SubmitClear() 唤醒信号，立即打断等待优先发送清屏帧。
+                    int width = 0, height = 0, rowBytes = 0;
+                    var sendClear = false;
+                    var waitMs = 0;
+
+                    lock (_gate)
+                    {
+                        if (_pendingClear)
+                        {
+                            sendClear = true;
+                            _pendingClear = false;
+                        }
+                        else if (_hasPending)
+                        {
+                            var minMs = 1000.0 / Math.Clamp(TargetFps, 10, 60);
+                            if (lastFrameStartTicks != 0)
+                            {
+                                var elapsed = Stopwatch.GetElapsedTime(lastFrameStartTicks).TotalMilliseconds;
+                                if (elapsed < minMs)
+                                    waitMs = (int)Math.Ceiling(minMs - elapsed);
+                            }
+
+                            if (waitMs == 0)
+                            {
+                                (_writeBuf, _encodeBuf) = (_encodeBuf, _writeBuf); // 交换缓冲，零拷贝
+                                width = _pendingWidth;
+                                height = _pendingHeight;
+                                rowBytes = _pendingRowBytes;
+                                _hasPending = false;
+                            }
+                        }
+                        else
+                        {
+                            break;
+                        }
+                    }
+
+                    if (waitMs > 0)
+                    {
+                        // 节流等待期间若收到 SubmitClear() 唤醒信号，立即打断等待优先发送清屏帧。
+                        try
+                        {
+                            await _signal.WaitAsync(waitMs, token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+                        catch (ObjectDisposedException)
+                        {
+                            return;
+                        }
+                        continue;
+                    }
+
+                    if (!_server.HasSubscribers(_channel)) break;
+
                     try
                     {
-                        await _signal.WaitAsync(waitMs, token).ConfigureAwait(false);
+                        if (sendClear)
+                        {
+                            if (TransparentPng.Length > 0)
+                                await _server.BroadcastAsync(_channel, TransparentPng, token).ConfigureAwait(false);
+                            lastFrameStartTicks = 0;
+                            continue;
+                        }
+
+                        lastFrameStartTicks = Stopwatch.GetTimestamp();
+                        var size = EncodeLosslessPng(_encodeBuf, width, height, rowBytes);
+                        if (size <= 0) continue;
+
+                        await _server.BroadcastAsync(_channel, _encodeStream.GetBuffer().AsMemory(0, size), token).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException)
                     {
                         return;
                     }
-                    continue;
-                }
-
-                if (!_server.HasSubscribers(_channel)) break;
-
-                try
-                {
-                    if (sendClear)
+                    catch (Exception)
                     {
-                        if (TransparentPng.Length > 0)
-                            await _server.BroadcastAsync(_channel, TransparentPng, token).ConfigureAwait(false);
-                        lastFrameStartTicks = 0;
-                        continue;
+                        // 单帧编码/发送失败不终止后台线程
                     }
-
-                    lastFrameStartTicks = Stopwatch.GetTimestamp();
-                    var size = EncodeLosslessPng(_encodeBuf, width, height, rowBytes);
-                    if (size <= 0) continue;
-
-                    await _server.BroadcastAsync(_channel, _sendBuf.AsMemory(0, size), token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    return;
-                }
-                catch (Exception)
-                {
-                    // 单帧编码/发送失败不终止后台线程
                 }
             }
+        }
+        finally
+        {
+            if (_disposed)
+                DisposeSyncPrimitivesOnce();
         }
     }
 
     private unsafe int EncodeLosslessPng(byte[] bgra, int width, int height, int rowBytes)
     {
         var info = new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        _encodeStream.SetLength(0);
         fixed (byte* ptr = bgra)
         {
             using var pixmap = new SKPixmap(info, (IntPtr)ptr, rowBytes);
-            using var wstream = new SKDynamicMemoryWStream();
+            using var wstream = new SKManagedWStream(_encodeStream);
             if (!pixmap.Encode(wstream, LosslessPngOptions))
                 return 0;
 
-            var size = wstream.BytesWritten;
-            if (size <= 0)
-                return 0;
-
-            if (_sendBuf.Length < size)
-                _sendBuf = new byte[size];
-
-            using var data = wstream.DetachAsData();
-            data.AsSpan().CopyTo(_sendBuf);
-            return size;
+            return (int)_encodeStream.Length;
         }
     }
 
@@ -238,10 +250,18 @@ internal sealed class ObsFramePusher : IDisposable
         try { _cts.Cancel(); } catch { /* 忽略 */ }
         try { _signal.Release(); } catch (SemaphoreFullException) { } catch (ObjectDisposedException) { }
         try { _worker.Wait(500); } catch { /* 退出时忽略超时 */ }
+        if (_worker.IsCompleted)
+            DisposeSyncPrimitivesOnce();
+    }
+
+    private void DisposeSyncPrimitivesOnce()
+    {
+        if (Interlocked.Exchange(ref _syncPrimitivesDisposed, 1) != 0) return;
         lock (_gate)
         {
-            _signal.Dispose();
+            try { _signal.Dispose(); } catch { /* 忽略 */ }
         }
-        _cts.Dispose();
+        try { _cts.Dispose(); } catch { /* 忽略 */ }
+        try { _encodeStream.Dispose(); } catch { /* 忽略 */ }
     }
 }

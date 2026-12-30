@@ -426,4 +426,76 @@ public sealed class ObsStreamTests
             try { Directory.Delete(dir, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public async Task PusherDisposeReturnsPromptlyWhenSlowClientBlocksSendWithoutUnobservedExceptions()
+    {
+        using var server = new ObsStreamServer { SendTimeoutMs = 2000 };
+        server.Start(0);
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        // 构造一个完成 WebSocket 握手但完全不读取的慢速客户端，并把内核接收缓冲缩到最小，使发送端容易阻塞。
+        using var rawTcp = new TcpClient();
+        rawTcp.ReceiveBufferSize = 1024;
+        await rawTcp.ConnectAsync(IPAddress.Loopback, server.Port, cts.Token);
+        using var netStream = rawTcp.GetStream();
+
+        var req = "GET /ws/hud HTTP/1.1\r\n" +
+                  $"Host: 127.0.0.1:{server.Port}\r\n" +
+                  "Upgrade: websocket\r\n" +
+                  "Connection: Upgrade\r\n" +
+                  "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n" +
+                  "Sec-WebSocket-Version: 13\r\n\r\n";
+        await netStream.WriteAsync(Encoding.ASCII.GetBytes(req), cts.Token);
+        await netStream.FlushAsync(cts.Token);
+
+        var respBuf = new byte[512];
+        var respLen = await netStream.ReadAsync(respBuf, cts.Token);
+        Assert.Contains("101 Switching Protocols", Encoding.ASCII.GetString(respBuf, 0, respLen));
+        await WaitUntil(() => server.HasSubscribers("hud"));
+
+        var unobserved = new List<Exception>();
+        EventHandler<UnobservedTaskExceptionEventArgs> handler = (_, e) =>
+        {
+            lock (unobserved) unobserved.Add(e.Exception);
+            e.SetObserved();
+        };
+        TaskScheduler.UnobservedTaskException += handler;
+
+        // 生成 640×360 随机噪声图（PNG 不可高压缩，单帧约 400KB+），迅速塞满 TCP 缓冲触发阻塞发送。
+        const int w = 640;
+        const int h = 360;
+        var noise = new byte[w * h * 4];
+        new Random(1234).NextBytes(noise);
+        var ptr = Marshal.AllocHGlobal(noise.Length);
+        try
+        {
+            Marshal.Copy(noise, 0, ptr, noise.Length);
+            var pusher = new ObsFramePusher("hud", server) { TargetFps = 60 };
+
+            for (var i = 0; i < 6; i++)
+            {
+                pusher.TrySubmit(ptr, w, h, w * 4);
+                await Task.Delay(15, cts.Token);
+            }
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            pusher.Dispose();
+            sw.Stop();
+
+            // SendOneAsync 必须响应 pusher 的 cancellationToken，Dispose 应在远低于 1000ms 内返回。
+            Assert.True(sw.ElapsedMilliseconds < 400, $"ObsFramePusher.Dispose blocked too long: {sw.ElapsedMilliseconds}ms");
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(ptr);
+            await Task.Delay(50);
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect();
+            TaskScheduler.UnobservedTaskException -= handler;
+        }
+
+        Assert.Empty(unobserved);
+    }
 }

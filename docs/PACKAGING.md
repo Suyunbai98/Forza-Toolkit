@@ -42,7 +42,7 @@
 
 版本号由用户决定。流程：
 
-1. 改版本：`src/FH6Manager.App/FH6Manager.App.csproj` 的 `<Version>`/`<AssemblyVersion>`/`<FileVersion>`/`<InformationalVersion>`、`src/FH6Launcher/FH6Launcher.csproj` 的 `<Version>`，以及 `MainWindow.xaml` 三处版本文本、`README.md`、`docs/使用说明.md` 与 `docs/ARCHITECTURE.md` 版本行。
+1. 改版本：统一修改根目录 `Directory.Build.props` 中的 `<Version>`（`FH6Manager.App`、`FH6Manager.Cli` 与 `FH6Launcher` 自动共享单一版本源），以及 `README.md`、`docs/使用说明.md` 与 `docs/ARCHITECTURE.md` 版本行。
 2. 构建与测试：`dotnet build FH6Manager.slnx -c Release`、`dotnet test`。
 3. 发布多文件程序（不再单文件）：
 
@@ -63,7 +63,7 @@
    把输出中的 `FH6Launcher.exe` 复制并重命名为发行目录根部的 `启动 FH6 工具箱.exe`。
 
 5. 组装发行目录：根目录 `启动 FH6 工具箱.exe` + `程序/`（第 3 步全部输出）+ `数据/` + `文档/`，
-   压缩为 `E:\软件\打包区\软件发行包\V<版本>\FH6工具箱-V<版本>-win-x64.zip`。
+   压缩为 `E:\软件\打包区\软件发行包\V<版本>\Forza-Toolkit-v<版本>-win-x64.zip`（英文文件名规避跨平台编码与 URL 转义问题；客户端同时向后兼容历史 `FH6工具箱-*-win-x64.zip`）。
 6. 源码包：
 
    ```powershell
@@ -73,7 +73,13 @@
 
    `git archive` 只包含已跟踪文件；仓库已不含测试数据与发行物，因此源码包天然干净。
 7. 文档成品：由 `docs/*.md` 生成 `.docx`，与 `.md` 一起放入发行包的 `文档/`。
-8. 生成 `SHA256SUMS.txt`，提交代码并打标签，推送。
+8. 生成 UTF-8 无 BOM 的 `SHA256SUMS.txt`（供客户端在线热更新强校验使用），提交代码并打标签，推送至 GitHub 与 Gitee Release：
+
+   ```powershell
+   $pkg = "Forza-Toolkit-v<版本>-win-x64.zip"
+   $hash = (Get-FileHash -Algorithm SHA256 $pkg).Hash.ToLowerInvariant()
+   [System.IO.File]::WriteAllText("SHA256SUMS.txt", "$hash  $pkg`n", [System.Text.UTF8Encoding]::new($false))
+   ```
 
 ## 5. 清理检查
 

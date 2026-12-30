@@ -36,6 +36,7 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _navigateCts;
     private bool _isNavigating;
     private int _sidebarAnimGeneration;
+    private bool _contentRenderedHandled;
 
     [DllImport("dwmapi.dll", PreserveSig = true)]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int pvAttribute, int cbAttribute);
@@ -51,6 +52,10 @@ public partial class MainWindow : Window
         }
 
         DataContext = _viewModel;
+
+        var currentVersionText = Core.Updates.AppVersion.GetCurrentVersion(typeof(MainWindow).Assembly).ToDisplayString();
+        Title = $"FH6 工具箱 {currentVersionText}";
+        VersionBadge.Text = currentVersionText;
 
         _livery = new LiveryWorkflow(_dialogs);
 
@@ -69,6 +74,8 @@ public partial class MainWindow : Window
                 BackupPage.SetProfile(_viewModel.SelectedProfile);
             else if (e.PropertyName == nameof(MainViewModel.IsSidebarCollapsed))
                 UpdateSidebarVisual(animate: true);
+            else if (e.PropertyName == nameof(MainViewModel.Selected) && _viewModel.Selected is { } sel)
+                Livery3DService.Instance.SwitchIfOpen(sel);
         };
 
         Loaded += async (_, _) =>
@@ -84,6 +91,31 @@ public partial class MainWindow : Window
                 _dialogs.Error(this, ex.Message, "启动失败");
             }
         };
+
+        ContentRendered += (_, _) =>
+        {
+            if (_contentRenderedHandled) return;
+            _contentRenderedHandled = true;
+
+            _viewModel.Update.CleanupPreviousArtifactsAsync();
+
+            if (!string.IsNullOrWhiteSpace(App.UpdatedToVersion))
+            {
+                _viewModel.Update.NotifyUpdatedTo(App.UpdatedToVersion!);
+                _viewModel.Status = _viewModel.Update.StatusText;
+            }
+
+            if (!App.IsAutomationRun)
+                _viewModel.Update.ScheduleStartupAutoCheck();
+        };
+    }
+
+    internal string? GetInFlightOperationReason()
+    {
+        if (BackupPage.IsBusy) return "存档备份或恢复";
+        if (_isTransferring) return "导入或导出涂装";
+        if (_isNavigating) return "游戏内涂装定位";
+        return null;
     }
 
     private void OnLiveryPanelLoaded(object sender, RoutedEventArgs e)
@@ -279,7 +311,7 @@ public partial class MainWindow : Window
     {
         var path = _viewModel.Tuning.Selected?.DirectoryPath;
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        OpenFolderInExplorer(path);
     }
 
     private void OnTuningCopyNameClick(object sender, RoutedEventArgs e)
@@ -343,6 +375,11 @@ public partial class MainWindow : Window
             var status = await _livery.ExportManyAsync(this, selected);
             if (status is not null) _viewModel.Status = status;
         }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "批量导出失败：" + ex.Message;
+            _dialogs.Error(this, ex.Message, "批量导出失败");
+        }
         finally
         {
             _isTransferring = false;
@@ -366,7 +403,14 @@ public partial class MainWindow : Window
     {
         var path = _viewModel.Selected?.DirectoryPath;
         if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path)) return;
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{path}\"") { UseShellExecute = true });
+        OpenFolderInExplorer(path);
+    }
+
+    private static void OpenFolderInExplorer(string path)
+    {
+        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+        psi.ArgumentList.Add(path);
+        Process.Start(psi);
     }
 
     private async void OnExportClick(object sender, RoutedEventArgs e)
@@ -379,6 +423,11 @@ public partial class MainWindow : Window
 
             var status = await _livery.ExportOneAsync(this, card.Item);
             if (status is not null) _viewModel.Status = status;
+        }
+        catch (Exception ex)
+        {
+            _viewModel.Status = "导出失败：" + ex.Message;
+            _dialogs.Error(this, ex.Message, "导出失败");
         }
         finally
         {
@@ -422,12 +471,12 @@ public partial class MainWindow : Window
                     _viewModel.Status = $"正在定位 {p.PositionLabel}（{p.Sent} / {p.Total}）…";
             });
 
-            var outcome = await InGameNavigator.NavigateAsync(
+            var outcome = await Task.Run(() => InGameNavigator.NavigateAsync(
                 profile.Location.ContainersRoot,
                 card.Item.ContainerName,
                 timing,
                 progress,
-                cts.Token);
+                cts.Token));
             navigationFinished = true;
 
             var (message, isFailure) = DescribeNavigationOutcome(outcome, card.GamePositionText);
@@ -462,10 +511,29 @@ public partial class MainWindow : Window
         _ => ("定位未完成。", true),
     };
 
+    private void OnView3DClick(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.Selected is not { } card)
+        {
+            _dialogs.Info(this, "请先选择一件涂装。", "3D 预览");
+            return;
+        }
+
+        var cLivery = Path.Combine(card.Item.DirectoryPath, "C_livery");
+        if (!File.Exists(cLivery))
+        {
+            _dialogs.Warning(this, "该涂装缺少 C_livery 文件，无法进行 3D 预览。", "3D 预览");
+            return;
+        }
+
+        Livery3DService.Instance.ShowOrSwitch(this, card);
+    }
+
     protected override void OnClosed(EventArgs e)
     {
         ThemeManager.Changed -= OnThemeChanged;
         _navigateCts?.Cancel();
+        Livery3DService.Instance.DisposeNow();
         _viewModel.Dispose();
         HudService.Instance.Stop();
         base.OnClosed(e);

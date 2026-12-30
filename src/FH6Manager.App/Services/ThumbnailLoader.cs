@@ -86,16 +86,15 @@ public static class ThumbnailLoader
                 var bytes = File.ReadAllBytes(path);
                 if (bytes.Length == 0 || bytes.Length > MaxSourceFileBytes) return null;
 
-                using var image = Decode(bytes, maxEdge, maxPixels);
-                if (image is null) return null;
+                var decoded = DecodeToPixels(bytes, maxWidth, maxEdge, maxPixels);
+                if (decoded is null) return null;
 
-                using var target = RenderBitmap(image, maxWidth);
-                var pixels = CopyPixels(target, out var stride);
-                var source = CreateFrozenBitmapSource(target.Width, target.Height, stride, pixels);
+                var (width, height, stride, pixels) = decoded.Value;
+                var source = CreateFrozenBitmapSource(width, height, stride, pixels);
 
                 // 冷解码先直接返回内存位图，再把已拷贝的托管像素异步交给低优先级单线程写盘器，消除主路径 65.9% 编码+重读开销。
                 if (key is not null && ThumbnailCache.Enabled)
-                    ThumbnailCacheWriter.TryEnqueue(key, target.Width, target.Height, stride, pixels);
+                    ThumbnailCacheWriter.TryEnqueue(key, width, height, stride, pixels);
 
                 return source;
             }
@@ -131,8 +130,8 @@ public static class ThumbnailLoader
             var bytes = File.ReadAllBytes(path);
             if (!HasPngSignature(bytes)) return null;
 
-            using var data = SKData.CreateCopy(bytes);
-            using var codec = SKCodec.Create(data);
+            using var stream = new MemoryStream(bytes, writable: false);
+            using var codec = SKCodec.Create(stream);
             if (codec is null) return null;
 
             var header = codec.Info;
@@ -167,12 +166,11 @@ public static class ThumbnailLoader
         DecodeGate.Wait();
         try
         {
-            using var image = Decode(bytes, maxEdge, maxPixels);
-            if (image is null) return null;
+            var decoded = DecodeToPixels(bytes, maxWidth, maxEdge, maxPixels);
+            if (decoded is null) return null;
 
-            using var target = RenderBitmap(image, maxWidth);
-            var pixels = CopyPixels(target, out var stride);
-            return CreateFrozenBitmapSource(target.Width, target.Height, stride, pixels);
+            var (width, height, stride, pixels) = decoded.Value;
+            return CreateFrozenBitmapSource(width, height, stride, pixels);
         }
         catch (Exception)
         {
@@ -184,20 +182,27 @@ public static class ThumbnailLoader
         }
     }
 
-    private static SKImage? Decode(byte[] bytes, int maxEdge, long maxPixels)
+    private static (int Width, int Height, int Stride, byte[] Pixels)? DecodeToPixels(
+        byte[] bytes, int maxWidth, int maxEdge, long maxPixels)
     {
         if (BurGTexture.IsBurG(bytes))
         {
             if (!BurGTexture.TryDecode(bytes, out var texture, out _, maxEdge, maxPixels) || texture is null)
                 return null;
 
+            if (maxWidth <= 0 || texture.Width <= maxWidth)
+                return (texture.Width, texture.Height, texture.Width * 4, texture.Bgra);
+
             var info = new SKImageInfo(texture.Width, texture.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
-            return SKImage.FromPixelCopy(info, texture.Bgra);
+            using var burImage = SKImage.FromPixelCopy(info, texture.Bgra);
+            using var burTarget = RenderBitmap(burImage, maxWidth);
+            var burPixels = CopyPixels(burTarget, out var burStride);
+            return (burTarget.Width, burTarget.Height, burStride, burPixels);
         }
 
-        // SkiaSharp 分支：先用 SKCodec.Create 仅解析头尺寸，超限直接拒绝，不分配像素缓冲区。
-        using var data = SKData.CreateCopy(bytes);
-        using var codec = SKCodec.Create(data);
+        // SkiaSharp 分支：用 MemoryStream 替代 SKData.CreateCopy 省去原生堆拷贝；先校验头尺寸再决定是否降采样解码。
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var codec = SKCodec.Create(stream);
         if (codec is null) return null;
 
         var header = codec.Info;
@@ -206,13 +211,35 @@ public static class ThumbnailLoader
             (long)header.Width * header.Height > maxPixels)
             return null;
 
-        var decodeInfo = new SKImageInfo(header.Width, header.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+        var decodeWidth = header.Width;
+        var decodeHeight = header.Height;
+        if (maxWidth > 0 && header.Width > maxWidth)
+        {
+            var scaled = codec.GetScaledDimensions((float)maxWidth / header.Width);
+            if (scaled.Width >= maxWidth && scaled.Width < header.Width && scaled.Height > 0)
+            {
+                decodeWidth = scaled.Width;
+                decodeHeight = scaled.Height;
+            }
+        }
+
+        var decodeInfo = new SKImageInfo(decodeWidth, decodeHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
         using var decoded = new SKBitmap(decodeInfo);
         var result = codec.GetPixels(decodeInfo, decoded.GetPixels());
         if (result is not (SKCodecResult.Success or SKCodecResult.IncompleteInput))
             return null;
 
-        return SKImage.FromBitmap(decoded);
+        if (maxWidth <= 0 || decoded.Width <= maxWidth)
+        {
+            var directPixels = CopyPixels(decoded, out var directStride);
+            return (decoded.Width, decoded.Height, directStride, directPixels);
+        }
+
+        using var pixmap = decoded.PeekPixels();
+        using var image = pixmap is not null ? SKImage.FromPixels(pixmap) : SKImage.FromBitmap(decoded);
+        using var target = RenderBitmap(image, maxWidth);
+        var pixels = CopyPixels(target, out var stride);
+        return (target.Width, target.Height, stride, pixels);
     }
 
     private static SKBitmap RenderBitmap(SKImage image, int maxWidth)

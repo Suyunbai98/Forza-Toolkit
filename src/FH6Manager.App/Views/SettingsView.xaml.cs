@@ -17,7 +17,9 @@ public partial class SettingsView : UserControl
     private bool _loadingTheme;
     private bool _loadingHud;
     private bool _loadingInGame;
+    private bool _loadingUpdate;
     private int _statsGeneration;
+    private UpdateCoordinator? _boundUpdate;
 
     private static readonly (int Hold, int Interval, int Wrap, int Turn, int Switch)[] InGamePresets =
     [
@@ -42,15 +44,17 @@ public partial class SettingsView : UserControl
         SoftwareRenderingBox.IsChecked = SettingsStore.Current.SoftwareRendering;
         _loadingTheme = false;
 
-        var info = Assembly.GetExecutingAssembly()
-            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0";
-        info = info.Split('+')[0].TrimStart('V', 'v');
-        VersionText.Text = "V" + info;
+        _loadingUpdate = true;
+        AutoCheckUpdatesBox.IsChecked = SettingsStore.Current.Update.AutoCheckUpdates;
+        _loadingUpdate = false;
+
+        VersionText.Text = Core.Updates.AppVersion.GetCurrentVersion(typeof(SettingsView).Assembly).ToDisplayString();
 
         RefreshHud();
         RefreshInGame();
 
         var vm = DataContext as MainViewModel;
+        BindUpdateCoordinator(vm?.Update);
         if (vm is not null && vm.CarCatalogCount > 0)
             CarTableText.Text = $"{vm.CarCatalogCount} 条（在线表 + 本地表合并）";
         else
@@ -60,6 +64,7 @@ public partial class SettingsView : UserControl
         CachePathText.Text = ThumbnailCache.Root;
 
         BackupPathText.Text = BackupService.DefaultRoot;
+        RefreshGameDirText();
         AppPathText.Text = AppContext.BaseDirectory;
         SettingsPathText.Text = SettingsStore.Path;
         SettingsErrorText.Text = SettingsStore.LastError ?? string.Empty;
@@ -344,6 +349,11 @@ public partial class SettingsView : UserControl
                 Refresh();
             });
         }
+        catch (Exception ex)
+        {
+            if (DataContext is MainViewModel vm) vm.Status = "更新车表失败：" + ex.Message;
+            new DialogService().Error(Window.GetWindow(this)!, ex.Message, "更新车表失败");
+        }
         finally
         {
             UpdateCarsButton.IsEnabled = true;
@@ -353,7 +363,9 @@ public partial class SettingsView : UserControl
     private void OnOpenCacheClick(object sender, RoutedEventArgs e)
     {
         Directory.CreateDirectory(ThumbnailCache.Root);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{ThumbnailCache.Root}\"") { UseShellExecute = true });
+        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+        psi.ArgumentList.Add(ThumbnailCache.Root);
+        Process.Start(psi);
     }
 
     private void OnClearCacheClick(object sender, RoutedEventArgs e)
@@ -362,10 +374,52 @@ public partial class SettingsView : UserControl
         Refresh();
     }
 
+    private void RefreshGameDirText()
+    {
+        var configured = SettingsStore.Current.GameInstallDirectory;
+        GameDirText.Text = string.IsNullOrWhiteSpace(configured)
+            ? "自动探测（首次打开 3D 预览时执行）"
+            : configured;
+    }
+
+    private void OnPickGameDirClick(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.OpenFolderDialog
+        {
+            Title = "选择 Forza Horizon 6 安装根目录（含 media\\Cars）",
+        };
+        if (dlg.ShowDialog(Window.GetWindow(this)) != true) return;
+
+        var info = FH6Manager.Render.Discovery.GameInstallLocator.InspectCandidate(dlg.FolderName, "explicit");
+        if (info is null)
+        {
+            new DialogService().Warning(Window.GetWindow(this)!, "该目录下未找到有效的 FH6 media\\Cars 车模目录（已排除 FH4/FH5）。", "游戏目录 (3D)");
+            return;
+        }
+
+        SettingsStore.Current.GameInstallDirectory = info.InstallRoot;
+        SettingsStore.Save();
+        RefreshGameDirText();
+        if (!info.IsReadable)
+            new DialogService().Warning(Window.GetWindow(this)!, info.ReadabilityNote ?? "目录不可读。", "游戏目录 (3D)");
+    }
+
+    private void OnAutoDetectGameDirClick(object sender, RoutedEventArgs e)
+    {
+        SettingsStore.Current.GameInstallDirectory = null;
+        SettingsStore.Save();
+        var info = FH6Manager.Render.Discovery.GameInstallLocator.Locate();
+        GameDirText.Text = info is null
+            ? "未探测到 FH6 安装目录"
+            : info.IsReadable ? info.InstallRoot : $"{info.InstallRoot}（{info.ReadabilityNote}）";
+    }
+
     private void OnOpenBackupClick(object sender, RoutedEventArgs e)
     {
         Directory.CreateDirectory(BackupService.DefaultRoot);
-        Process.Start(new ProcessStartInfo("explorer.exe", $"\"{BackupService.DefaultRoot}\"") { UseShellExecute = true });
+        var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+        psi.ArgumentList.Add(BackupService.DefaultRoot);
+        Process.Start(psi);
     }
 
     private void OnOpenRepoClick(object sender, RoutedEventArgs e)
@@ -375,4 +429,111 @@ public partial class SettingsView : UserControl
             UseShellExecute = true,
         });
     }
+
+    private void BindUpdateCoordinator(UpdateCoordinator? coordinator)
+    {
+        if (!ReferenceEquals(_boundUpdate, coordinator))
+        {
+            if (_boundUpdate is not null)
+                _boundUpdate.PropertyChanged -= OnUpdateCoordinatorChanged;
+            _boundUpdate = coordinator;
+            if (_boundUpdate is not null)
+                _boundUpdate.PropertyChanged += OnUpdateCoordinatorChanged;
+        }
+
+        RefreshUpdateUi();
+    }
+
+    private void OnUpdateCoordinatorChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            Dispatcher.BeginInvoke(RefreshUpdateUi);
+            return;
+        }
+
+        RefreshUpdateUi();
+    }
+
+    private void RefreshUpdateUi()
+    {
+        var u = _boundUpdate;
+        if (u is null)
+        {
+            UpdatePanel.Visibility = Visibility.Collapsed;
+            UpdateStatusText.Text = string.Empty;
+            return;
+        }
+
+        UpdateStatusText.Text = u.StatusText;
+        CheckUpdateButton.IsEnabled = u.CanCheckNow;
+        CheckUpdateButton.Content = u.IsChecking ? "检查中…" : "检查更新";
+
+        UpdatePanel.Visibility = u.IsPanelVisible ? Visibility.Visible : Visibility.Collapsed;
+        UpdateNewVersionText.Text = string.IsNullOrEmpty(u.AvailableVersionText)
+            ? "软件更新"
+            : $"新版本 {u.AvailableVersionText}";
+        UpdateSourceBadge.Visibility = string.IsNullOrEmpty(u.SourceBadge) ? Visibility.Collapsed : Visibility.Visible;
+        UpdateSourceBadgeText.Text = u.SourceBadge;
+        UpdateNotesText.Text = u.ReleaseNotes;
+        UpdateNotesScroller.Visibility = string.IsNullOrEmpty(u.ReleaseNotes) ? Visibility.Collapsed : Visibility.Visible;
+
+        var showProgress = u.Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart;
+        UpdateProgressPanel.Visibility = showProgress ? Visibility.Visible : Visibility.Collapsed;
+        UpdateProgressBar.Value = u.DownloadPercent;
+        UpdateDownloadDetailText.Text = u.DownloadDetail;
+
+        var showError = u.Phase is UpdateUiPhase.Error or UpdateUiPhase.ManualDownloadRequired && !string.IsNullOrWhiteSpace(u.DownloadDetail);
+        UpdateErrorDetailText.Visibility = showError ? Visibility.Visible : Visibility.Collapsed;
+        UpdateErrorDetailText.Text = showError ? u.DownloadDetail : string.Empty;
+
+        DownloadUpdateButton.Visibility = u.CanDownload ? Visibility.Visible : Visibility.Collapsed;
+        SkipUpdateButton.Visibility = u.CanSkip ? Visibility.Visible : Visibility.Collapsed;
+        CancelUpdateButton.Visibility = u.IsDownloading ? Visibility.Visible : Visibility.Collapsed;
+        RestartUpdateButton.Visibility = u.CanRestartApply ? Visibility.Visible : Visibility.Collapsed;
+        ManualDownloadButton.Visibility =
+            u.CanManualDownload && u.Phase is UpdateUiPhase.ManualDownloadRequired or UpdateUiPhase.Error
+                ? Visibility.Visible
+                : Visibility.Collapsed;
+    }
+
+    private void OnAutoCheckUpdatesChanged(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUpdate || AutoCheckUpdatesBox is null) return;
+        SettingsStore.Current.Update.AutoCheckUpdates = AutoCheckUpdatesBox.IsChecked == true;
+        SettingsStore.Save();
+    }
+
+    private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel vm) return;
+        BindUpdateCoordinator(vm.Update);
+        await vm.Update.CheckForUpdatesAsync(manual: true);
+    }
+
+    private async void OnDownloadUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_boundUpdate is null) return;
+        await _boundUpdate.DownloadUpdateAsync();
+    }
+
+    private void OnSkipUpdateClick(object sender, RoutedEventArgs e) =>
+        _boundUpdate?.SkipCurrentUpdate();
+
+    private void OnCancelUpdateClick(object sender, RoutedEventArgs e) =>
+        _boundUpdate?.CancelDownload();
+
+    private void OnRestartUpdateClick(object sender, RoutedEventArgs e)
+    {
+        if (_boundUpdate is null) return;
+        var mainWindow = Window.GetWindow(this) as MainWindow;
+        if (!_boundUpdate.TryRestartAndApplyUpdate(() => mainWindow?.GetInFlightOperationReason(), out var error) &&
+            !string.IsNullOrWhiteSpace(error))
+        {
+            new DialogService().Warning(Window.GetWindow(this)!, error, "重启并更新");
+        }
+    }
+
+    private void OnManualDownloadClick(object sender, RoutedEventArgs e) =>
+        _boundUpdate?.OpenManualDownload();
 }

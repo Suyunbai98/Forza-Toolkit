@@ -33,6 +33,7 @@ try {
 
     Write-Host "== tests =="
     Invoke-Native "Core.Tests" { dotnet test tests/FH6Manager.Core.Tests/FH6Manager.Core.Tests.csproj -c $Configuration --no-build -v m }
+    Invoke-Native "Render.Tests" { dotnet test tests/FH6Manager.Render.Tests/FH6Manager.Render.Tests.csproj -c $Configuration --no-build -v m }
     Invoke-Native "App.Tests" { dotnet test tests/FH6Manager.App.Tests/FH6Manager.App.Tests.csproj -c $Configuration --no-build -v m }
 
     Write-Host "== package versions =="

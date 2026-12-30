@@ -18,6 +18,8 @@ public sealed class SettingsFile
         NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowNamedFloatingPointLiterals,
     };
 
+    private readonly object _writeGate = new();
+
     public SettingsFile(string path) => Path = path;
 
     public string Path { get; }
@@ -51,47 +53,50 @@ public sealed class SettingsFile
 
     public bool Save(AppSettings settings)
     {
-        string? temp = null;
-
-        try
+        lock (_writeGate)
         {
-            var directory = System.IO.Path.GetDirectoryName(Path);
-            if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+            string? temp = null;
 
-            var json = JsonSerializer.Serialize(settings, Options);
-            temp = Path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-
-            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            try
             {
-                var bytes = Encoding.UTF8.GetBytes(json);
-                stream.Write(bytes, 0, bytes.Length);
-                stream.Flush(flushToDisk: true);
+                var directory = System.IO.Path.GetDirectoryName(Path);
+                if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+
+                var json = JsonSerializer.Serialize(settings, Options);
+                temp = Path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    var bytes = Encoding.UTF8.GetBytes(json);
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(flushToDisk: true);
+                }
+
+                if (File.Exists(Path))
+                {
+                    // 原子替换，并保留上一版为 .bak
+                    File.Replace(temp, Path, Path + ".bak", ignoreMetadataErrors: true);
+                }
+                else
+                {
+                    File.Move(temp, Path);
+                }
+
+                temp = null;
+                LastError = null;
+                return true;
             }
-
-            if (File.Exists(Path))
+            catch (Exception ex)
             {
-                // 原子替换，并保留上一版为 .bak
-                File.Replace(temp, Path, Path + ".bak", ignoreMetadataErrors: true);
+                LastError = $"保存设置失败（{Path}）：{ex.Message}";
+                return false;
             }
-            else
+            finally
             {
-                File.Move(temp, Path);
-            }
-
-            temp = null;
-            LastError = null;
-            return true;
-        }
-        catch (Exception ex)
-        {
-            LastError = $"保存设置失败（{Path}）：{ex.Message}";
-            return false;
-        }
-        finally
-        {
-            if (temp is not null)
-            {
-                try { File.Delete(temp); } catch { /* 残留临时文件不影响下次保存 */ }
+                if (temp is not null)
+                {
+                    try { File.Delete(temp); } catch { /* 残留临时文件不影响下次保存 */ }
+                }
             }
         }
     }

@@ -1,0 +1,434 @@
+using System.Diagnostics;
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Controls;
+using FH6Manager.App.Services;
+using FH6Manager.App.ViewModels;
+using FH6Manager.Core.Cars;
+using FH6Manager.Render.Baking;
+using FH6Manager.Render.Livery;
+using FH6Manager.Render.Models;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Win32;
+
+namespace FH6Manager.App;
+
+public partial class Livery3DViewerWindow : Window
+{
+    private const string ViewerHost = "fh6-viewer.local";
+    private const string ModelsHost = "fh6-models.local";
+    private const string LiveHost = "fh6-live.local";
+
+    private readonly Livery3DService _service;
+    private int _renderGeneration;
+    private CancellationTokenSource? _loadCts;
+    private bool _webViewReady;
+    private bool _webViewInitialized;
+    private bool _loadingResolution = true;
+    private bool _updatingBodyKits;
+    private int _selectedBodyVariantIndex;
+    private int? _currentCarId;
+    private LiveryCard? _currentCard;
+    private object? _pendingLoadMessage;
+
+    public Livery3DViewerWindow(Livery3DService service)
+    {
+        _service = service;
+        InitializeComponent();
+
+        var res = SettingsStore.Current.Viewer3DResolution;
+        ResolutionBox.SelectedIndex = res switch
+        {
+            1024 => 0,
+            4096 => 2,
+            _ => 1,
+        };
+        _loadingResolution = false;
+
+        ThemeManager.Changed += OnThemeChanged;
+        Loaded += async (_, _) => await EnsureWebViewInitializedAsync();
+        Closed += OnWindowClosed;
+    }
+
+    private void OnThemeChanged()
+    {
+        if (!_webViewReady) return;
+        PostJson(new { type = "setTheme", theme = ThemeManager.Current });
+    }
+
+    private async Task EnsureWebViewInitializedAsync()
+    {
+        if (_webViewInitialized) return;
+        _webViewInitialized = true;
+
+        try
+        {
+            var version = CoreWebView2Environment.GetAvailableBrowserVersionString();
+            if (string.IsNullOrWhiteSpace(version))
+            {
+                ShowFallback("缺少 WebView2 运行时", "当前系统未检测到 Microsoft Edge WebView2 运行时。主程序其余功能不受影响，安装后即可使用 3D 预览。", showWebView2Link: true);
+                return;
+            }
+        }
+        catch (WebView2RuntimeNotFoundException)
+        {
+            ShowFallback("缺少 WebView2 运行时", "当前系统未检测到 Microsoft Edge WebView2 运行时。主程序其余功能不受影响，安装后即可使用 3D 预览。", showWebView2Link: true);
+            return;
+        }
+
+        try
+        {
+            Directory.CreateDirectory(_service.WebView2DataDir);
+            Directory.CreateDirectory(_service.ModelsCacheDir);
+            Directory.CreateDirectory(_service.LiveCacheDir);
+
+            var env = await CoreWebView2Environment.CreateAsync(userDataFolder: _service.WebView2DataDir);
+            await WebView.EnsureCoreWebView2Async(env);
+
+            var core = WebView.CoreWebView2;
+            core.Settings.AreDefaultContextMenusEnabled = false;
+            core.Settings.AreDevToolsEnabled = false;
+            core.Settings.IsStatusBarEnabled = false;
+
+            var viewerDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Viewer3D");
+            core.SetVirtualHostNameToFolderMapping(ViewerHost, viewerDir, CoreWebView2HostResourceAccessKind.Allow);
+            core.SetVirtualHostNameToFolderMapping(ModelsHost, _service.ModelsCacheDir, CoreWebView2HostResourceAccessKind.Allow);
+            core.SetVirtualHostNameToFolderMapping(LiveHost, _service.LiveCacheDir, CoreWebView2HostResourceAccessKind.Allow);
+
+            // 100% 离线安全护栏：拦截除本地虚拟主机外的一切外部请求
+            core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
+            core.WebResourceRequested += OnWebResourceRequested;
+            core.WebMessageReceived += OnWebMessageReceived;
+
+            core.Navigate($"https://{ViewerHost}/index.html");
+        }
+        catch (Exception ex)
+        {
+            ShowFallback("3D 视口初始化失败", ex.Message, showWebView2Link: false);
+        }
+    }
+
+    private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+            return;
+
+        if (string.Equals(uri.Host, ViewerHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(uri.Host, ModelsHost, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(uri.Host, LiveHost, StringComparison.OrdinalIgnoreCase))
+        {
+            return; // 由虚拟主机映射本地目录直接响应
+        }
+
+        // 阻断一切外网请求
+        e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
+            Stream.Null, 403, "Blocked (Offline)", "Content-Type: text/plain");
+    }
+
+    private void OnWebMessageReceived(object? sender, CoreWebView2WebMessageReceivedEventArgs e)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(e.WebMessageAsJson);
+            if (!doc.RootElement.TryGetProperty("type", out var typeProp)) return;
+            var type = typeProp.GetString();
+
+            switch (type)
+            {
+                case "ready":
+                    _webViewReady = true;
+                    PostJson(new { type = "setTheme", theme = ThemeManager.Current });
+                    if (_pendingLoadMessage is not null)
+                    {
+                        PostJson(_pendingLoadMessage);
+                        _pendingLoadMessage = null;
+                    }
+                    break;
+
+                case "cameraChanged":
+                    if (doc.RootElement.TryGetProperty("carSlug", out var slugEl) &&
+                        doc.RootElement.TryGetProperty("camera", out var camEl))
+                    {
+                        var slug = slugEl.GetString() ?? string.Empty;
+                        var pose = new CameraPose(
+                            camEl.GetProperty("px").GetDouble(),
+                            camEl.GetProperty("py").GetDouble(),
+                            camEl.GetProperty("pz").GetDouble(),
+                            camEl.GetProperty("tx").GetDouble(),
+                            camEl.GetProperty("ty").GetDouble(),
+                            camEl.GetProperty("tz").GetDouble());
+                        _service.SaveRememberedCamera(slug, pose);
+                    }
+                    break;
+
+                case "coverCaptured":
+                    if (doc.RootElement.TryGetProperty("dataUrl", out var urlEl))
+                        SaveCapturedCover(urlEl.GetString());
+                    break;
+
+                case "loaded":
+                    if (doc.RootElement.TryGetProperty("hasBodyTex", out var hasBodyEl) && !hasBodyEl.GetBoolean())
+                    {
+                        if (!StatusText.Text.Contains("涂装贴图未加载", StringComparison.Ordinal))
+                            StatusText.Text += " [警告: 涂装贴图未加载]";
+                    }
+                    break;
+
+                case "error":
+                    if (doc.RootElement.TryGetProperty("message", out var msgEl))
+                        StatusText.Text = "3D 渲染提示：" + msgEl.GetString();
+                    break;
+            }
+        }
+        catch (Exception) { /* 忽略非预期消息 */ }
+    }
+
+    public async Task LoadLiveryAsync(LiveryCard card, int? bodyVariantIndex = null)
+    {
+        var sameCar = _currentCarId == card.Item.CarId;
+        _currentCarId = card.Item.CarId;
+        if (bodyVariantIndex.HasValue)
+            _selectedBodyVariantIndex = Math.Max(0, bodyVariantIndex.Value);
+        else if (!sameCar)
+            _selectedBodyVariantIndex = 0;
+
+        var requestedKit = _selectedBodyVariantIndex;
+
+        _currentCard = card;
+        var generation = Interlocked.Increment(ref _renderGeneration);
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+
+        TitleText.Text = $"{card.CarLabel} — {card.Item.DisplayTitle}";
+        SubtitleText.Text = $"车号 #{card.Item.CarId}";
+        StatusText.Text = "正在解析车模与烘焙双平面贴纸…";
+        FallbackPanel.Visibility = Visibility.Collapsed;
+
+        var resolution = SettingsStore.Current.Viewer3DResolution;
+        var liveryPath = Path.Combine(card.Item.DirectoryPath, "C_livery");
+
+        if (!File.Exists(liveryPath))
+        {
+            StatusText.Text = "该涂装缺少 C_livery 文件，无法进行 3D 预览。";
+            return;
+        }
+
+        try
+        {
+            var payload = await Task.Run(() =>
+            {
+                cts.Token.ThrowIfCancellationRequested();
+                var install = _service.LocateGame();
+                if (install is null)
+                    throw new InvalidOperationException("未找到 Forza Horizon 6 安装目录，可在「设置 → 游戏目录 (3D)」手动指定。");
+                if (!install.IsReadable)
+                    throw new InvalidOperationException(install.ReadabilityNote ?? "游戏车模目录不可读。");
+
+                var index = _service.GetCarIndex(install.CarsDirectory);
+                var catalog = CarCatalog.LoadDefault();
+                if (!index.TryResolveCarZip(card.Item.CarId, catalog, out var carEntry) || carEntry is null)
+                    throw new InvalidOperationException($"未在游戏目录找到车号 #{card.Item.CarId} 对应的车模包。");
+
+                cts.Token.ThrowIfCancellationRequested();
+                var bodyVariants = CarArchiveReader.GetBodyVariants(carEntry.ZipPath);
+                var kitIdx = Math.Clamp(requestedKit, 0, Math.Max(0, bodyVariants.Count - 1));
+                var modelCache = new CarModelCache(_service.ModelsCacheDir);
+                var glbPath = modelCache.GetOrBuildGlb(carEntry.Slug, carEntry.ZipPath, kitIdx);
+
+                cts.Token.ThrowIfCancellationRequested();
+                var liveryDoc = LiveryDetailParser.ParseFile(liveryPath);
+                LiveryMasksDefinition? masks = null;
+                using (var zip = ZipFile.OpenRead(carEntry.ZipPath))
+                    masks = CarArchiveReader.TryReadMasksXml(zip);
+
+                var vinyls = _service.GetVinylLibrary(install.MediaRoot);
+                var baked = LiveryPreviewBaker.Bake(liveryDoc, masks, vinyls, resolution, carEntry.ZipPath, cts.Token);
+
+                var baseColorHex = liveryDoc.BodyBaseColor is { } c
+                    ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
+                    : "#E6E9EF";
+                var secondaryColorHex = liveryDoc.BodySecondaryColor is { } sc
+                    ? $"#{sc.R:X2}{sc.G:X2}{sc.B:X2}"
+                    : null;
+                var finishCode = liveryDoc.BodyFinishCode;
+
+                return (carEntry.Slug, glbFile: Path.GetFileName(glbPath), baked, liveryDoc.TotalLeaves, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
+            }, cts.Token);
+
+            if (generation != _renderGeneration || cts.IsCancellationRequested)
+                return;
+
+            _selectedBodyVariantIndex = payload.kitIdx;
+            UpdateBodyKitSelector(payload.bodyVariants, payload.kitIdx);
+
+            var (bodyFile, glassFile) = _service.WriteLiveTextures(generation, payload.baked.BodyPng, payload.baked.GlassPng);
+
+            var remembered = _service.GetRememberedCamera(payload.Slug);
+            var msg = new
+            {
+                type = "loadScene",
+                carSlug = payload.Slug,
+                modelUrl = $"https://{ModelsHost}/{Uri.EscapeDataString(payload.glbFile)}",
+                bodyTextureUrl = $"https://{LiveHost}/{bodyFile}",
+                glassTextureUrl = $"https://{LiveHost}/{glassFile}",
+                baseColor = payload.baseColorHex,
+                secondaryColor = payload.secondaryColorHex,
+                finishCode = payload.finishCode,
+                camera = remembered is null ? null : new
+                {
+                    px = remembered.Px,
+                    py = remembered.Py,
+                    pz = remembered.Pz,
+                    tx = remembered.Tx,
+                    ty = remembered.Ty,
+                    tz = remembered.Tz,
+                },
+            };
+
+            if (_webViewReady)
+                PostJson(msg);
+            else
+                _pendingLoadMessage = msg;
+
+            var kitHint = payload.bodyVariants.Count > 1 ? $" · {payload.bodyVariants[payload.kitIdx].Label}" : string.Empty;
+            var layerHint = payload.TotalLeaves == 0 ? "（纯车漆/无贴纸图层）" : $"（{payload.TotalLeaves} 层）";
+            StatusText.Text = $"{payload.Slug}{kitHint} · {payload.baked.Width}×{payload.baked.Height} · 烘焙 {payload.baked.ElapsedMs} ms {layerHint}";
+        }
+        catch (OperationCanceledException)
+        {
+            // 被新一代切换取消
+        }
+        catch (Exception ex)
+        {
+            if (generation == _renderGeneration)
+                StatusText.Text = ex.Message;
+        }
+    }
+
+    private void SaveCapturedCover(string? dataUrl)
+    {
+        if (string.IsNullOrWhiteSpace(dataUrl)) return;
+        const string prefix = "data:image/png;base64,";
+        if (!dataUrl.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
+
+        var bytes = Convert.FromBase64String(dataUrl[prefix.Length..]);
+        var dlg = new SaveFileDialog
+        {
+            Title = "保存 3D 抓拍封面 (670×376)",
+            Filter = "PNG 图片 (*.png)|*.png",
+            FileName = $"{_currentCard?.Item.ContainerName ?? "livery"}_cover.png",
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            File.WriteAllBytes(dlg.FileName, bytes);
+            StatusText.Text = $"已保存 670×376 封面：{Path.GetFileName(dlg.FileName)}";
+        }
+    }
+
+    private void OnPresetClick(object sender, RoutedEventArgs e)
+    {
+        if (!_webViewReady || sender is not Button { Tag: string preset }) return;
+        PostJson(new { type = "setCameraPreset", preset });
+    }
+
+    private void UpdateBodyKitSelector(IReadOnlyList<CarBinBodyVariant> variants, int selectedIndex)
+    {
+        _updatingBodyKits = true;
+        try
+        {
+            if (variants.Count <= 1)
+            {
+                BodyKitBox.Items.Clear();
+                BodyKitBox.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            BodyKitBox.Items.Clear();
+            foreach (var v in variants)
+            {
+                BodyKitBox.Items.Add(new ComboBoxItem
+                {
+                    Content = v.Label,
+                    Tag = v.Index,
+                });
+            }
+
+            BodyKitBox.SelectedIndex = Math.Clamp(selectedIndex, 0, variants.Count - 1);
+            BodyKitBox.Visibility = Visibility.Visible;
+        }
+        finally
+        {
+            _updatingBodyKits = false;
+        }
+    }
+
+    private void OnBodyKitChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingBodyKits || BodyKitBox.SelectedItem is not ComboBoxItem { Tag: int idx }) return;
+        if (_currentCard is null || idx == _selectedBodyVariantIndex) return;
+        _ = LoadLiveryAsync(_currentCard, idx);
+    }
+
+    private void OnResolutionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingResolution || ResolutionBox.SelectedItem is not ComboBoxItem { Tag: string tag }) return;
+        if (!int.TryParse(tag, out var res)) return;
+        SettingsStore.Current.Viewer3DResolution = res;
+        SettingsStore.SaveDebounced();
+        if (_currentCard is not null)
+            _ = LoadLiveryAsync(_currentCard, _selectedBodyVariantIndex);
+    }
+
+    private void OnCaptureCoverClick(object sender, RoutedEventArgs e)
+    {
+        if (!_webViewReady) return;
+        PostJson(new { type = "captureCover" });
+    }
+
+    private void OnOpenWebView2DownloadClick(object sender, RoutedEventArgs e)
+    {
+        Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/")
+        {
+            UseShellExecute = true,
+        });
+    }
+
+    private void ShowFallback(string title, string message, bool showWebView2Link)
+    {
+        FallbackTitle.Text = title;
+        FallbackMessage.Text = message;
+        FallbackLinkButton.Visibility = showWebView2Link ? Visibility.Visible : Visibility.Collapsed;
+        FallbackPanel.Visibility = Visibility.Visible;
+        StatusText.Text = title;
+    }
+
+    private void PostJson(object payload)
+    {
+        try
+        {
+            WebView.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(payload));
+        }
+        catch (Exception) { /* 忽略关闭竞态 */ }
+    }
+
+    private void OnWindowClosed(object? sender, EventArgs e)
+    {
+        ThemeManager.Changed -= OnThemeChanged;
+        _loadCts?.Cancel();
+        _loadCts?.Dispose();
+        try
+        {
+            if (WebView.CoreWebView2 is not null)
+            {
+                WebView.CoreWebView2.WebResourceRequested -= OnWebResourceRequested;
+                WebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+            }
+            WebView.Dispose();
+        }
+        catch (Exception) { /* 忽略 */ }
+    }
+}

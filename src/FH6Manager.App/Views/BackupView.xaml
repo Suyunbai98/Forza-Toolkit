@@ -25,6 +25,10 @@
           <TextBlock x:Name="BackupDetail" Foreground="{DynamicResource TextSubtle}" FontSize="11" Margin="0,4,0,0" TextWrapping="Wrap"/>
           <TextBlock x:Name="WarningText" Foreground="{DynamicResource Warn}" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"
                      Visibility="Collapsed"/>
+          <Border x:Name="RollbackWarningBanner" Background="{DynamicResource DangerBg}" BorderBrush="{DynamicResource DangerBorder}"
+                  BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,10,0,0" Visibility="Collapsed">
+            <TextBlock x:Name="RollbackWarningText" Foreground="{DynamicResource Danger}" FontSize="11" TextWrapping="Wrap"/>
+          </Border>
           <TextBlock Text="压缩包内是「存档名 / 版本号 / ContainersRoot」整份目录 + 恢复说明.txt；单槽位，再次备份覆盖上一次。"
                      Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,8,0,0" TextWrapping="Wrap"/>
         </StackPanel>

@@ -30,6 +30,19 @@ public partial class App : Application
     public static string? PresetOverride { get; private set; }
     public static bool SoftwareRenderingOverride { get; private set; }
     public static bool NativeChromeOverride { get; private set; }
+    public static string? UpdatedToVersion { get; private set; }
+
+    internal static bool IsAutomationRun =>
+        !string.IsNullOrWhiteSpace(ScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(BackupScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(ImportScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(ViewerScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(PreviewScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(BackdropTestPath) ||
+        !string.IsNullOrWhiteSpace(HudScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(HudGForceScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(HudTireScreenshotPath) ||
+        !string.IsNullOrWhiteSpace(HudSuspensionScreenshotPath);
 
     internal static void ParseArgs(string[] args)
     {
@@ -58,6 +71,7 @@ public partial class App : Application
         PresetOverride = null;
         SoftwareRenderingOverride = false;
         NativeChromeOverride = false;
+        UpdatedToVersion = null;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -88,6 +102,7 @@ public partial class App : Application
                 case "--screenshot-import": if (TryTakeArg(args, ref i, out var iss)) ImportScreenshotPath = iss; break;
                 case "--software": SoftwareRenderingOverride = true; break;
                 case "--native-chrome": NativeChromeOverride = true; break;
+                case "--updated-to": if (TryTakeArg(args, ref i, out var updatedTo)) UpdatedToVersion = updatedTo; break;
             }
         }
     }

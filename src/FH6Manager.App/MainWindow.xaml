@@ -200,8 +200,13 @@
           </ListBox.ItemContainerStyle>
           <ListBox.ItemTemplate>
             <DataTemplate>
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column="0" Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="15"
                            VerticalAlignment="Center" Width="22">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
@@ -214,7 +219,7 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
-                <TextBlock Text="{Binding Title}" FontSize="14" Margin="8,-1,0,0" VerticalAlignment="Center">
+                <TextBlock Grid.Column="1" Text="{Binding Title}" FontSize="14" Margin="8,-1,0,0" VerticalAlignment="Center">
                   <TextBlock.Style>
                     <Style TargetType="TextBlock">
                       <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
@@ -228,7 +233,11 @@
                     </Style>
                   </TextBlock.Style>
                 </TextBlock>
-              </StackPanel>
+                <Ellipse Grid.Column="2" Width="7" Height="7" VerticalAlignment="Center" Margin="6,0,0,0"
+                         Fill="{DynamicResource Accent}"
+                         Visibility="{Binding HasBadge, Converter={StaticResource BoolToVis}}"
+                         ToolTip="{Binding BadgeToolTip}"/>
+              </Grid>
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
@@ -605,14 +614,17 @@
                 <Grid.RowDefinitions>
                   <RowDefinition Height="34"/>
                   <RowDefinition Height="34"/>
+                  <RowDefinition Height="34"/>
                 </Grid.RowDefinitions>
 
                 <Button Grid.Row="0" Grid.Column="0" Content="查看大图" Click="OnViewLargeClick" Margin="0,0,4,4"/>
-                <Button Grid.Row="0" Grid.Column="1" Content="打开文件夹" Click="OnOpenFolderClick" Margin="4,0,0,4"/>
-                <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="0" Content="定位到游戏" Click="OnNavigateToGameClick"
-                        Margin="0,4,4,0"
+                <Button Grid.Row="0" Grid.Column="1" Content="3D 预览" Click="OnView3DClick" Margin="4,0,0,4"
+                        ToolTip="只读加载游戏本地车模并在独立展厅窗口中 3D 预览当前涂装"/>
+                <Button Grid.Row="1" Grid.Column="0" Content="打开文件夹" Click="OnOpenFolderClick" Margin="0,4,4,4"/>
+                <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="1" Content="定位到游戏" Click="OnNavigateToGameClick"
+                        Margin="4,4,0,4"
                         ToolTip="请在游戏内打开「我的设计」并停在 1行1列；发送期间按钮变为「取消定位」"/>
-                <Button Grid.Row="1" Grid.Column="1" Content="导出涂装包" Click="OnExportClick" Margin="4,4,0,0"
+                <Button Grid.Row="2" Grid.ColumnSpan="2" Content="导出涂装包" Click="OnExportClick" Margin="0,4,0,0"
                         Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
               </Grid>
               <TextBlock Text="定位请在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"

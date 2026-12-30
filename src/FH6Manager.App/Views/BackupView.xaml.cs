@@ -21,6 +21,8 @@ public partial class BackupView : UserControl
         UpdateActionButtons();
     }
 
+    public bool IsBusy => _busy;
+
     public void SetProfile(SaveProfile? profile)
     {
         _profile = profile;
@@ -32,6 +34,7 @@ public partial class BackupView : UserControl
             BackupText.Text = "没有可用存档";
             BackupDetail.Text = string.Empty;
             WarningText.Visibility = Visibility.Collapsed;
+            RollbackWarningBanner.Visibility = Visibility.Collapsed;
             UpdateActionButtons();
             return;
         }
@@ -63,18 +66,52 @@ public partial class BackupView : UserControl
 
         WarningText.Visibility = SaveLocator.IsGameRunning() ? Visibility.Visible : Visibility.Collapsed;
         WarningText.Text = "游戏正在运行：建议先退出游戏再备份/恢复，避免抓到写了一半的存档。";
+
+        UpdateRollbackWarning(profile);
+    }
+
+    private void UpdateRollbackWarning(SaveProfile profile)
+    {
+        try
+        {
+            var target = Path.TrimEndingDirectorySeparator(Path.GetFullPath(profile.Location.ContainersRoot));
+            var parent = Path.GetDirectoryName(target);
+            if (!string.IsNullOrEmpty(parent) && Directory.Exists(parent))
+            {
+                var rollbacks = Directory.EnumerateDirectories(parent, ".fh6restore-*.rollback")
+                    .Select(Path.GetFileName)
+                    .Where(name => !string.IsNullOrWhiteSpace(name))
+                    .ToList();
+                if (rollbacks.Count > 0)
+                {
+                    RollbackWarningText.Text =
+                        $"检测到未完成的恢复残留目录（{string.Join("、", rollbacks)}）。" +
+                        "请点击右下角「打开文件夹」查看备份目录中的 .prerestore.zip 快照并核对存档完整性。";
+                    RollbackWarningBanner.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
+        }
+        catch (Exception)
+        {
+            // 检测失败不影响主流程
+        }
+
+        RollbackWarningBanner.Visibility = Visibility.Collapsed;
     }
 
     private async void OnBackupClick(object sender, RoutedEventArgs e)
     {
         if (_busy || _profile is not { } profile) return;
 
+        var allowWhileRunning = false;
         if (SaveLocator.IsGameRunning())
         {
             var confirm = MessageBox.Show(Window.GetWindow(this)!,
                 "检测到游戏正在运行。\n\n建议先关闭游戏再执行备份，避免抓到写了一半的存档容器。\n是否仍要继续备份？",
                 "游戏正在运行", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No);
             if (confirm != MessageBoxResult.Yes) return;
+            allowWhileRunning = true;
         }
 
         SetBusy(true);
@@ -84,7 +121,7 @@ public partial class BackupView : UserControl
         {
             var (summary, verify) = await Task.Run(() =>
             {
-                var created = _service.Create(profile, AppendLog);
+                var created = _service.Create(profile, AppendLog, allowWhileRunning);
                 var checkedResult = _service.Verify(profile.Key);
                 return (created, checkedResult);
             });
@@ -236,7 +273,9 @@ public partial class BackupView : UserControl
         try
         {
             Directory.CreateDirectory(_service.Root);
-            Process.Start(new ProcessStartInfo("explorer.exe", $"\"{_service.Root}\"") { UseShellExecute = true });
+            var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
+            psi.ArgumentList.Add(_service.Root);
+            Process.Start(psi);
         }
         catch (Exception ex)
         {

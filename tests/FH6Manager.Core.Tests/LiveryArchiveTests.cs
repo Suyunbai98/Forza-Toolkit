@@ -263,6 +263,58 @@ public sealed class LiveryArchiveTests : IDisposable
         }
     }
 
+    [Fact]
+    public void ReadAndImportRejectArchiveExceedingMaxTotalEntries()
+    {
+        const int maxEntries = 30;
+        Directory.CreateDirectory(_root);
+        var zipPath = Path.Combine(_root, "many_empty_entries.zip");
+        using (var zip = ZipFile.Open(zipPath, ZipArchiveMode.Create))
+        {
+            // 写入 maxEntries + 1 个 0 字节文件条目，绕过字节配额但触发条目数配额。
+            for (var i = 0; i < maxEntries + 1; i++)
+            {
+                var entry = zip.CreateEntry($"Livery_0100_20260101000000/empty_{i:D4}.bin");
+                using var _ = entry.Open();
+            }
+        }
+
+        var tightLimits = new LiveryArchiveLimits(MaxTotalEntries: maxEntries);
+
+        var read = LiveryArchive.Read(zipPath, tightLimits);
+        Assert.Empty(read.Packages);
+        Assert.Contains(read.Errors, e => e.Contains("累计条目数超过上限", StringComparison.Ordinal));
+
+        var saveRoot = Path.Combine(_root, "import_entry_limit_save");
+        Directory.CreateDirectory(saveRoot);
+        var location = new SaveLocation
+        {
+            ContainersRoot = saveRoot,
+            PgsUserRoot = saveRoot,
+            CurrentLink = saveRoot,
+            VersionFolder = "1",
+        };
+        var fakePkg = new LiveryPackage(
+            zipPath,
+            "Livery_0100_20260101000000",
+            "Livery_0100_20260101000000",
+            [],
+            "Test",
+            "Author",
+            null,
+            100,
+            100,
+            null,
+            0,
+            null,
+            null,
+            []);
+
+        var ex = Assert.Throws<InvalidDataException>(() =>
+            LiveryArchive.Import(fakePkg, location, overwrite: true, limits: tightLimits, allowWhileGameRunning: true));
+        Assert.Contains("累计条目数超过上限", ex.Message);
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

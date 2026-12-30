@@ -50,12 +50,13 @@ public sealed record LiveryImportResult(string FolderName, string DirectoryPath,
 public sealed record LiveryImportFailure(string FolderName, string Message, Exception Error);
 public sealed record LiveryBatchImportResult(IReadOnlyList<LiveryImportResult> Imported, IReadOnlyList<LiveryImportFailure> Failed);
 
-/// <summary>涂装归档解压/预览的配额：单文件 32 MB、全局累计 256 MB、嵌套 3 层、最多 100 个子包。</summary>
+/// <summary>涂装归档解压/预览的配额：单文件 32 MB、全局累计 256 MB、嵌套 3 层、最多 100 个子包、累计最多 5000 条目。</summary>
 public sealed record LiveryArchiveLimits(
     long MaxEntryBytes = 32L * 1024 * 1024,
     long MaxTotalBytes = 256L * 1024 * 1024,
     int MaxNestingDepth = 3,
-    int MaxNestedArchives = 100)
+    int MaxNestedArchives = 100,
+    int MaxTotalEntries = 5000)
 {
     public static LiveryArchiveLimits Default { get; } = new();
 }
@@ -105,6 +106,7 @@ public static partial class LiveryArchive
         public LiveryArchiveLimits Limits { get; } = limits;
         public long TotalBytes { get; set; }
         public int NestedArchiveCount { get; set; }
+        public int TotalEntries { get; set; }
     }
 
     /// <summary>只读取、不写入；每个读入内存的条目与累计大小受上限约束，并支持多层外层目录与嵌套压缩包。</summary>
@@ -162,6 +164,9 @@ public static partial class LiveryArchive
         {
             while (reader.MoveToNextEntry())
             {
+                if (++ctx.TotalEntries > limits.MaxTotalEntries)
+                    throw new InvalidDataException($"压缩包累计条目数超过上限（{limits.MaxTotalEntries} 个）");
+
                 var entry = reader.Entry;
                 if (entry.IsDirectory) continue;
 
@@ -383,6 +388,7 @@ public static partial class LiveryArchive
         public HashSet<ImportRequest> Succeeded { get; } = new();
         public long TotalBytesWritten;
         public long NestedArchiveBytes;
+        public int TotalEntries;
     }
 
     /// <summary>
@@ -538,6 +544,9 @@ public static partial class LiveryArchive
         {
             while (reader.MoveToNextEntry())
             {
+                if (++ctx.TotalEntries > ctx.Limits.MaxTotalEntries)
+                    throw new InvalidDataException($"压缩包累计条目数超过上限（{ctx.Limits.MaxTotalEntries} 个）");
+
                 var entry = reader.Entry;
                 if (entry.IsDirectory) continue;
 

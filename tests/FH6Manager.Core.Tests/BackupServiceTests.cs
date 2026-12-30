@@ -382,6 +382,75 @@ public sealed class BackupServiceTests : IDisposable
         Assert.True(File.Exists(result.PreRestoreArchive));
     }
 
+    [Fact]
+    public void RestoreRejectsContainersRootWhenItselfIsDirectoryJunction()
+    {
+        _service.Create(_profile);
+
+        var externalDir = Path.Combine(_root, "external_root_target");
+        Directory.CreateDirectory(externalDir);
+        var sentinel = Path.Combine(externalDir, "precious.txt");
+        File.WriteAllText(sentinel, "UNTOUCHED");
+
+        var junctionRoot = Path.Combine(_root, "junction_containers_root");
+        var psi = new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{junctionRoot}\" \"{externalDir}\"")
+        {
+            CreateNoWindow = true,
+            UseShellExecute = false,
+        };
+        using (var proc = System.Diagnostics.Process.Start(psi)!)
+        {
+            proc.WaitForExit(5000);
+            Assert.Equal(0, proc.ExitCode);
+        }
+
+        try
+        {
+            var junctionProfile = _profile with
+            {
+                Location = _profile.Location with { ContainersRoot = junctionRoot },
+            };
+
+            var ex = Assert.Throws<InvalidOperationException>(() => _service.Restore(junctionProfile));
+            Assert.Contains("ReparsePoint", ex.Message);
+            Assert.True(File.Exists(sentinel));
+            Assert.Equal("UNTOUCHED", File.ReadAllText(sentinel));
+        }
+        finally
+        {
+            try { Directory.Delete(junctionRoot, recursive: false); } catch { }
+        }
+    }
+
+    [Fact]
+    public void CreateBlocksWhenGameIsRunningUnlessExplicitlyAllowed()
+    {
+        var guarded = new BackupService(Path.Combine(_root, "backups_running"), isGameRunning: () => true);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => guarded.Create(_profile));
+        Assert.Contains("游戏正在运行", ex.Message);
+
+        // 显式 allowWhileRunning: true 兼容测试/用户强制确认场景
+        var summary = guarded.Create(_profile, allowWhileRunning: true);
+        Assert.True(File.Exists(summary.ArchivePath));
+    }
+
+    [Fact]
+    public void CreateSkipsOversizedTopLevelJsonFiles()
+    {
+        Directory.CreateDirectory(_profile.Location.PgsUserRoot);
+        var normalJson = Path.Combine(_profile.Location.PgsUserRoot, "small.json");
+        var hugeJson = Path.Combine(_profile.Location.PgsUserRoot, "huge.json");
+        File.WriteAllText(normalJson, "{\"ok\":true}");
+        using (var fs = File.Create(hugeJson))
+            fs.SetLength(5L * 1024 * 1024); // > 4 MB
+
+        var summary = _service.Create(_profile);
+        using var zip = ZipFile.OpenRead(summary.ArchivePath);
+        Assert.NotNull(zip.GetEntry("u_test/small.json"));
+        Assert.Null(zip.GetEntry("u_test/huge.json"));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

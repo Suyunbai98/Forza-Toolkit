@@ -9,13 +9,9 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>FH6Manager</AssemblyName>
     <RootNamespace>FH6Manager.App</RootNamespace>
-    <Version>1.0.9</Version>
     <Product>FH6 工具箱</Product>
     <AssemblyTitle>FH6 工具箱</AssemblyTitle>
     <Description>Forza Horizon 6 工具箱</Description>
-    <AssemblyVersion>1.0.9.0</AssemblyVersion>
-    <FileVersion>1.0.9.0</FileVersion>
-    <InformationalVersion>V1.0.9</InformationalVersion>
     <ApplicationIcon>Assets\app.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
@@ -23,10 +19,13 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../FH6Manager.Core/FH6Manager.Core.csproj" />
+    <ProjectReference Include="../FH6Manager.Render/FH6Manager.Render.csproj" />
+    <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../../data/car_ids.json" Link="data/car_ids.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../data/car_wheel_specs.json" Link="data/car_wheel_specs.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="Assets\app.ico" />
     <None Include="../../data/cars-gitee.json" Link="data/cars-gitee.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../data/drs-cars.json" Link="data/drs-cars.json" CopyToOutputDirectory="PreserveNewest" />
@@ -36,5 +35,8 @@
   </ItemGroup>
   <ItemGroup>
     <Resource Include="Assets\Fonts\Ui\*.otf" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Assets\Viewer3D\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

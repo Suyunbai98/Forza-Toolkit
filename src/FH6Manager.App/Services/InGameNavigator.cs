@@ -67,7 +67,7 @@ public static class InGameNavigator
                 return NavigationOutcome.GameElevated;
 
             // 护栏 3：强制切至游戏前台并等待切换稳定。
-            if (!await ActivateGameWindowAsync(gameHwnd, timing.SwitchDelayMs, cancellationToken).ConfigureAwait(true))
+            if (!await ActivateGameWindowAsync(gameHwnd, timing.SwitchDelayMs, cancellationToken).ConfigureAwait(false))
                 return NavigationOutcome.ActivationFailed;
 
             if (cancellationToken.IsCancellationRequested) return NavigationOutcome.CancelledByUser;
@@ -76,11 +76,17 @@ public static class InGameNavigator
             if (plan.TotalPresses == 0)
                 return NavigationOutcome.AlreadyAtOrigin;
 
-            // 护栏 4：发键前把鼠标停靠到游戏窗口左上安全边缘。
-            var mouseGuard = false;
-            Native.POINT parked = default;
-            if (timing.ParkCursor && TryParkCursor(gameHwnd, out parked))
-                mouseGuard = true;
+            // 护栏 4：发键前把鼠标停靠到游戏窗口左上安全边缘（Fail-Closed：停靠失败立即中止，不发任何方向键）。
+            if (!TryEnsureCursorParked(
+                    timing.ParkCursor,
+                    () =>
+                    {
+                        var ok = TryParkCursor(gameHwnd, out var pt);
+                        return (ok, pt);
+                    },
+                    out var mouseGuard,
+                    out var parked))
+                return NavigationOutcome.ActivationFailed;
 
             var total = plan.TotalPresses;
             var sent = 0;
@@ -96,20 +102,20 @@ public static class InGameNavigator
                     if (Native.GetForegroundWindow() != gameHwnd) return NavigationOutcome.FocusLost;
                     if (mouseGuard && !IsCursorAt(parked)) return NavigationOutcome.MouseMoved;
 
-                    await PressArrowAsync(step.Direction, timing.KeyHoldMs, cancellationToken).ConfigureAwait(true);
+                    await PressArrowAsync(step.Direction, timing.KeyHoldMs, cancellationToken).ConfigureAwait(false);
                     sent++;
                     progress?.Report(new NavigationProgress(sent, total, slot.PositionLabel));
 
                     // 护栏 6：首尾环绕首步与水平→垂直转向的独立缓冲。
                     if (i == 0 && step.StartsWithWrap && timing.WrapDelayMs > 0)
-                        await Task.Delay(timing.WrapDelayMs, cancellationToken).ConfigureAwait(true);
+                        await Task.Delay(timing.WrapDelayMs, cancellationToken).ConfigureAwait(false);
 
                     if (i < step.Count - 1 && timing.KeyIntervalMs > 0)
-                        await Task.Delay(timing.KeyIntervalMs, cancellationToken).ConfigureAwait(true);
+                        await Task.Delay(timing.KeyIntervalMs, cancellationToken).ConfigureAwait(false);
                 }
 
                 if (step.Direction != NavDirection.Down && stepIndex < plan.Steps.Count - 1 && timing.TurnDelayMs > 0)
-                    await Task.Delay(timing.TurnDelayMs, cancellationToken).ConfigureAwait(true);
+                    await Task.Delay(timing.TurnDelayMs, cancellationToken).ConfigureAwait(false);
             }
 
             return NavigationOutcome.Completed;
@@ -142,7 +148,7 @@ public static class InGameNavigator
         SendScanKey(scan, keyUp: false);
         try
         {
-            if (holdMs > 0) await Task.Delay(holdMs, token).ConfigureAwait(true);
+            if (holdMs > 0) await Task.Delay(holdMs, token).ConfigureAwait(false);
         }
         finally
         {
@@ -226,13 +232,13 @@ public static class InGameNavigator
             return false;
 
         if (switchDelayMs > 0)
-            await Task.Delay(switchDelayMs, token).ConfigureAwait(true);
+            await Task.Delay(switchDelayMs, token).ConfigureAwait(false);
 
         if (Native.GetForegroundWindow() != gameHwnd)
         {
             // 有一次重试，应对 Windows 前台锁的瞬时拒绝。
             TryForceForeground(gameHwnd);
-            await Task.Delay(Math.Min(250, Math.Max(100, switchDelayMs)), token).ConfigureAwait(true);
+            await Task.Delay(Math.Min(250, Math.Max(100, switchDelayMs)), token).ConfigureAwait(false);
         }
 
         return Native.GetForegroundWindow() == gameHwnd;
@@ -286,12 +292,38 @@ public static class InGameNavigator
         return true;
     }
 
-    private static bool IsCursorAt(Native.POINT parked)
+    internal static bool IsCursorAt(Native.POINT parked) =>
+        IsCursorAt(parked, static () =>
+        {
+            var ok = Native.GetCursorPos(out var pt);
+            return (ok, pt);
+        });
+
+    internal static bool IsCursorAt(Native.POINT parked, Func<(bool Ok, Native.POINT Point)> getCursorPos)
     {
-        if (!Native.GetCursorPos(out var current)) return true;
+        var (ok, current) = getCursorPos();
+        if (!ok) return false;
         var dx = (long)current.X - parked.X;
         var dy = (long)current.Y - parked.Y;
         return dx * dx + dy * dy <= (long)MouseTolerancePx * MouseTolerancePx;
+    }
+
+    internal static bool TryEnsureCursorParked(
+        bool parkCursor,
+        Func<(bool Ok, Native.POINT Point)> tryPark,
+        out bool mouseGuard,
+        out Native.POINT parked)
+    {
+        mouseGuard = false;
+        parked = default;
+        if (!parkCursor) return true;
+
+        var (ok, pt) = tryPark();
+        if (!ok) return false;
+
+        parked = pt;
+        mouseGuard = true;
+        return true;
     }
 
     private static bool IsOtherProcessElevated(int pid)

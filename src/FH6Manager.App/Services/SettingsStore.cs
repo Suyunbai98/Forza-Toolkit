@@ -8,8 +8,18 @@ public sealed class AppSettings
     public string Theme { get; set; } = "Dark";
     public bool CompactLiveryBadges { get; set; }
     public bool SoftwareRendering { get; set; }
+    public string? GameInstallDirectory { get; set; }
+    public int Viewer3DResolution { get; set; } = 2048;
     public HudSettings Hud { get; set; } = new();
     public InGameNavigationSettings InGame { get; set; } = new();
+    public UpdateSettings Update { get; set; } = new();
+}
+
+/// <summary>用户可控的更新偏好（大体积 Release 日志与 ETag 独立存放在 cache/update-cache.json）。</summary>
+public sealed class UpdateSettings
+{
+    public bool AutoCheckUpdates { get; set; } = true;
+    public string? SkippedUpdateVersion { get; set; }
 }
 
 /// <summary>游戏内涂装定位的参数（行数/官赠偏移/发键节奏），默认值见 V1.0.8 方案。</summary>
@@ -75,6 +85,7 @@ public static class SettingsStore
         Current = _file.Load();
         Current.Hud.MigrateLegacyPresetSettings();
         if (Current.InGame is null) Current.InGame = new InGameNavigationSettings();
+        if (Current.Update is null) Current.Update = new UpdateSettings();
     }
 
     public static void Save()

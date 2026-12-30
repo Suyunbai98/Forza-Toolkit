@@ -189,6 +189,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
     private readonly Func<string, CancellationToken, (BitmapSource? Image, bool CacheHit)>? _decodeOverride;
     private readonly int? _workerDegreeOverride;
     private readonly CancellationTokenSource _cts = new();
+    private readonly CancellationToken _token;
 
     private readonly object _queueGate = new();
     private readonly LinkedList<TCard> _queue = new();
@@ -198,6 +199,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
 
     private readonly object _pendingGate = new();
     private readonly List<(TCard Card, BitmapSource Image)> _pending = new(BatchSize);
+    private readonly SemaphoreSlim _flushSignal = new(0, 1);
     private long _lastFlushTs = Stopwatch.GetTimestamp();
 
     // 仅在 UI 线程维护已加载卡片顺序（用于超大库远离视口时的软回收）
@@ -233,6 +235,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
         _dispatcher = dispatcher ?? System.Windows.Application.Current?.Dispatcher ?? Dispatcher.FromThread(Thread.CurrentThread);
         _decodeOverride = decodeOverride;
         _workerDegreeOverride = workerDegreeOverride;
+        _token = _cts.Token;
     }
 
     /// <summary>在 UI 线程调用：将当前可视及缓冲卡片推至解码队列最前，并在超大库下软回收远离视口的位图。</summary>
@@ -304,18 +307,22 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
 
     private void EnsureWorkersStarted()
     {
-        if (Interlocked.Exchange(ref _workersStarted, 1) != 0) return;
+        lock (_queueGate)
+        {
+            if (_disposed) return;
+            if (Interlocked.Exchange(ref _workersStarted, 1) != 0) return;
+        }
 
+        var token = _token;
         var degree = _workerDegreeOverride is { } d ? Math.Max(1, d) : ThumbnailLoader.DecodeConcurrency;
         for (var i = 0; i < degree; i++)
-            _ = Task.Run(WorkerLoopAsync, CancellationToken.None);
+            _ = Task.Run(() => WorkerLoopAsync(token), CancellationToken.None);
 
-        _ = Task.Run(PeriodicFlushLoopAsync, CancellationToken.None);
+        _ = Task.Run(() => PeriodicFlushLoopAsync(token), CancellationToken.None);
     }
 
-    private async Task WorkerLoopAsync()
+    private async Task WorkerLoopAsync(CancellationToken ct)
     {
-        var ct = _cts.Token;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -365,15 +372,20 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
                     else Interlocked.Increment(ref _coldDecodes);
 
                     var shouldFlush = false;
+                    var signalFlushLoop = false;
                     lock (_pendingGate)
                     {
                         _pending.Add((card, image));
                         if (_pending.Count >= BatchSize || Stopwatch.GetElapsedTime(_lastFlushTs) >= FlushInterval)
                             shouldFlush = true;
+                        else if (_pending.Count == 1)
+                            signalFlushLoop = true;
                     }
 
                     if (shouldFlush)
                         await FlushAsync(force: false, ct).ConfigureAwait(false);
+                    else if (signalFlushLoop)
+                        ReleaseFlushSignal();
                 }
             }
             catch (OperationCanceledException)
@@ -407,18 +419,42 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
         }
     }
 
-    private async Task PeriodicFlushLoopAsync()
+    private void ReleaseFlushSignal()
     {
-        var ct = _cts.Token;
+        if (_disposed) return;
+        try { _flushSignal.Release(); }
+        catch (SemaphoreFullException) { /* 已有待处理刷新信号 */ }
+        catch (ObjectDisposedException) { /* 停机竞态忽略 */ }
+    }
+
+    private async Task PeriodicFlushLoopAsync(CancellationToken ct)
+    {
         try
         {
-            using var timer = new PeriodicTimer(FlushInterval);
-            while (await timer.WaitForNextTickAsync(ct).ConfigureAwait(false))
+            while (!ct.IsCancellationRequested)
+            {
+                await _flushSignal.WaitAsync(ct).ConfigureAwait(false);
+                if (ct.IsCancellationRequested) break;
+
+                await Task.Delay(FlushInterval, ct).ConfigureAwait(false);
                 await FlushAsync(force: false, ct).ConfigureAwait(false);
+
+                bool hasMore;
+                lock (_pendingGate)
+                {
+                    hasMore = _pending.Count > 0;
+                }
+                if (hasMore)
+                    ReleaseFlushSignal();
+            }
         }
         catch (OperationCanceledException)
         {
             // 正常停止
+        }
+        catch (ObjectDisposedException)
+        {
+            // 停机竞态忽略
         }
     }
 
@@ -506,6 +542,7 @@ internal sealed class ThumbnailViewportLoader<TCard> : IDisposable where TCard :
             _queuedOrInFlight.Clear();
         }
         try { _workSignal.Dispose(); } catch { /* 忽略 */ }
+        try { _flushSignal.Dispose(); } catch { /* 忽略 */ }
         try { _cts.Dispose(); } catch { /* 忽略 */ }
     }
 }

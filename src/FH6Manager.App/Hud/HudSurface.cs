@@ -80,7 +80,8 @@ internal sealed class HudSurface : IDisposable
             canvas.Clear(SKColors.Transparent);
             canvas.Scale(w / designWidth, h / designHeight);
             draw(canvas, state);
-            _bitmap.AddDirtyRect(new Int32Rect(0, 0, w, h));
+            if (target is not null)
+                _bitmap.AddDirtyRect(new Int32Rect(0, 0, w, h));
 
             // OBS 推送：必须在 Unlock 之前把 BackBuffer 像素拷入托管缓冲。
             PixelsRendered?.Invoke(_bitmap.BackBuffer, w, h, _bitmap.BackBufferStride);

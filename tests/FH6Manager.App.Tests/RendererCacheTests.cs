@@ -114,4 +114,24 @@ public sealed class RendererCacheTests
         Assert.Equal(frame1.GetPixel(100, 115), frame2.GetPixel(100, 115));
         Assert.Equal(frame1.GetPixel(110, 5), frame2.GetPixel(110, 5));
     }
+
+    [Fact]
+    public void AeroCurveRendererRepeatedStaticLayerRebuildSucceeds100Times()
+    {
+        using var aero = new AeroCurveRenderer();
+        using var bmp = new SKBitmap(new SKImageInfo(620, 124, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using var canvas = new SKCanvas(bmp);
+
+        for (var i = 0; i < 100; i++)
+        {
+            var opacity = 0.1f + (i % 10) * 0.09f;
+            canvas.Save();
+            var scale = 0.8f + (i % 3) * 0.2f;
+            canvas.Scale(scale, scale);
+            aero.Render(canvas, Frame(), opacity);
+            canvas.Restore();
+        }
+
+        Assert.True(bmp.GetPixel(280, 65).Alpha > 0);
+    }
 }

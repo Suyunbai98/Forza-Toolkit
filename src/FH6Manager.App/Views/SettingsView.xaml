@@ -105,6 +105,23 @@
                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
             <Button Grid.Column="2" Content="打开目录" Width="88" Height="32" Click="OnOpenBackupClick"/>
           </Grid>
+
+          <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14"/>
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="游戏目录 (3D)" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <TextBlock x:Name="GameDirText" Grid.Column="1" Foreground="{DynamicResource TextFaint}" FontSize="10"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+            <StackPanel Grid.Column="2" Orientation="Horizontal">
+              <Button Content="选择目录" Width="88" Height="32" Click="OnPickGameDirClick"/>
+              <Button Content="自动探测" Width="76" Height="32" Margin="8,0,0,0" Click="OnAutoDetectGameDirClick"/>
+            </StackPanel>
+          </Grid>
         </StackPanel>
       </Border>
 
@@ -340,7 +357,8 @@
             <ColumnDefinition Width="*"/>
           </Grid.ColumnDefinitions>
           <Grid.RowDefinitions>
-            <RowDefinition Height="28"/>
+            <RowDefinition Height="32"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="28"/>
             <RowDefinition Height="28"/>
             <RowDefinition Height="28"/>
@@ -348,33 +366,106 @@
             <RowDefinition Height="28"/>
           </Grid.RowDefinitions>
 
-          <TextBlock Text="版本" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock x:Name="VersionText" Grid.Column="1" Foreground="{DynamicResource TextValue}" FontSize="12"/>
+          <TextBlock Text="版本" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center"/>
+          <Grid Grid.Column="1" VerticalAlignment="Center">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="Auto"/>
+              <ColumnDefinition Width="*"/>
+              <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock x:Name="VersionText" Foreground="{DynamicResource TextValue}" FontSize="12"
+                         FontWeight="SemiBold" VerticalAlignment="Center"/>
+              <TextBlock x:Name="UpdateStatusText" Foreground="{DynamicResource TextMuted}" FontSize="11"
+                         Margin="10,0,0,0" VerticalAlignment="Center"/>
+            </StackPanel>
+            <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+              <CheckBox x:Name="AutoCheckUpdatesBox" Content="自动检查"
+                        Foreground="{DynamicResource TextSecondary}" FontSize="11"
+                        Margin="0,0,12,0" VerticalAlignment="Center"
+                        Checked="OnAutoCheckUpdatesChanged" Unchecked="OnAutoCheckUpdatesChanged"/>
+              <Button x:Name="CheckUpdateButton" Content="检查更新" Width="80" Height="26" FontSize="11"
+                      Click="OnCheckUpdateClick"/>
+            </StackPanel>
+          </Grid>
 
-          <TextBlock Grid.Row="1" Text="程序目录" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock x:Name="AppPathText" Grid.Row="1" Grid.Column="1" Foreground="{DynamicResource TextValue}"
+          <!-- 内联更新面板（默认折叠，有新版本/下载中/就绪/需手动下载/失败时展开） -->
+          <Border x:Name="UpdatePanel" Grid.Row="1" Grid.Column="1" Visibility="Collapsed"
+                  Background="{DynamicResource DetailBg}" BorderBrush="{DynamicResource CardBorder}"
+                  BorderThickness="1" CornerRadius="8" Padding="12,10" Margin="0,6,0,10">
+            <StackPanel>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <TextBlock x:Name="UpdateNewVersionText" Foreground="{DynamicResource TextStrong}"
+                           FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <Border x:Name="UpdateSourceBadge" Grid.Column="1" Margin="8,0,0,0" Padding="6,1" CornerRadius="4"
+                        Background="{DynamicResource BadgeBg}" VerticalAlignment="Center">
+                  <TextBlock x:Name="UpdateSourceBadgeText" Foreground="{DynamicResource TextSecondary}" FontSize="10"/>
+                </Border>
+              </Grid>
+
+              <ScrollViewer x:Name="UpdateNotesScroller" MaxHeight="110" Margin="0,6,0,0"
+                            VerticalScrollBarVisibility="Auto">
+                <TextBlock x:Name="UpdateNotesText" Foreground="{DynamicResource TextSecondary}"
+                           FontSize="11" TextWrapping="Wrap"/>
+              </ScrollViewer>
+
+              <StackPanel x:Name="UpdateProgressPanel" Margin="0,8,0,0" Visibility="Collapsed">
+                <ProgressBar x:Name="UpdateProgressBar" Height="6" Minimum="0" Maximum="100"
+                             Background="{DynamicResource SliderTrackBg}"
+                             Foreground="{DynamicResource Accent}" BorderThickness="0"/>
+                <TextBlock x:Name="UpdateDownloadDetailText" Foreground="{DynamicResource TextMuted}"
+                           FontSize="10" Margin="0,4,0,0" TextWrapping="Wrap"/>
+              </StackPanel>
+
+              <TextBlock x:Name="UpdateErrorDetailText" Foreground="{DynamicResource Danger}"
+                         FontSize="11" Margin="0,6,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
+
+              <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                <Button x:Name="DownloadUpdateButton" Content="下载更新" Width="84" Height="28" FontSize="11"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}"
+                        BorderThickness="0" Click="OnDownloadUpdateClick" Visibility="Collapsed"/>
+                <Button x:Name="SkipUpdateButton" Content="跳过此版本" Width="84" Height="28" FontSize="11"
+                        Margin="8,0,0,0" Click="OnSkipUpdateClick" Visibility="Collapsed"/>
+                <Button x:Name="CancelUpdateButton" Content="取消" Width="64" Height="28" FontSize="11"
+                        Click="OnCancelUpdateClick" Visibility="Collapsed"/>
+                <Button x:Name="RestartUpdateButton" Content="重启并更新" Width="96" Height="28" FontSize="11"
+                        Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}"
+                        BorderThickness="0" Click="OnRestartUpdateClick" Visibility="Collapsed"/>
+                <Button x:Name="ManualDownloadButton" Content="前往浏览器手动下载" Width="136" Height="28" FontSize="11"
+                        Margin="8,0,0,0" Click="OnManualDownloadClick" Visibility="Collapsed"/>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <TextBlock Grid.Row="2" Text="程序目录" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <TextBlock x:Name="AppPathText" Grid.Row="2" Grid.Column="1" Foreground="{DynamicResource TextValue}"
                      FontSize="11" TextTrimming="CharacterEllipsis"/>
 
-          <TextBlock Grid.Row="2" Text="当前存档" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock x:Name="SavePathText" Grid.Row="2" Grid.Column="1" Foreground="{DynamicResource TextValue}"
+          <TextBlock Grid.Row="3" Text="当前存档" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <TextBlock x:Name="SavePathText" Grid.Row="3" Grid.Column="1" Foreground="{DynamicResource TextValue}"
                      FontSize="11" TextTrimming="CharacterEllipsis"/>
 
-          <TextBlock Grid.Row="3" Text="数据来源" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock Grid.Row="3" Grid.Column="1" Foreground="{DynamicResource TextValue}" FontSize="11">
+          <TextBlock Grid.Row="4" Text="数据来源" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <TextBlock Grid.Row="4" Grid.Column="1" Foreground="{DynamicResource TextValue}" FontSize="11">
             <Hyperlink Click="OnOpenRepoClick" Foreground="{DynamicResource Accent}">www.forzacardb.top</Hyperlink>
             <Run Text="（车型表）"/>
           </TextBlock>
 
-          <TextBlock Grid.Row="4" Text="设置文件" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <StackPanel Grid.Row="4" Grid.Column="1">
+          <TextBlock Grid.Row="5" Text="设置文件" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <StackPanel Grid.Row="5" Grid.Column="1">
             <TextBlock x:Name="SettingsPathText" Foreground="{DynamicResource TextValue}" FontSize="11"
                        TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
             <TextBlock x:Name="SettingsErrorText" Foreground="{DynamicResource Danger}" FontSize="10"
                        TextWrapping="Wrap" Margin="0,2,0,0" Visibility="Collapsed"/>
           </StackPanel>
 
-          <TextBlock Grid.Row="5" Text="说明" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-          <TextBlock Grid.Row="5" Grid.Column="1" Foreground="{DynamicResource TextFaint}" FontSize="11"
+          <TextBlock Grid.Row="6" Text="说明" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+          <TextBlock Grid.Row="6" Grid.Column="1" Foreground="{DynamicResource TextFaint}" FontSize="11"
                      TextWrapping="Wrap">本地存档解析工具，只读为主；备份/恢复请关闭游戏后操作。</TextBlock>
         </Grid>
       </Border>

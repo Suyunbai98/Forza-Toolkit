@@ -158,3 +158,34 @@ FH5 与 FH6 都是 324 字节，但**布局不同**，不能共用偏移：
 | 320 | s8 | 转向（-127 左 … 127 右） |
 
 验证工具：`dotnet run --project src/FH6Manager.Cli -- telemetry --game fh6 --port 5300 --seconds 10`
+
+---
+
+## 3D 车模资产与涂装图层树（Phase 0 实测，V1.1.0）
+
+> 采样环境：`E:\Steam\steamapps\common\ForzaHorizon6`（Steam 版，705 个车包 + 4 个拉花/贴花包）与 10 份真实 `C_livery` 样本。
+
+### 1. 压缩算法与目录层级
+- 扫描 `media\Cars\*.zip`（705 个）与 `media\Livery\*.zip`（4 个），共 141,439 条目：
+  - `Method 8 (Deflate)`: 140,039
+  - `Method 0 (Store)`: 1,400
+  - **LZX (method 21): 0**（`.NET ZipArchive` 可直接零依赖读取）。
+- 权威 `CarOrdinal` 位于车包内 `<slug>.carbin` 偏移 `0x14`（`u32` LE），与 `data/car_ids.json` 精确匹配。
+
+### 2. `burG v1.1` 与 `.modelbin` 块版本
+- 3D 车模网格与 `media\Livery\Vinyls.zip`（1,480 个 2D 图元）均为 `burG v1.1` 容器，Chunk 版本：
+  `Modl v1.4 / Mesh v1.12 / VLay v1.1 / VerB v1.1 / IndB v1.0 / MatI v1.0`。
+- 元数据项偏移基准：**`payloadOffset = metaEntryOffset + relOffset`**，长度 `size = packed >> 4`。
+- `Mesh v1.12` 关键偏移：`+0x02 i16 materialId`、`+0x0C u8 lodStart`、`+0x1C u32 vlayId`、`+0x22 u32 startIndex`、`+0x26 i32 baseVertex`（可为负）、`+0x2A u32 indexCount`、`+0x36 u32 vertexCount`、`+0x3A u32 morphIndexCount`；跳过 `morphIndexCount * 4` 后为 `ibId + vbBindCount + 绑定表`；末尾固定 `112B`（`5 × uvBounds[f32×4]` + `posScale[f32×4]` + `posTranslate[f32×4]`）。
+- `POSITION`（DXGI 13, `R16G16B16A16_SNORM`）解量化公式：`snorm * posScale + posTranslate`；`TEXCOORD`（DXGI 35, `R16G16_UNORM`）按对应 `uvBounds` 线性映射；`NORMAL`（DXGI 37, `R16G16_SNORM`）为 2 分量八面体编码。
+
+### 3. `LiveryMasks/Masks.xml` 与双平面投影
+- 车包内置明文 `LiveryMasks/Masks.xml`，给出 11 个分区的 `valid / xorigin / yorigin / top / bottom / left / right / xAxis / yAxis / xScale / yScale / rotation`。
+- 实测 Plane 0（车身 6 区）落在 `x ∈ [-1024, 0]`，Plane 1（车窗 5 区）落在 `x ∈ [0, +1024]`，`y ∈ [-512, +512]`；`LiveryMasks/*.swatchbin` 为 `burG` 2048×1024 BC4。
+
+### 4. `C_livery` `gyvl` 递归树（10/10 实机样本 0 字节误差，共 89,752 层）
+- `gyvl` 后连续顺序存放 **11 个分区根组**：
+  - 组头：`f32 posX, posY, scaleX, rotDeg`、`u8 flags`；若 `(flags & 0x10) != 0` 附 `f32 scaleY`；若 `(flags & 0x08) != 0` 附 `f32 skew`；`u16 childCount`、`u32 bitsetLen`、`byte[bitsetLen]`；若 `(flags & 0x20) != 0` 附 `u8 extraFlag`。
+  - Bitset 逐位判定子节点：`1 = 子组`，`0 = 32B 叶子`。
+  - 叶子（32B）：`u8 type(0x02)`、`u16 shapeId`、`f32 rotDeg, posX, posY, scaleX, scaleY, skew`、`u8 r, g, b, a`、`u8 flags`（`bit0 = isMask`）。
+- 紧随 `gyvl + artworkSize` 为第一个 `yrvl`（11 分区层数 `u32[11]`），其后为第二个 `yrvl`（车漆材质槽表）。

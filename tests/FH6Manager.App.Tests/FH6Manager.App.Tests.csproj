@@ -14,5 +14,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/FH6Manager.App/FH6Manager.App.csproj" />
+    <ProjectReference Include="../../src/FH6Launcher/FH6Launcher.csproj" />
   </ItemGroup>
 </Project>

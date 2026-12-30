@@ -41,6 +41,9 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _selectedSort = SortOptions[0];
         _selectedNav = NavItems[0];
 
+        Update = new UpdateCoordinator();
+        Update.PropertyChanged += OnUpdatePropertyChanged;
+
         _items = new BulkObservableCollection<LiveryCard>();
         Items = _items;
         View = CollectionViewSource.GetDefaultView(Items);
@@ -51,6 +54,20 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
     private readonly BulkObservableCollection<LiveryCard> _items;
 
     public TuningViewModel Tuning { get; } = new();
+    public UpdateCoordinator Update { get; }
+
+    private void OnUpdatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(UpdateCoordinator.HasAvailableUpdate) or nameof(UpdateCoordinator.AvailableVersionText)))
+            return;
+
+        var settingsNav = NavItems.FirstOrDefault(n => n.Key == "settings");
+        if (settingsNav is null) return;
+        settingsNav.HasBadge = Update.HasAvailableUpdate;
+        settingsNav.BadgeToolTip = Update.HasAvailableUpdate
+            ? $"发现新版本 {Update.AvailableVersionText}"
+            : null;
+    }
 
     private double _zoomPercent = 85;
 
@@ -721,6 +738,8 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
         _viewportLoader = null;
 
         Tuning.Dispose();
+        Update.PropertyChanged -= OnUpdatePropertyChanged;
+        Update.Dispose();
     }
 
     public async Task ReloadAfterCatalogUpdateAsync()

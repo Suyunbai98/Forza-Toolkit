@@ -9,6 +9,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../FH6Manager.Core/FH6Manager.Core.csproj" />
+    <ProjectReference Include="../FH6Manager.Render/FH6Manager.Render.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="SkiaSharp" />

@@ -17,6 +17,9 @@ internal static class Program
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length > 0 && string.Equals(args[0], "--apply-update", StringComparison.Ordinal))
+            return UpdateApplier.Run(args[1..]);
+
         var baseDir = AppContext.BaseDirectory;
         var target = Path.Combine(baseDir, "程序", "FH6Manager.exe");
 

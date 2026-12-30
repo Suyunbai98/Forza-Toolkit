@@ -112,4 +112,90 @@ public sealed class CarTableUpdaterTests
             try { Directory.Delete(root, recursive: true); } catch { }
         }
     }
+
+    [Fact]
+    public void BuildsWheelSpecJsonFromEmbeddedDataAndLoadsCatalog()
+    {
+        var fullCols = new[]
+        {
+            "Id", "MediaName",
+            "FrontTireWidthMM", "FrontTireAspect", "FrontWheelDiameterIN",
+            "RearTireWidthMM", "RearTireAspect", "RearWheelDiameterIN",
+            "FrontStockRideHeight", "RearStockRideHeight", "IsOpenWheel"
+        };
+        var fullJson = "[" + string.Join(",", fullCols.Select(n => $"{{\"n\":\"{n}\"}}")) + "]";
+        var rows = new StringBuilder();
+        for (var i = 1; i <= 600; i++)
+        {
+            if (i > 1) rows.Append(',');
+            if (i == 1)
+                rows.Append($"[{i},\"TEST_CAR_{i}\",225,50,16,305,30,20,0.175,0.160,0]");
+            else
+                rows.Append($"[{i},\"TEST_CAR_{i}\",245,40,18,245,40,18,0.150,0.150,0]");
+        }
+
+        var dataJson =
+            "{\"full\":" + fullJson +
+            ",\"fullRows\":[" + rows + "]" +
+            ",\"tireW\":{\"1\":{\"sf\":275,\"sr\":335}}" +
+            ",\"wideFull\":{\"1\":{\"s\":[1.76,4.29,1.23,2.42,1.69,1.69,0.175,0.175,275,335],\"k\":[[1,20000,0,1.93,4.83,1.23,2.42,1.92,1.93,0.175,0.175,345,355]]}}}";
+
+        Assert.True(CarTableUpdater.TryBuildWheelSpecJson(dataJson, out var wheelJson, out var count, out var error), error);
+        Assert.Equal(600, count);
+
+        var tempFile = Path.Combine(Path.GetTempPath(), "fh6wheels_" + Guid.NewGuid().ToString("N") + ".json");
+        try
+        {
+            File.WriteAllText(tempFile, wheelJson);
+            var catalog = CarWheelSpecCatalog.Load(tempFile);
+            Assert.Equal(600, catalog.Count);
+            Assert.True(catalog.TryGetById(1, out var spec));
+            Assert.Equal("TEST_CAR_1", spec.MediaName);
+            Assert.Equal(225, spec.FrontTireWidthMm);
+            Assert.Equal(305, spec.RearTireWidthMm);
+            Assert.Equal(275, spec.StockMaxFrontWidthMm);
+            Assert.Equal(335, spec.StockMaxRearWidthMm);
+            Assert.Single(spec.Kits);
+            Assert.InRange(spec.Kits[0].FrontTrackOuter, 1.919f, 1.921f);
+            Assert.InRange(spec.Kits[0].RearTrackOuter, 1.929f, 1.931f);
+            Assert.Equal(345, spec.Kits[0].MaxFrontWidthMm);
+            Assert.Equal(355, spec.Kits[0].MaxRearWidthMm);
+        }
+        finally
+        {
+            try { File.Delete(tempFile); } catch { }
+        }
+    }
+
+    [Fact]
+    public void DefaultWheelSpecCatalogLoadsAll705Fh6Cars()
+    {
+        var catalog = CarWheelSpecCatalog.LoadDefault();
+        Assert.True(catalog.Count >= 700, $"Expected >= 700 wheel specs, got {catalog.Count}");
+
+        Assert.True(catalog.TryGetById(4175, out var f450Fe));
+        Assert.Equal("FOR_F450DRWFE_20", f450Fe.MediaName);
+        Assert.Equal(370, f450Fe.FrontTireWidthMm);
+        Assert.Equal(535, f450Fe.RearTireWidthMm);
+        Assert.InRange(f450Fe.FrontStockRideHeight, 0.896f, 0.898f);
+
+        Assert.True(catalog.TryGetById(4164, out var brzFe));
+        Assert.Equal("SUB_BRZFE_22", brzFe.MediaName);
+        Assert.Equal(365, brzFe.FrontTireWidthMm);
+        Assert.Equal(365, brzFe.RearTireWidthMm);
+        Assert.True(brzFe.IsOpenWheel);
+
+        Assert.True(catalog.TryGetById(3227, out var pista));
+        Assert.Equal(245, pista.FrontTireWidthMm);
+        Assert.Equal(305, pista.RearTireWidthMm);
+
+        Assert.True(catalog.TryGetById(3606, out var essenza));
+        Assert.Equal(285, essenza.FrontTireWidthMm);
+        Assert.Equal(355, essenza.RearTireWidthMm);
+
+        Assert.True(catalog.TryGetById(4144, out var rx7));
+        Assert.Equal(225, rx7.FrontTireWidthMm);
+        Assert.Equal(225, rx7.RearTireWidthMm);
+        Assert.Equal(3, rx7.Kits.Count);
+    }
 }

@@ -3,10 +3,12 @@
     <Project Path="src/FH6Manager.App/FH6Manager.App.csproj" />
     <Project Path="src/FH6Manager.Cli/FH6Manager.Cli.csproj" />
     <Project Path="src/FH6Manager.Core/FH6Manager.Core.csproj" />
+    <Project Path="src/FH6Manager.Render/FH6Manager.Render.csproj" />
     <Project Path="src/FH6Launcher/FH6Launcher.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/FH6Manager.App.Tests/FH6Manager.App.Tests.csproj" />
     <Project Path="tests/FH6Manager.Core.Tests/FH6Manager.Core.Tests.csproj" />
+    <Project Path="tests/FH6Manager.Render.Tests/FH6Manager.Render.Tests.csproj" />
   </Folder>
 </Solution>

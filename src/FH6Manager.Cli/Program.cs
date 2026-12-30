@@ -25,6 +25,8 @@ internal static class Program
                 "telemetry" => TelemetryCommand.Run(rest),
                 "profiles" => ProfilesCommand.Run(rest),
                 "backup" => BackupCommand.Run(rest),
+                "check-update" => CheckUpdateCommand.Run(rest),
+                "render" => RenderCommand.Run(rest),
                 _ => Help(),
             };
         }
@@ -59,6 +61,8 @@ FH6 Manager CLI — M0（只读）
   profiles                     列出本机所有存档配置及备份状态
   backup [verify|restore|export] [--profile <key>] [--out <file>] [--target <dir>] [--yes]
                                单槽位备份：创建/校验/恢复（覆盖上一次）
+  check-update [--force]       检查在线新版本（GitHub 主源 + Gitee 保底）
+  render <subcmd> …            3D 预览 Phase 0 探针（locate-game / inspect-car / export-model / dump-livery / bake）
 """);
         return 0;
     }

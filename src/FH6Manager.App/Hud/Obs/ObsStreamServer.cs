@@ -18,6 +18,7 @@ public sealed class ObsStreamServer : IDisposable
 
     private const int MaxHeaderBytes = 16384;
     private const int MaxTotalWebSocketClients = 16;
+    private const int MaxConcurrentTcpHandlers = 32;
     internal int SendTimeoutMs { get; set; } = 1000;
     private const string WebSocketGuid = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
     private const string PageHtml = """
@@ -135,10 +136,12 @@ connect();
     }
 
     private readonly ConcurrentDictionary<string, ChannelState> _channels = new(StringComparer.OrdinalIgnoreCase);
+    private readonly SemaphoreSlim _tcpConcurrencyGate = new(MaxConcurrentTcpHandlers, MaxConcurrentTcpHandlers);
     private readonly object _gate = new();
     private TcpListener? _listener;
     private CancellationTokenSource? _cts;
     private Task? _acceptTask;
+    private int _activeWebSocketClients;
 
     public int Port { get; private set; }
 
@@ -244,7 +247,7 @@ connect();
         try
         {
             var serverToken = _cts?.Token ?? CancellationToken.None;
-            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken);
+            using var sendCts = CancellationTokenSource.CreateLinkedTokenSource(serverToken, cancellationToken);
             sendCts.CancelAfter(SendTimeoutMs);
 
             await session.SendLock.WaitAsync(sendCts.Token).ConfigureAwait(false);
@@ -282,10 +285,9 @@ connect();
     {
         while (!token.IsCancellationRequested)
         {
-            TcpClient client;
             try
             {
-                client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+                await _tcpConcurrencyGate.WaitAsync(token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -295,17 +297,47 @@ connect();
             {
                 break;
             }
+
+            TcpClient client;
+            try
+            {
+                client = await listener.AcceptTcpClientAsync(token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                _tcpConcurrencyGate.Release();
+                break;
+            }
+            catch (ObjectDisposedException)
+            {
+                _tcpConcurrencyGate.Release();
+                break;
+            }
             catch (SocketException)
             {
+                _tcpConcurrencyGate.Release();
                 break;
             }
             catch (Exception)
             {
+                _tcpConcurrencyGate.Release();
                 if (token.IsCancellationRequested) break;
                 continue;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, token), CancellationToken.None);
+            _ = Task.Run(() => HandleClientWithGateAsync(client, token), CancellationToken.None);
+        }
+    }
+
+    private async Task HandleClientWithGateAsync(TcpClient client, CancellationToken token)
+    {
+        try
+        {
+            await HandleClientAsync(client, token).ConfigureAwait(false);
+        }
+        finally
+        {
+            _tcpConcurrencyGate.Release();
         }
     }
 
@@ -347,15 +379,23 @@ connect();
                             return;
                         }
 
-                        if (TotalConnections >= MaxTotalWebSocketClients)
+                        if (Interlocked.Increment(ref _activeWebSocketClients) > MaxTotalWebSocketClients)
                         {
+                            Interlocked.Decrement(ref _activeWebSocketClients);
                             await WriteTextResponseAsync(stream, "503 Service Unavailable", "text/plain; charset=utf-8",
                                 "Too Many Connections", token).ConfigureAwait(false);
                             return;
                         }
 
-                        Stream wsStream = leftover.Length > 0 ? new PrefixedStream(leftover, stream) : stream;
-                        await HandleWebSocketAsync(stream, wsStream, channel.ToLowerInvariant(), key.Trim(), token).ConfigureAwait(false);
+                        try
+                        {
+                            Stream wsStream = leftover.Length > 0 ? new PrefixedStream(leftover, stream) : stream;
+                            await HandleWebSocketAsync(stream, wsStream, channel.ToLowerInvariant(), key.Trim(), token).ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            Interlocked.Decrement(ref _activeWebSocketClients);
+                        }
                         return;
                     }
                 }
@@ -384,6 +424,7 @@ connect();
     private bool IsAllowedOrigin(string origin)
     {
         var trimmed = origin.Trim();
+        // 既定设计：允许 Origin: null 以兼容部分本地/OBS CEF 环境（本服务仅绑定 127.0.0.1 回环且仅推送只读遥测画面，无状态写操作）。
         if (trimmed.Equals("null", StringComparison.OrdinalIgnoreCase)) return true;
         return trimmed.Equals($"http://127.0.0.1:{Port}", StringComparison.OrdinalIgnoreCase) ||
                trimmed.Equals($"http://localhost:{Port}", StringComparison.OrdinalIgnoreCase);

@@ -114,6 +114,34 @@ public sealed class SettingsFileTests : IDisposable
         Assert.False(file.Load().SoftwareRendering);
     }
 
+    [Fact]
+    public async Task ConcurrentSaveAndDebouncedSaveLeaveNoTempFilesAndValidJson()
+    {
+        var file = new SettingsFile(Path_);
+        var failures = 0;
+
+        // 100 次多线程并发 Save 压测：锁保护下必须零失败、零 .tmp 残留、最终 JSON 可完整反序列化。
+        var tasks = Enumerable.Range(0, 100).Select(i => Task.Run(() =>
+        {
+            var ok = file.Save(new AppSettings
+            {
+                Theme = (i % 2 == 0) ? "Dark" : "Light",
+                CompactLiveryBadges = (i % 3 == 0),
+                SoftwareRendering = (i % 5 == 0),
+            });
+            if (!ok) Interlocked.Increment(ref failures);
+        })).ToArray();
+
+        await Task.WhenAll(tasks);
+
+        Assert.Equal(0, failures);
+        Assert.Null(file.LastError);
+        Assert.Empty(Directory.GetFiles(_root, "*.tmp-*"));
+        var loaded = file.Load();
+        Assert.Null(file.LastError);
+        Assert.Contains(loaded.Theme, new[] { "Dark", "Light" });
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }
