@@ -5,6 +5,7 @@ using System.Windows.Threading;
 using FH6Manager.App.ViewModels;
 using FH6Manager.Core.Cars;
 using FH6Manager.Core.Livery;
+using FH6Manager.Render.Baking;
 using FH6Manager.Render.Discovery;
 using FH6Manager.Render.Livery;
 using FH6Manager.Render.Models;
@@ -28,10 +29,16 @@ public sealed class Livery3DService
 
     private Livery3DViewerWindow? _window;
     private DispatcherTimer? _disposeTimer;
-    private VinylMeshLibrary? _vinylLibrary;
+    private RefCountedResource<VinylMeshLibrary>? _vinylLibrary;
     private string? _vinylMediaRoot;
+    private RefCountedResource<CarZoneMaskCache>? _zoneMaskCache;
+    private string? _zoneMaskZipPath;
+    private long _zoneMaskFileLength;
+    private long _zoneMaskLastWriteUtcTicks;
     private CarAssetIndex? _carIndex;
     private string? _carIndexDir;
+    private CarCatalog? _carCatalog;
+    private CarModelCache? _modelCache;
     private bool _cameraMemoryLoaded;
 
     public string CacheRoot => Path.Combine(AppContext.BaseDirectory, "cache", "render");
@@ -47,7 +54,7 @@ public sealed class Livery3DService
         CancelDelayedDispose();
         EnsureCameraMemoryLoaded();
 
-        if (_window is null || !_window.IsLoaded)
+        if (_window is null)
         {
             _window = new Livery3DViewerWindow(this)
             {
@@ -102,9 +109,19 @@ public sealed class Livery3DService
 
     private static void WriteAtomic(string path, byte[] bytes)
     {
-        var tmp = path + ".tmp";
-        File.WriteAllBytes(tmp, bytes);
-        File.Move(tmp, path, overwrite: true);
+        var tmp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+        try
+        {
+            File.WriteAllBytes(tmp, bytes);
+            File.Move(tmp, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(tmp))
+            {
+                try { File.Delete(tmp); } catch { /* 忽略 */ }
+            }
+        }
     }
 
     public GameInstallInfo? LocateGame() =>
@@ -123,18 +140,81 @@ public sealed class Livery3DService
         }
     }
 
-    public VinylMeshLibrary? GetVinylLibrary(string mediaRoot)
+    public CarCatalog GetCarCatalog()
     {
+        lock (_gate)
+            return _carCatalog ??= CarCatalog.LoadDefault();
+    }
+
+    public CarModelCache GetModelCache()
+    {
+        lock (_gate)
+            return _modelCache ??= new CarModelCache(ModelsCacheDir);
+    }
+
+    internal ResourceLease<CarZoneMaskCache>? AcquireZoneMaskCache(string carZipPath)
+    {
+        if (string.IsNullOrWhiteSpace(carZipPath) || !File.Exists(carZipPath))
+            return null;
+
+        var fi = new FileInfo(carZipPath);
+        var length = fi.Length;
+        var ticks = fi.LastWriteTimeUtc.Ticks;
+
+        RefCountedResource<CarZoneMaskCache>? stale = null;
+        ResourceLease<CarZoneMaskCache>? lease = null;
+
+        lock (_gate)
+        {
+            if (_zoneMaskCache is not null &&
+                string.Equals(_zoneMaskZipPath, carZipPath, StringComparison.OrdinalIgnoreCase) &&
+                _zoneMaskFileLength == length &&
+                _zoneMaskLastWriteUtcTicks == ticks)
+            {
+                lease = _zoneMaskCache.TryAcquire();
+                if (lease is not null) return lease;
+            }
+
+            stale = _zoneMaskCache;
+            var fresh = new CarZoneMaskCache(carZipPath, length, ticks);
+            _zoneMaskCache = new RefCountedResource<CarZoneMaskCache>(fresh);
+            _zoneMaskZipPath = carZipPath;
+            _zoneMaskFileLength = length;
+            _zoneMaskLastWriteUtcTicks = ticks;
+            lease = _zoneMaskCache.TryAcquire();
+        }
+
+        stale?.RequestDispose();
+        return lease;
+    }
+
+    internal ResourceLease<VinylMeshLibrary>? AcquireVinylLibrary(string mediaRoot)
+    {
+        RefCountedResource<VinylMeshLibrary>? stale = null;
+        ResourceLease<VinylMeshLibrary>? lease = null;
+
         lock (_gate)
         {
             if (_vinylLibrary is not null && string.Equals(_vinylMediaRoot, mediaRoot, StringComparison.OrdinalIgnoreCase))
-                return _vinylLibrary;
+            {
+                lease = _vinylLibrary.TryAcquire();
+                if (lease is not null) return lease;
+            }
 
-            _vinylLibrary?.Dispose();
-            _vinylLibrary = VinylMeshLibrary.TryOpenFromMediaRoot(mediaRoot);
+            stale = _vinylLibrary;
+            _vinylLibrary = null;
             _vinylMediaRoot = mediaRoot;
-            return _vinylLibrary;
+
+            var opened = VinylMeshLibrary.TryOpenFromMediaRoot(mediaRoot);
+            if (opened is not null)
+            {
+                _vinylLibrary = new RefCountedResource<VinylMeshLibrary>(opened);
+                lease = _vinylLibrary.TryAcquire();
+            }
         }
+
+        stale?.RequestDispose();
+        return lease;
     }
 
     public CameraPose? GetRememberedCamera(string carSlug)
@@ -154,9 +234,19 @@ public sealed class Livery3DService
             {
                 Directory.CreateDirectory(CacheRoot);
                 var json = JsonSerializer.Serialize(_cameraMemory);
-                var tmp = CameraMemoryPath + ".tmp";
-                File.WriteAllText(tmp, json);
-                File.Move(tmp, CameraMemoryPath, overwrite: true);
+                var tmp = CameraMemoryPath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
+                try
+                {
+                    File.WriteAllText(tmp, json);
+                    File.Move(tmp, CameraMemoryPath, overwrite: true);
+                }
+                finally
+                {
+                    if (File.Exists(tmp))
+                    {
+                        try { File.Delete(tmp); } catch { /* 忽略 */ }
+                    }
+                }
             }
             catch { /* 忽略 */ }
         }
@@ -236,13 +326,88 @@ public sealed class Livery3DService
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
 
+        RefCountedResource<VinylMeshLibrary>? vinylToDispose;
+        RefCountedResource<CarZoneMaskCache>? maskCacheToDispose;
         lock (_gate)
         {
-            _vinylLibrary?.Dispose();
+            vinylToDispose = _vinylLibrary;
             _vinylLibrary = null;
             _vinylMediaRoot = null;
+            maskCacheToDispose = _zoneMaskCache;
+            _zoneMaskCache = null;
+            _zoneMaskZipPath = null;
+            _zoneMaskFileLength = 0;
+            _zoneMaskLastWriteUtcTicks = 0;
             _carIndex = null;
             _carIndexDir = null;
         }
+
+        vinylToDispose?.RequestDispose();
+        maskCacheToDispose?.RequestDispose();
     }
+}
+
+/// <summary>轻量引用计数生命周期包装：确保后台烘焙线程持有租借期间不被主线程提前 Dispose。</summary>
+internal sealed class RefCountedResource<T> where T : class, IDisposable
+{
+    private readonly object _lock = new();
+    private T? _value;
+    private int _refCount;
+    private bool _disposeRequested;
+
+    public RefCountedResource(T value) => _value = value;
+
+    public ResourceLease<T>? TryAcquire()
+    {
+        lock (_lock)
+        {
+            if (_disposeRequested || _value is null) return null;
+            _refCount++;
+            return new ResourceLease<T>(this, _value);
+        }
+    }
+
+    public void RequestDispose()
+    {
+        T? toDispose = null;
+        lock (_lock)
+        {
+            _disposeRequested = true;
+            if (_refCount == 0)
+            {
+                toDispose = _value;
+                _value = null;
+            }
+        }
+        toDispose?.Dispose();
+    }
+
+    internal void Release()
+    {
+        T? toDispose = null;
+        lock (_lock)
+        {
+            if (--_refCount == 0 && _disposeRequested)
+            {
+                toDispose = _value;
+                _value = null;
+            }
+        }
+        toDispose?.Dispose();
+    }
+}
+
+internal sealed class ResourceLease<T> : IDisposable where T : class, IDisposable
+{
+    private RefCountedResource<T>? _owner;
+
+    public T Value { get; }
+
+    internal ResourceLease(RefCountedResource<T> owner, T value)
+    {
+        _owner = owner;
+        Value = value;
+    }
+
+    public void Dispose() => Interlocked.Exchange(ref _owner, null)?.Release();
 }

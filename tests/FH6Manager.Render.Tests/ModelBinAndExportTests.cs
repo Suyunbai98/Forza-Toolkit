@@ -433,4 +433,51 @@ public sealed class ModelBinAndExportTests : IDisposable
         bw.Write(m.M31); bw.Write(m.M32); bw.Write(m.M33); bw.Write(m.M34);
         bw.Write(m.M41); bw.Write(m.M42); bw.Write(m.M43); bw.Write(m.M44);
     }
+
+    [Fact]
+    public async Task CarModelCacheSingleFlightHandlesConcurrentCallsAndCancellation()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "fh6_mcache_" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        try
+        {
+            var zipPath = Path.Combine(root, "test_car.zip");
+            var modelBin = BuildMinimalTriangleModelBin();
+
+            using (var zip = System.IO.Compression.ZipFile.Open(zipPath, System.IO.Compression.ZipArchiveMode.Create))
+            {
+                var entry = zip.CreateEntry("scene/exterior/test_car_lod0.modelbin");
+                using var s = entry.Open();
+                s.Write(modelBin);
+            }
+
+            var cacheDir = Path.Combine(root, "models");
+            var cache = new CarModelCache(cacheDir);
+
+            // 6 个线程同时对同一车型 ZIP 调用 GetOrBuildGlb：单飞锁保证无文件冲突、均返回有效 .glb 且无残留 .tmp-*。
+            var barrier = new Barrier(6);
+            var tasks = Enumerable.Range(0, 6).Select(_ => Task.Run(() =>
+            {
+                barrier.SignalAndWait();
+                return cache.GetOrBuildGlb("test_car", zipPath, bodyVariantIndex: 0);
+            })).ToArray();
+
+            var paths = await Task.WhenAll(tasks);
+            Assert.All(paths, p => Assert.Equal(paths[0], p));
+            Assert.True(File.Exists(paths[0]));
+            Assert.True(new FileInfo(paths[0]).Length > 12);
+            Assert.True(File.Exists(paths[0] + ".meta"));
+            Assert.Empty(Directory.GetFiles(cacheDir, "*.tmp-*"));
+
+            // 已取消的令牌必须在入口即抛出 OperationCanceledException。
+            using var cts = new CancellationTokenSource();
+            cts.Cancel();
+            Assert.Throws<OperationCanceledException>(() =>
+                cache.GetOrBuildGlb("test_car_cancelled", zipPath, bodyVariantIndex: 0, cancellationToken: cts.Token));
+        }
+        finally
+        {
+            try { Directory.Delete(root, recursive: true); } catch { }
+        }
+    }
 }

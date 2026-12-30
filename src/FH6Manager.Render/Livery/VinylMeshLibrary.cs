@@ -479,10 +479,15 @@ public sealed class VinylMeshLibrary : IDisposable
         return int.TryParse(digits, out var id) ? id : null;
     }
 
+    private bool _disposed;
+
     public void Dispose()
     {
         lock (_gate)
         {
+            if (_disposed) return;
+            _disposed = true;
+
             foreach (var item in _cache.Values)
                 item?.Dispose();
             _cache.Clear();

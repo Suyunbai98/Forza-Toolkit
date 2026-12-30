@@ -165,22 +165,49 @@ function setTheme(theme) {
   document.body.classList.toggle('theme-dark', !isLight);
   hemiLight.groundColor.setHex(isLight ? 0x9aa4b4 : 0x48505e);
   renderer.toneMappingExposure = isLight ? 0.88 : 0.92;
+  requestRender();
+}
+
+const MATERIAL_TEXTURE_SLOTS = [
+  'map',
+  'normalMap',
+  'roughnessMap',
+  'metalnessMap',
+  'emissiveMap',
+  'aoMap',
+  'alphaMap',
+  'bumpMap',
+];
+
+function disposeMaterial(mat, keepTextures, disposedMats, disposedMaps) {
+  if (!mat || disposedMats.has(mat)) return;
+  disposedMats.add(mat);
+
+  for (const slot of MATERIAL_TEXTURE_SLOTS) {
+    const tex = mat[slot];
+    if (tex && !keepTextures.has(tex) && !disposedMaps.has(tex)) {
+      disposedMaps.add(tex);
+      tex.dispose();
+    }
+  }
+  mat.dispose();
 }
 
 function disposeObject(obj) {
   if (!obj) return;
+  const keepTextures = new Set();
+  if (currentBodyTex) keepTextures.add(currentBodyTex);
+  if (currentGlassTex) keepTextures.add(currentGlassTex);
+  const disposedMats = new Set();
   const disposedMaps = new Set();
+
   obj.traverse((child) => {
     if (child.geometry) child.geometry.dispose();
     if (child.material) {
       const mats = Array.isArray(child.material) ? child.material : [child.material];
-      mats.forEach((m) => {
-        if (m.map && m.map !== currentBodyTex && m.map !== currentGlassTex && !disposedMaps.has(m.map)) {
-          disposedMaps.add(m.map);
-          m.map.dispose();
-        }
-        m.dispose();
-      });
+      for (const m of mats) {
+        disposeMaterial(m, keepTextures, disposedMats, disposedMaps);
+      }
     }
   });
 }
@@ -362,14 +389,26 @@ async function loadScene(payload) {
 
   const root = gltf.scene;
   const matCache = new Map();
+  const replacedOrigMats = new Set();
+  const reusedMaps = new Set();
   let meshCount = 0;
   root.traverse((obj) => {
     if (!obj.isMesh) return;
     meshCount++;
-    const origMat = obj.material;
+    const rawOrigMat = obj.material;
+    const origMat = Array.isArray(rawOrigMat) ? rawOrigMat[0] : rawOrigMat;
+    if (Array.isArray(rawOrigMat)) {
+      for (const m of rawOrigMat) {
+        if (m) replacedOrigMats.add(m);
+      }
+    } else if (rawOrigMat) {
+      replacedOrigMats.add(rawOrigMat);
+    }
+
     const role = origMat?.userData?.role || 'Other';
 
     if (role === 'Badge' && origMat?.map) {
+      reusedMaps.add(origMat.map);
       const key = 'Badge:' + origMat.map.uuid;
       if (!matCache.has(key)) {
         origMat.map.colorSpace = THREE.SRGBColorSpace;
@@ -415,6 +454,13 @@ async function loadScene(payload) {
     obj.material = matCache.get(role);
   });
 
+  // 释放 GLTFLoader 创建但已被自定义材质替换的原始材质及未复用纹理，避免 GPU 显存泄漏。
+  const disposedOrigMats = new Set();
+  const disposedOrigMaps = new Set();
+  for (const m of replacedOrigMats) {
+    disposeMaterial(m, reusedMaps, disposedOrigMats, disposedOrigMaps);
+  }
+
   // 居中并落地
   const box = new THREE.Box3().setFromObject(root);
   const center = box.getCenter(new THREE.Vector3());
@@ -436,6 +482,7 @@ async function loadScene(payload) {
   }
 
   hideOverlay();
+  requestRender();
   postToHost({
     type: 'loaded',
     carSlug: currentCarSlug,
@@ -473,6 +520,7 @@ function applyCameraPreset(preset) {
       break;
   }
   controls.update();
+  requestRender();
 }
 
 function captureCover670x376() {
@@ -495,6 +543,7 @@ function captureCover670x376() {
   renderer.setSize(oldSize.x, oldSize.y, false);
   camera.aspect = oldAspect;
   camera.updateProjectionMatrix();
+  requestRender();
 
   postToHost({ type: 'coverCaptured', dataUrl });
 }
@@ -502,6 +551,7 @@ function captureCover670x376() {
 // ---- 防抖保存车型视角 ----
 let camSaveTimer = null;
 controls.addEventListener('change', () => {
+  requestRender();
   if (!currentCarSlug) return;
   clearTimeout(camSaveTimer);
   camSaveTimer = setTimeout(() => {
@@ -524,6 +574,13 @@ window.addEventListener('resize', () => {
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
+  requestRender();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) {
+    requestRender();
+  }
 });
 
 window.chrome?.webview?.addEventListener('message', (event) => {
@@ -549,11 +606,30 @@ window.chrome?.webview?.addEventListener('message', (event) => {
   }
 });
 
-function animate() {
-  requestAnimationFrame(animate);
-  controls.update();
+// ---- 按需渲染调度（静止或页面隐藏时 0 FPS，避免空耗 GPU） ----
+let rafId = 0;
+let needsRender = false;
+
+function renderFrame() {
+  rafId = 0;
+  if (document.hidden) {
+    needsRender = true;
+    return;
+  }
+  needsRender = false;
+  const dampingMoved = controls.update();
   renderer.render(scene, camera);
+  if (dampingMoved || needsRender) {
+    requestRender();
+  }
 }
-animate();
+
+function requestRender() {
+  needsRender = true;
+  if (document.hidden || rafId !== 0) return;
+  rafId = requestAnimationFrame(renderFrame);
+}
+
+requestRender();
 
 postToHost({ type: 'ready' });

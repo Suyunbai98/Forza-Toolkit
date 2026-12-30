@@ -26,6 +26,7 @@ public partial class Livery3DViewerWindow : Window
     private CancellationTokenSource? _loadCts;
     private bool _webViewReady;
     private bool _webViewInitialized;
+    private bool _isClosed;
     private bool _loadingResolution = true;
     private bool _updatingBodyKits;
     private int _selectedBodyVariantIndex;
@@ -85,7 +86,9 @@ public partial class Livery3DViewerWindow : Window
             Directory.CreateDirectory(_service.LiveCacheDir);
 
             var env = await CoreWebView2Environment.CreateAsync(userDataFolder: _service.WebView2DataDir);
+            if (_isClosed) return;
             await WebView.EnsureCoreWebView2Async(env);
+            if (_isClosed) return;
 
             var core = WebView.CoreWebView2;
             core.Settings.AreDefaultContextMenusEnabled = false;
@@ -198,10 +201,11 @@ public partial class Livery3DViewerWindow : Window
 
         _currentCard = card;
         var generation = Interlocked.Increment(ref _renderGeneration);
-        _loadCts?.Cancel();
-        _loadCts?.Dispose();
+        var prevCts = _loadCts;
         var cts = new CancellationTokenSource();
         _loadCts = cts;
+        prevCts?.Cancel();
+        var token = cts.Token;
 
         TitleText.Text = $"{card.CarLabel} — {card.Item.DisplayTitle}";
         SubtitleText.Text = $"车号 #{card.Item.CarId}";
@@ -211,17 +215,17 @@ public partial class Livery3DViewerWindow : Window
         var resolution = SettingsStore.Current.Viewer3DResolution;
         var liveryPath = Path.Combine(card.Item.DirectoryPath, "C_livery");
 
-        if (!File.Exists(liveryPath))
-        {
-            StatusText.Text = "该涂装缺少 C_livery 文件，无法进行 3D 预览。";
-            return;
-        }
-
         try
         {
+            if (!File.Exists(liveryPath))
+            {
+                StatusText.Text = "该涂装缺少 C_livery 文件，无法进行 3D 预览。";
+                return;
+            }
+
             var payload = await Task.Run(() =>
             {
-                cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 var install = _service.LocateGame();
                 if (install is null)
                     throw new InvalidOperationException("未找到 Forza Horizon 6 安装目录，可在「设置 → 游戏目录 (3D)」手动指定。");
@@ -229,24 +233,25 @@ public partial class Livery3DViewerWindow : Window
                     throw new InvalidOperationException(install.ReadabilityNote ?? "游戏车模目录不可读。");
 
                 var index = _service.GetCarIndex(install.CarsDirectory);
-                var catalog = CarCatalog.LoadDefault();
+                var catalog = _service.GetCarCatalog();
                 if (!index.TryResolveCarZip(card.Item.CarId, catalog, out var carEntry) || carEntry is null)
                     throw new InvalidOperationException($"未在游戏目录找到车号 #{card.Item.CarId} 对应的车模包。");
 
-                cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 var bodyVariants = CarArchiveReader.GetBodyVariants(carEntry.ZipPath);
                 var kitIdx = Math.Clamp(requestedKit, 0, Math.Max(0, bodyVariants.Count - 1));
-                var modelCache = new CarModelCache(_service.ModelsCacheDir);
-                var glbPath = modelCache.GetOrBuildGlb(carEntry.Slug, carEntry.ZipPath, kitIdx);
+                var modelCache = _service.GetModelCache();
+                var glbPath = modelCache.GetOrBuildGlb(carEntry.Slug, carEntry.ZipPath, kitIdx, token);
 
-                cts.Token.ThrowIfCancellationRequested();
+                token.ThrowIfCancellationRequested();
                 var liveryDoc = LiveryDetailParser.ParseFile(liveryPath);
                 LiveryMasksDefinition? masks = null;
                 using (var zip = ZipFile.OpenRead(carEntry.ZipPath))
                     masks = CarArchiveReader.TryReadMasksXml(zip);
 
-                var vinyls = _service.GetVinylLibrary(install.MediaRoot);
-                var baked = LiveryPreviewBaker.Bake(liveryDoc, masks, vinyls, resolution, carEntry.ZipPath, cts.Token);
+                using var vinylLease = _service.AcquireVinylLibrary(install.MediaRoot);
+                using var maskCacheLease = _service.AcquireZoneMaskCache(carEntry.ZipPath);
+                var baked = LiveryPreviewBaker.Bake(liveryDoc, masks, vinylLease?.Value, resolution, carEntry.ZipPath, token, maskCacheLease?.Value);
 
                 var baseColorHex = liveryDoc.BodyBaseColor is { } c
                     ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
@@ -257,9 +262,9 @@ public partial class Livery3DViewerWindow : Window
                 var finishCode = liveryDoc.BodyFinishCode;
 
                 return (carEntry.Slug, glbFile: Path.GetFileName(glbPath), baked, liveryDoc.TotalLeaves, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
-            }, cts.Token);
+            }, token);
 
-            if (generation != _renderGeneration || cts.IsCancellationRequested)
+            if (generation != _renderGeneration || token.IsCancellationRequested)
                 return;
 
             _selectedBodyVariantIndex = payload.kitIdx;
@@ -307,6 +312,12 @@ public partial class Livery3DViewerWindow : Window
             if (generation == _renderGeneration)
                 StatusText.Text = ex.Message;
         }
+        finally
+        {
+            if (ReferenceEquals(_loadCts, cts))
+                _loadCts = null;
+            cts.Dispose();
+        }
     }
 
     private void SaveCapturedCover(string? dataUrl)
@@ -315,17 +326,24 @@ public partial class Livery3DViewerWindow : Window
         const string prefix = "data:image/png;base64,";
         if (!dataUrl.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
 
-        var bytes = Convert.FromBase64String(dataUrl[prefix.Length..]);
-        var dlg = new SaveFileDialog
+        try
         {
-            Title = "保存 3D 抓拍封面 (670×376)",
-            Filter = "PNG 图片 (*.png)|*.png",
-            FileName = $"{_currentCard?.Item.ContainerName ?? "livery"}_cover.png",
-        };
-        if (dlg.ShowDialog(this) == true)
+            var bytes = Convert.FromBase64String(dataUrl[prefix.Length..]);
+            var dlg = new SaveFileDialog
+            {
+                Title = "保存 3D 抓拍封面 (670×376)",
+                Filter = "PNG 图片 (*.png)|*.png",
+                FileName = $"{_currentCard?.Item.ContainerName ?? "livery"}_cover.png",
+            };
+            if (dlg.ShowDialog(this) == true)
+            {
+                File.WriteAllBytes(dlg.FileName, bytes);
+                StatusText.Text = $"已保存 670×376 封面：{Path.GetFileName(dlg.FileName)}";
+            }
+        }
+        catch (Exception ex)
         {
-            File.WriteAllBytes(dlg.FileName, bytes);
-            StatusText.Text = $"已保存 670×376 封面：{Path.GetFileName(dlg.FileName)}";
+            StatusText.Text = $"保存封面失败：{ex.Message}";
         }
     }
 
@@ -417,9 +435,9 @@ public partial class Livery3DViewerWindow : Window
 
     private void OnWindowClosed(object? sender, EventArgs e)
     {
+        _isClosed = true;
         ThemeManager.Changed -= OnThemeChanged;
         _loadCts?.Cancel();
-        _loadCts?.Dispose();
         try
         {
             if (WebView.CoreWebView2 is not null)
