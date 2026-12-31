@@ -240,11 +240,11 @@ public sealed class ModelBinAndExportTests : IDisposable
     [InlineData("carPaint", MaterialRole.BodyPaint)]
     [InlineData("ID06_carPaint02", MaterialRole.BodyPaint)]
     [InlineData("ID06_painted_metal_smooth", MaterialRole.Trim)]
-    [InlineData("caliper_paint_front", MaterialRole.Other)]
+    [InlineData("caliper_paint_front", MaterialRole.BrakeCaliper)]
     [InlineData("tread", MaterialRole.Tire)]
     [InlineData("scaling_text", MaterialRole.Tire)]
     [InlineData("hub", MaterialRole.Rim)]
-    [InlineData("lip", MaterialRole.Rim)]
+    [InlineData("lip", MaterialRole.RimLip)]
     [InlineData("ID19_leather_coarse_mgl|steeringwheel_a", MaterialRole.Interior)]
     [InlineData("ID03_stitch_001|steeringwheel_a", MaterialRole.Interior)]
     [InlineData("carbonfiber_flip", MaterialRole.Trim)]
@@ -479,5 +479,182 @@ public sealed class ModelBinAndExportTests : IDisposable
         {
             try { Directory.Delete(root, recursive: true); } catch { }
         }
+    }
+
+    [Fact]
+    public void ParseMaterialsExtractsRmaoNormalOpacAndMtprTintColor()
+    {
+        // 构造含 MTPR (03 04 B6 46 A9 53 + 22B + float4 linear red) 与 mfr_partsbrands _opac_ 路径的 MatI。
+        var ms = new MemoryStream();
+        ms.Write(new byte[] { 0x03, 0x04, 0xB6, 0x46, 0xA9, 0x53 });
+        ms.Write(new byte[22]);
+        Span<byte> f = stackalloc byte[4];
+        BinaryPrimitives.WriteSingleLittleEndian(f, 0.965f); ms.Write(f); // linR -> sRGB ~0xFB
+        BinaryPrimitives.WriteSingleLittleEndian(f, 0.003f); ms.Write(f); // linG -> sRGB ~0x0A
+        BinaryPrimitives.WriteSingleLittleEndian(f, 0.003f); ms.Write(f); // linB -> sRGB ~0x0A
+        BinaryPrimitives.WriteSingleLittleEndian(f, 1.0f); ms.Write(f);
+
+        var tint = ModelBinParser.TryExtractMtprTintRgb(ms.ToArray());
+        Assert.NotNull(tint);
+        var tr = (byte)((tint!.Value >> 16) & 0xFF);
+        var tg = (byte)((tint.Value >> 8) & 0xFF);
+        var tb = (byte)(tint.Value & 0xFF);
+        Assert.InRange(tr, 245, 255);
+        Assert.InRange(tg, 0, 20);
+        Assert.InRange(tb, 0, 20);
+
+        // 验证包含 mfr_partsbrands _opac_ 的显式徽标材质即使名称含 carpaint 也不会被跳过，且 screws 被排除
+        var matText =
+            @"mfr_badge_ch1 " +
+            @"\Media\cars\_library\textures\_fmnext\screws\swatches\rivet_001_basecoloralpha_abc.swatchbin " +
+            @"\Media\cars\_library\textures\_fmnext\mfr_partsbrands\swatches\ozracing_001_opac_123.swatchbin " +
+            @"\Media\cars\_library\textures\_fmnext\mfr_partsbrands\swatches\ozracing_001_rmao_456.swatchbin " +
+            @"\Media\cars\_library\textures\_fmnext\mfr_partsbrands\swatches\ozracing_001_nrml_789.swatchbin ";
+        var matBytes = Encoding.ASCII.GetBytes(matText).Concat(ms.ToArray()).ToArray();
+        var modelBin = BuildSingleMatModelBin("carpaint_wheel_badge", matBytes);
+        var parsed = ModelBinParser.Parse(modelBin, "test_badge.modelbin", lod0Only: true);
+        var mat = Assert.Single(parsed.Materials);
+        Assert.Equal(MaterialRole.Badge, mat.Role);
+        Assert.Null(mat.BadgeTextureName); // screws 必须被排除
+        Assert.Equal("ozracing_001_opac_123.swatchbin", mat.BadgeAlphaTextureName);
+        Assert.Contains("mfr_partsbrands/swatches/ozracing_001_rmao_456.swatchbin", mat.BadgeRmaoTexturePath);
+        Assert.Contains("mfr_partsbrands/swatches/ozracing_001_nrml_789.swatchbin", mat.BadgeNormalTexturePath);
+        Assert.NotNull(mat.BadgeTintRgb);
+    }
+
+    [Fact]
+    public void CompositeBadgeBgraSynthesizesTwoToneEmblemFromFlatBaseRmaoAndTint()
+    {
+        // 2x2 纯白底图 (R=245,G=245,B=245,A=255)
+        var whiteBase = new FH6Manager.Core.Thumbnails.DecodedTexture(2, 2, [
+            245, 245, 245, 255,  245, 245, 245, 255,
+            245, 245, 245, 255,  245, 245, 245, 255,
+        ]);
+        // 2x2 RMAO: 左上金属(G=255), 其余底板(G=0)
+        var rmao = new FH6Manager.Core.Thumbnails.DecodedTexture(2, 2, [
+            255, 255, 53, 255,   255, 0, 200, 255,
+            255, 0, 200, 255,    255, 0, 200, 255,
+        ]);
+        // 2x2 A通道遮罩（R 恒为 0，A 在右下角为 0）
+        var alphaA = new FH6Manager.Core.Thumbnails.DecodedTexture(2, 2, [
+            0, 0, 0, 255,   0, 0, 0, 255,
+            0, 0, 0, 255,   0, 0, 0, 0,
+        ]);
+
+        var bgra = CarArchiveReader.CompositeBadgeBgra(whiteBase, alphaA, rmao, normalTex: null, tintRgb: 0xFB0A0A, out var w, out var h);
+        Assert.NotNull(bgra);
+        Assert.Equal(2, w);
+        Assert.Equal(2, h);
+        // 左上：金属银前景
+        Assert.InRange(bgra![2], 230, 255);
+        Assert.InRange(bgra[1], 230, 255);
+        Assert.InRange(bgra[0], 230, 255);
+        Assert.Equal(255, bgra[3]);
+        // 右上：Type R 红底板
+        Assert.InRange(bgra[4 + 2], 220, 255);
+        Assert.InRange(bgra[4 + 1], 0, 30);
+        Assert.InRange(bgra[4 + 0], 0, 30);
+        Assert.Equal(255, bgra[4 + 3]);
+        // 右下：A 通道自适应裁切透明
+        Assert.Equal(0, bgra[12 + 3]);
+
+        // 完整彩标不被破坏
+        var colorBase = new FH6Manager.Core.Thumbnails.DecodedTexture(2, 1, [
+            0, 0, 255, 255,   0, 255, 0, 255,
+        ]);
+        var colorOut = CarArchiveReader.CompositeBadgeBgra(colorBase, alphaTex: null, rmao, normalTex: null, tintRgb: 0x112233, out _, out _);
+        Assert.NotNull(colorOut);
+        Assert.Equal(255, colorOut![2]);
+        Assert.Equal(0, colorOut[1]);
+        Assert.Equal(0, colorOut[0]);
+    }
+
+    [Fact]
+    public void ExportGlbFallsBackToNonDegenerateUvChannelForBadgeMeshes()
+    {
+        var verts = new[]
+        {
+            new DecodedVertex(new Vector3(0, 0, 0), Vector3.UnitZ, [new Vector2(0.5f, 0.5f), new Vector2(0.1f, 0.2f)]),
+            new DecodedVertex(new Vector3(1, 0, 0), Vector3.UnitZ, [new Vector2(0.5f, 0.5f), new Vector2(0.9f, 0.2f)]),
+            new DecodedVertex(new Vector3(0, 1, 0), Vector3.UnitZ, [new Vector2(0.5f, 0.5f), new Vector2(0.1f, 0.8f)]),
+        };
+        var sm = new ParsedSubMesh
+        {
+            Name = "wheel_emblem",
+            MaterialId = 0,
+            MaterialName = "wheel_emblem",
+            MaterialRole = MaterialRole.Badge,
+            LodStart = 0,
+            LodEnd = 255,
+            UvChannelCount = 2,
+            Vertices = verts,
+            Indices = [0, 1, 2],
+        };
+        var scene = new CarSceneModel
+        {
+            Slug = "uv_fallback_test",
+            ZipPath = "fake.zip",
+            Parts = [new ParsedModelBin { SourceName = "wheel", GrubVersion = "1.1", ChunkVersions = new Dictionary<string, string>(), Materials = [], SubMeshes = [sm] }],
+            Masks = null,
+            LoadElapsedMs = 0,
+        };
+
+        var tmp = Path.Combine(Path.GetTempPath(), $"fh6_uv_{Guid.NewGuid():N}.glb");
+        try
+        {
+            MeshExporters.ExportGlb(scene, tmp, primaryUvChannel: 0, liveryUvChannel: 1);
+            var glb = File.ReadAllBytes(tmp);
+            var jsonLen = BinaryPrimitives.ReadInt32LittleEndian(glb.AsSpan(12, 4));
+            var json = Encoding.UTF8.GetString(glb, 20, jsonLen);
+            var binStart = 20 + jsonLen + 8;
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var uv0AccIdx = doc.RootElement.GetProperty("meshes")[0].GetProperty("primitives")[0].GetProperty("attributes").GetProperty("TEXCOORD_0").GetInt32();
+            var acc = doc.RootElement.GetProperty("accessors")[uv0AccIdx];
+            var bv = doc.RootElement.GetProperty("bufferViews")[acc.GetProperty("bufferView").GetInt32()];
+            var off = binStart + bv.GetProperty("byteOffset").GetInt32();
+            var u0 = BinaryPrimitives.ReadSingleLittleEndian(glb.AsSpan(off, 4));
+            var v0 = BinaryPrimitives.ReadSingleLittleEndian(glb.AsSpan(off + 4, 4));
+            var u1 = BinaryPrimitives.ReadSingleLittleEndian(glb.AsSpan(off + 8, 4));
+            Assert.InRange(u0, 0.09f, 0.11f);
+            Assert.InRange(v0, 0.19f, 0.21f);
+            Assert.InRange(u1, 0.89f, 0.91f);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    private static byte[] BuildSingleMatModelBin(string matName, byte[] matPayload)
+    {
+        var nameBytes = Encoding.ASCII.GetBytes(matName + "\0");
+        var headerSize = (uint)(20 + 24);
+        var metaOffset = headerSize;
+        var metaSize = 8u;
+        var nameOffset = metaOffset + metaSize;
+        var dataOffset = nameOffset + (uint)nameBytes.Length;
+        var total = dataOffset + (uint)matPayload.Length;
+
+        var result = new byte[total];
+        "burG"u8.CopyTo(result);
+        result[4] = 1; result[5] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(8), headerSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(12), total);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(16), 1);
+
+        Encoding.ASCII.GetBytes("ItaM").CopyTo(result, 20);
+        result[24] = 1; result[25] = 0;
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan(26), 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(28), metaOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(32), dataOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(result.AsSpan(36), (uint)matPayload.Length);
+
+        Encoding.ASCII.GetBytes("emaN").CopyTo(result, (int)metaOffset);
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan((int)metaOffset + 4), (ushort)(nameBytes.Length << 4));
+        BinaryPrimitives.WriteUInt16LittleEndian(result.AsSpan((int)metaOffset + 6), (ushort)(nameOffset - metaOffset));
+
+        nameBytes.CopyTo(result, (int)nameOffset);
+        matPayload.CopyTo(result, (int)dataOffset);
+        return result;
     }
 }

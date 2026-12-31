@@ -324,8 +324,8 @@ public static partial class CarArchiveReader
                 var extraMatrix = ResolveExtraTransform(model, skelBones);
 
                 parsed = isRotor
-                    ? OverrideAllRoles(parsed, MaterialRole.Rim)
-                    : OverrideRoleIfOther(parsed, MaterialRole.Trim);
+                    ? OverrideAllRoles(parsed, MaterialRole.BrakeRotor)
+                    : OverrideAllRoles(parsed, MaterialRole.BrakeCaliper);
 
                 var corner = ExtractCornerToken(model.ParentBoneName) ?? ExtractCornerToken(norm) ?? string.Empty;
                 brakeParsedList.Add((corner, parsed, extraMatrix, isRotor, radius));
@@ -346,27 +346,15 @@ public static partial class CarArchiveReader
             return;
         }
 
-        // 缓存轮毂模型（过滤 blur 动态盘）
+        // 缓存轮毂模型（过滤 blur 动态盘；若 LOD0 完全缺失中心盖与徽标则回退捞取最低 LOD 的 Badge 子网格）
         var rimCache = new Dictionary<string, (ParsedModelBin Model, float BaseRadius)>(StringComparer.OrdinalIgnoreCase);
         foreach (var (entry, _) in wheelRefs)
         {
             if (rimCache.ContainsKey(entry.FullName)) continue;
             try
             {
-                var rawRim = ModelBinParser.Parse(ReadEntryBytes(entry), entry.FullName, lod0Only: true);
-                var filtered = rawRim.SubMeshes
-                    .Where(m => !m.Name.Contains("blur", StringComparison.OrdinalIgnoreCase) &&
-                                !m.MaterialName.Contains("blur", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (filtered.Count == 0) continue;
-                var clean = new ParsedModelBin
-                {
-                    SourceName = rawRim.SourceName,
-                    GrubVersion = rawRim.GrubVersion,
-                    ChunkVersions = rawRim.ChunkVersions,
-                    Materials = rawRim.Materials,
-                    SubMeshes = filtered,
-                };
+                var clean = ParseWheelModelWithBadgeFallback(ReadEntryBytes(entry), entry.FullName);
+                if (clean is null) continue;
                 rimCache[entry.FullName] = (clean, MeasureMaxRadialYz(clean));
             }
             catch (Exception) { /* 忽略 */ }
@@ -383,18 +371,20 @@ public static partial class CarArchiveReader
         }
 
         // 基于权威 GameDB 轮胎规格表（优先）与 1D 轮拱轮廓（回退），精确校准胎宽、轮径、轮毂直径、轮距 ΔX 与悬架下垂 ΔY
-        var frontRef = wheelRefs.FirstOrDefault(w => (ExtractCornerToken(w.Model.ParentBoneName) ?? ExtractCornerToken(w.Entry.FullName) ?? "") is "LF" or "RF");
-        var rearRef = wheelRefs.FirstOrDefault(w => (ExtractCornerToken(w.Model.ParentBoneName) ?? ExtractCornerToken(w.Entry.FullName) ?? "") is "LR" or "RR");
-        if (frontRef.Entry is null) frontRef = wheelRefs[0];
-        if (rearRef.Entry is null) rearRef = wheelRefs[^1];
+        // 按物理 Z 坐标直接确定前后轴，免疫个别车型 CarBin 中错误标注的 ParentBoneName（如 MAZ_00_MX5Cup_17）
+        var frontRef = wheelRefs.OrderByDescending(w => w.Model.Transform.M43).First();
+        var rearRef = wheelRefs.OrderBy(w => w.Model.Transform.M43).First();
 
         var frontPos = frontRef.Model.Transform.Translation;
         var rearPos = rearRef.Model.Transform.Translation;
+        var midWheelZ = 0.5f * (frontPos.Z + rearPos.Z);
+        var hasMidAxle = wheelRefs.Any(w => MathF.Abs(w.Model.Transform.M43 - midWheelZ) < 0.35f)
+                         && MathF.Abs(frontPos.Z - rearPos.Z) > 1.2f;
         var wheelbase = MathF.Abs(frontPos.Z - rearPos.Z);
         if (wheelbase < 1.0f) wheelbase = 2.6f;
 
-        var frontRotor = rotorInfo.Where(r => r.Corner is "LF" or "RF").ToList();
-        var rearRotor = rotorInfo.Where(r => r.Corner is "LR" or "RR" or "LM" or "RM").ToList();
+        var frontRotor = rotorInfo.Where(r => r.Pos.Z >= midWheelZ).ToList();
+        var rearRotor = rotorInfo.Where(r => r.Pos.Z < midWheelZ).ToList();
         var frontRotorR = frontRotor.Count > 0 ? frontRotor.Max(r => r.Radius) : 0.17f;
         var rearRotorR = rearRotor.Count > 0 ? rearRotor.Max(r => r.Radius) : 0.16f;
 
@@ -440,17 +430,37 @@ public static partial class CarArchiveReader
         else
             deltaAbsXRear = ComputeTrackOutset(rearArch, rearPos);
 
-        // 悬架下垂抬升 ΔY：有权威 GameDB 规格时直接用物理公式 expY = rOuter - stockRideHeight，彻底杜绝超高越野车被误抬升
+        // 悬架下垂抬升 ΔY：有权威 GameDB 规格时用物理公式 + 整车联合判定，取消前后轴独立 > 0.10f 硬台阶
         float dyFront;
         float dyRear;
         if (hasValidSpecRadii && wheelSpec is not null)
         {
-            var expFrontY = rFront - wheelSpec.FrontStockRideHeight;
-            var expRearY = rRear - wheelSpec.RearStockRideHeight;
+            // 仅当可见底盘低于 Y=0 时以 bodyMinY 修正基准面，防止 bodyMinY > 0 的高底盘越野车被误抬升
+            var refFloorY = MathF.Min(0f, bodyMinY);
+            var expFrontY = refFloorY + rFront - wheelSpec.FrontStockRideHeight;
+            var expRearY = refFloorY + rRear - wheelSpec.RearStockRideHeight;
             var droopF = expFrontY - frontPos.Y;
             var droopR = expRearY - rearPos.Y;
-            dyFront = droopF > 0.10f ? Math.Clamp(droopF, 0f, 0.42f) : 0f;
-            dyRear = droopR > 0.10f ? Math.Clamp(droopR, 0f, 0.42f) : 0f;
+
+            // 整车联合判定：
+            // 1) 任一轴明显悬架下垂（> 0.045m）时前后轴同步参与抬升对齐；
+            // 2) 车轮在 CarBin 中严重高位穿入轮拱（droop < -0.09m 且实测离地间隙远低于原厂值且 < 4cm）时允许下放至原厂高度。
+            if (MathF.Max(droopF, droopR) > 0.045f)
+            {
+                dyFront = Math.Clamp(droopF, 0f, 0.42f);
+                dyRear = Math.Clamp(droopR, 0f, 0.42f);
+            }
+            else
+            {
+                dyFront = 0f;
+                dyRear = 0f;
+                var rawClearF = bodyMinY - (frontPos.Y - rFront);
+                var rawClearR = bodyMinY - (rearPos.Y - rRear);
+                if (droopF < -0.09f && rawClearF < wheelSpec.FrontStockRideHeight - 0.08f && rawClearF < 0.04f)
+                    dyFront = Math.Clamp(droopF, -0.26f, 0f);
+                if (droopR < -0.09f && rawClearR < wheelSpec.RearStockRideHeight - 0.08f && rawClearR < 0.04f)
+                    dyRear = Math.Clamp(droopR, -0.26f, 0f);
+            }
         }
         else
         {
@@ -495,24 +505,55 @@ public static partial class CarArchiveReader
             }
         }
 
-        // 先应用完全相同的 (dx, dy) 平移并挂载刹车盘与卡钳
-        foreach (var b in brakeParsedList)
+        // 所有车型强制加装轮拱顶防穿模上限（无论是否有 GameDB 规格）
+        const float minArchClearance = 0.015f; // 至少保留 1.5 cm 轮拱间隙，禁止胎顶穿入翼子板
+        var maxDyFront = frontArch.HasArchCurve
+            ? MathF.Max(0f, frontArch.YApex - rFront - minArchClearance - frontPos.Y)
+            : 0.42f;
+        var maxDyRear = rearArch.HasArchCurve
+            ? MathF.Max(0f, rearArch.YApex - rRear - minArchClearance - rearPos.Y)
+            : 0.42f;
+
+        if (frontArch.HasArchCurve) dyFront = MathF.Min(dyFront, maxDyFront);
+        if (rearArch.HasArchCurve) dyRear = MathF.Min(dyRear, maxDyRear);
+
+        // 钳制后执行前后轮接地齐平微调：绝不突破任何一轴的轮拱顶上限，确保整车水平落地
+        var bottomFront = frontPos.Y + dyFront - rFront;
+        var bottomRear = rearPos.Y + dyRear - rRear;
+        var bottomDiff = bottomFront - bottomRear;
+        if (MathF.Abs(bottomDiff) > 0.02f)
         {
-            var isRear = b.Corner is "LR" or "RR" or "LM" or "RM";
-            var isRight = b.Corner is "RF" or "RR" or "RM";
-            var dx = (isRear ? deltaAbsXRear : deltaAbsXFront) * (isRight ? 1f : -1f);
-            var dy = isRear ? dyRear : dyFront;
-
-            Matrix4x4? finalMatrix = b.ExtraMatrix;
-            if (MathF.Abs(dx) > 1e-4f || MathF.Abs(dy) > 1e-4f)
+            if (bottomDiff > 0f)
             {
-                var shift = Matrix4x4.CreateTranslation(dx, dy, 0f);
-                finalMatrix = finalMatrix.HasValue ? finalMatrix.Value * shift : shift;
+                // 前轮底面高于后轮：优先将偏高的前轮下调，剩余落差在后轮轮拱允许范围内补齐，仍不齐时允许前轮微幅负向回落
+                var dropFront = MathF.Min(MathF.Max(0f, dyFront), bottomDiff);
+                dyFront -= dropFront;
+                var remain = bottomDiff - dropFront;
+                if (remain > 0.02f && maxDyRear > dyRear)
+                {
+                    var liftRear = MathF.Min(maxDyRear - dyRear, remain);
+                    dyRear += liftRear;
+                    remain -= liftRear;
+                }
+                if (remain > 0.02f)
+                    dyFront = MathF.Max(dyFront - remain, -0.10f);
             }
-
-            parts.Add(finalMatrix.HasValue
-                ? TransformModelByMatrix(b.Model, b.Model.SourceName, finalMatrix.Value)
-                : b.Model);
+            else
+            {
+                // 后轮底面高于前轮：优先将偏高的后轮下调，剩余落差在前轮轮拱允许范围内补齐，仍不齐时允许后轮微幅负向回落
+                var absDiff = -bottomDiff;
+                var dropRear = MathF.Min(MathF.Max(0f, dyRear), absDiff);
+                dyRear -= dropRear;
+                var remain = absDiff - dropRear;
+                if (remain > 0.02f && maxDyFront > dyFront)
+                {
+                    var liftFront = MathF.Min(maxDyFront - dyFront, remain);
+                    dyFront += liftFront;
+                    remain -= liftFront;
+                }
+                if (remain > 0.02f)
+                    dyRear = MathF.Max(dyRear - remain, -0.10f);
+            }
         }
 
         // 前后轮胎宽度：优先使用 GameDB 精确规格表（宽体仅在胎宽维度适度加宽，不改变外径）
@@ -536,11 +577,16 @@ public static partial class CarArchiveReader
             rearWidth = EstimateTireWidth(rearPos, rearRotor, rRear, isRear: true);
         }
 
+        // 1.1 先装配车轮，记录每角最终世界空间几何信息（signX/dx/dy/wheelCenter/width/rimOuterAbsX/OriginalCenter）
+        var assembledWheels = new List<AssembledWheelCorner>(wheelRefs.Count);
+        var wheelByCorner = new Dictionary<string, AssembledWheelCorner>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var (entry, model) in wheelRefs)
         {
-            var corner = ExtractCornerToken(model.ParentBoneName) ?? ExtractCornerToken(entry.FullName) ?? "LF";
+            var rawCenter = model.Transform.Translation;
+            var corner = DetermineGeometricWheelCorner(rawCenter, midWheelZ, hasMidAxle, model.ParentBoneName, entry.FullName);
             var isRear = corner is "LR" or "RR" or "LM" or "RM";
-            var signX = model.Transform.M41 >= 0f ? 1f : -1f;
+            var signX = rawCenter.X >= 0f ? 1f : -1f;
             var dx = (isRear ? deltaAbsXRear : deltaAbsXFront) * signX;
             var dy = isRear ? dyRear : dyFront;
             var rOuter = isRear ? rRear : rFront;
@@ -563,17 +609,294 @@ public static partial class CarArchiveReader
                 rRim = Math.Clamp(Math.Max(rOuter * baseRatio, axleRotorR * 1.20f), rOuter * 0.52f, rOuter * 0.78f);
             }
 
+            var wheelCenter = wheelMatrix.Translation;
+            var rimOuterAbsX = MathF.Abs(wheelCenter.X);
+
             if (rimCache.TryGetValue(entry.FullName, out var rimEntry) && rimEntry.BaseRadius > 0.01f)
             {
                 var rimScale = rRim / rimEntry.BaseRadius;
-                parts.Add(TransformRimWithCarbinMatrix(rimEntry.Model, $"wheel_{corner}", wheelMatrix, width, rimScale));
+                var assembledRim = TransformRimWithCarbinMatrix(rimEntry.Model, $"wheel_{corner}", wheelMatrix, width, rimScale);
+                rimOuterAbsX = MeasureRimSpokeOuterAbsX(assembledRim, wheelCenter, rRim, signX);
+                parts.Add(assembledRim);
             }
 
             if (tireModel is not null && tireOuterR > tireInnerR + 0.01f)
             {
                 parts.Add(TransformTireWithCarbinMatrix(tireModel, $"tire_{corner}", wheelMatrix, width, tireInnerR, tireOuterR, rRim, rOuter));
             }
+
+            var cornerInfo = new AssembledWheelCorner(corner, signX, dx, dy, wheelCenter, width, rRim, rimOuterAbsX, rawCenter);
+            assembledWheels.Add(cornerInfo);
+            wheelByCorner[corner] = cornerInfo;
         }
+
+        // 1.2 按空间最近车轮角将刹车盘与刹车卡钳编组为刚性制动总成，先同步应用同角 (dx, dy)，
+        //     再整体沿 -signX 内移至轮辐安全边界后方，确保卡钳始终夹紧刹车盘且两者均不穿出轮辐。
+        var rotorsByWheelIdx = new Dictionary<int, List<ParsedModelBin>>();
+        var calipersByWheelIdx = new Dictionary<int, List<ParsedModelBin>>();
+        for (var i = 0; i < assembledWheels.Count; i++)
+        {
+            rotorsByWheelIdx[i] = [];
+            calipersByWheelIdx[i] = [];
+        }
+
+        foreach (var b in brakeParsedList)
+        {
+            var baseModel = b.ExtraMatrix.HasValue
+                ? TransformModelByMatrix(b.Model, b.Model.SourceName, b.ExtraMatrix.Value)
+                : b.Model;
+            var matchedIdx = MatchWheelCornerIndex(b.Corner, baseModel, assembledWheels, wheelByCorner);
+            var matched = assembledWheels[matchedIdx];
+            var shifted = ApplyTranslationIfNeeded(baseModel, matched.Dx, matched.Dy);
+            if (b.IsRotor)
+                rotorsByWheelIdx[matchedIdx].Add(shifted);
+            else
+                calipersByWheelIdx[matchedIdx].Add(shifted);
+        }
+
+        for (var i = 0; i < assembledWheels.Count; i++)
+        {
+            var wheel = assembledWheels[i];
+            var cornerRotors = rotorsByWheelIdx[i];
+            var cornerCalipers = calipersByWheelIdx[i];
+            if (cornerRotors.Count == 0 && cornerCalipers.Count == 0) continue;
+
+            var (clampedRotors, clampedCalipers) = ClampBrakeAssemblyInsideRimSpokes(cornerRotors, cornerCalipers, wheel);
+            parts.AddRange(clampedRotors);
+            parts.AddRange(clampedCalipers);
+        }
+    }
+
+    internal readonly record struct AssembledWheelCorner(
+        string Corner,
+        float SignX,
+        float Dx,
+        float Dy,
+        Vector3 Center,
+        float Width,
+        float RimRadius,
+        float RimOuterAbsX,
+        Vector3 OriginalCenter = default);
+
+    internal static string DetermineGeometricWheelCorner(
+        Vector3 rawCenter,
+        float midWheelZ,
+        bool hasMidAxle,
+        string? parentBoneName,
+        string? entryPath)
+    {
+        if (MathF.Abs(rawCenter.X) > 0.05f || MathF.Abs(rawCenter.Z) > 0.05f)
+        {
+            var side = rawCenter.X >= 0f ? "R" : "L";
+            if (hasMidAxle && MathF.Abs(rawCenter.Z - midWheelZ) < 0.35f)
+                return side + "M";
+            return rawCenter.Z >= midWheelZ ? side + "F" : side + "R";
+        }
+
+        return ExtractCornerToken(parentBoneName ?? string.Empty)
+               ?? ExtractCornerToken(entryPath ?? string.Empty)
+               ?? "LF";
+    }
+
+    private static int MatchWheelCornerIndex(
+        string cornerToken,
+        ParsedModelBin baseBrakeModel,
+        IReadOnlyList<AssembledWheelCorner> wheels,
+        Dictionary<string, AssembledWheelCorner> byCorner)
+    {
+        // 优先使用刹车件原始顶点中心与车轮原始中心 (X, Z) 的空间最近匹配，免疫 CarBin 错误骨骼名或共享 rotorLF 文件名
+        if (TryMeasureModelCenterAndOuterAbsX(baseBrakeModel, 1f, out var bCenter, out _))
+        {
+            var bestIdx = 0;
+            var bestDistSq = float.MaxValue;
+            for (var i = 0; i < wheels.Count; i++)
+            {
+                var wRef = wheels[i].OriginalCenter != default ? wheels[i].OriginalCenter : wheels[i].Center;
+                var dx = wRef.X - bCenter.X;
+                var dz = wRef.Z - bCenter.Z;
+                var distSq = dx * dx + dz * dz;
+                if (distSq < bestDistSq)
+                {
+                    bestDistSq = distSq;
+                    bestIdx = i;
+                }
+            }
+            return bestIdx;
+        }
+
+        if (!string.IsNullOrEmpty(cornerToken) && byCorner.TryGetValue(cornerToken, out var direct))
+        {
+            for (var i = 0; i < wheels.Count; i++)
+            {
+                if (wheels[i].Corner.Equals(direct.Corner, StringComparison.OrdinalIgnoreCase))
+                    return i;
+            }
+        }
+
+        return 0;
+    }
+
+    /// <summary>
+    /// 刚性制动总成（刹车盘 + 刹车卡钳）X 轴联合内移保护：
+    /// 保证刹车盘与卡钳均退至轮辐外表面安全边界内侧，同时维持卡钳与刹车盘的相对 X 夹紧位置不脱节。
+    /// </summary>
+    internal static (List<ParsedModelBin> Rotors, List<ParsedModelBin> Calipers) ClampBrakeAssemblyInsideRimSpokes(
+        IReadOnlyList<ParsedModelBin> rotors,
+        IReadOnlyList<ParsedModelBin> calipers,
+        AssembledWheelCorner wheel)
+    {
+        var maxRotorOuter = float.NegativeInfinity;
+        var hasRotor = false;
+        foreach (var r in rotors)
+        {
+            if (TryMeasureModelCenterAndOuterAbsX(r, wheel.SignX, out _, out var rOut))
+            {
+                hasRotor = true;
+                if (rOut > maxRotorOuter) maxRotorOuter = rOut;
+            }
+        }
+
+        var maxCaliperOuter = float.NegativeInfinity;
+        var hasCaliper = false;
+        foreach (var c in calipers)
+        {
+            if (TryMeasureModelCenterAndOuterAbsX(c, wheel.SignX, out _, out var cOut))
+            {
+                hasCaliper = true;
+                if (cOut > maxCaliperOuter) maxCaliperOuter = cOut;
+            }
+        }
+
+        var safeRotorMax = wheel.RimOuterAbsX - MathF.Max(0.030f, wheel.Width * 0.12f);
+        var safeCaliperMax = wheel.RimOuterAbsX - MathF.Max(0.038f, wheel.Width * 0.15f);
+
+        var pushForRotor = hasRotor ? MathF.Max(0f, maxRotorOuter - safeRotorMax) : 0f;
+        var pushForCaliper = hasCaliper ? MathF.Max(0f, maxCaliperOuter - safeCaliperMax) : 0f;
+        var assemblyPush = MathF.Max(pushForRotor, pushForCaliper);
+
+        var maxAllowedPush = MathF.Max(0.12f, wheel.Width * 0.60f);
+        assemblyPush = Math.Clamp(assemblyPush, 0f, maxAllowedPush);
+
+        var shiftX = assemblyPush > 1e-4f ? -wheel.SignX * assemblyPush : 0f;
+        var outRotors = new List<ParsedModelBin>(rotors.Count);
+        foreach (var r in rotors)
+            outRotors.Add(ApplyTranslationIfNeeded(r, shiftX, 0f));
+
+        var outCalipers = new List<ParsedModelBin>(calipers.Count);
+        foreach (var c in calipers)
+            outCalipers.Add(ApplyTranslationIfNeeded(c, shiftX, 0f));
+
+        return (outRotors, outCalipers);
+    }
+
+    private static ParsedModelBin ApplyTranslationIfNeeded(ParsedModelBin model, float dx, float dy)
+    {
+        if (MathF.Abs(dx) <= 1e-4f && MathF.Abs(dy) <= 1e-4f)
+            return model;
+        return TransformModelByMatrix(model, model.SourceName, Matrix4x4.CreateTranslation(dx, dy, 0f));
+    }
+
+    internal static float MeasureRimSpokeOuterAbsX(ParsedModelBin rimModel, Vector3 wheelCenter, float rRim, float signX)
+    {
+        var minRadialSq = (0.35f * rRim) * (0.35f * rRim);
+        var spokeMax = float.NegativeInfinity;
+        var allMax = float.NegativeInfinity;
+
+        foreach (var sm in rimModel.SubMeshes)
+        {
+            foreach (var v in sm.Vertices)
+            {
+                var p = v.Position;
+                if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) continue;
+
+                var outer = signX >= 0f ? p.X : -p.X;
+                if (outer > allMax) allMax = outer;
+
+                var dy = p.Y - wheelCenter.Y;
+                var dz = p.Z - wheelCenter.Z;
+                if (dy * dy + dz * dz >= minRadialSq && outer > spokeMax)
+                    spokeMax = outer;
+            }
+        }
+
+        if (float.IsFinite(spokeMax)) return spokeMax;
+        return float.IsFinite(allMax) ? allMax : MathF.Abs(wheelCenter.X);
+    }
+
+    private static bool TryMeasureModelCenterAndOuterAbsX(
+        ParsedModelBin model,
+        float signX,
+        out Vector3 center,
+        out float outerAbsX)
+    {
+        var minX = float.PositiveInfinity;
+        var maxX = float.NegativeInfinity;
+        var minY = float.PositiveInfinity;
+        var maxY = float.NegativeInfinity;
+        var minZ = float.PositiveInfinity;
+        var maxZ = float.NegativeInfinity;
+        var maxOuter = float.NegativeInfinity;
+        var any = false;
+
+        foreach (var sm in model.SubMeshes)
+        {
+            foreach (var v in sm.Vertices)
+            {
+                var p = v.Position;
+                if (!float.IsFinite(p.X) || !float.IsFinite(p.Y) || !float.IsFinite(p.Z)) continue;
+                any = true;
+                if (p.X < minX) minX = p.X;
+                if (p.X > maxX) maxX = p.X;
+                if (p.Y < minY) minY = p.Y;
+                if (p.Y > maxY) maxY = p.Y;
+                if (p.Z < minZ) minZ = p.Z;
+                if (p.Z > maxZ) maxZ = p.Z;
+
+                var outer = signX >= 0f ? p.X : -p.X;
+                if (outer > maxOuter) maxOuter = outer;
+            }
+        }
+
+        if (!any)
+        {
+            center = Vector3.Zero;
+            outerAbsX = 0f;
+            return false;
+        }
+
+        center = new Vector3(0.5f * (minX + maxX), 0.5f * (minY + maxY), 0.5f * (minZ + maxZ));
+        outerAbsX = maxOuter;
+        return true;
+    }
+
+    /// <summary>
+    /// 防止刹车卡钳在 X 轴穿出同角轮毂轮辐外表面：
+    /// 当卡钳最外侧 |X| 超出轮辐内侧安全边界时，沿 -signX 将卡钳内移至轮辐后方。
+    /// </summary>
+    internal static ParsedModelBin ClampCaliperInsideRimSpokes(
+        ParsedModelBin caliperModel,
+        AssembledWheelCorner wheel,
+        float? rotorCenterX)
+    {
+        if (!TryMeasureModelCenterAndOuterAbsX(caliperModel, wheel.SignX, out var caliperCenter, out var caliperOuterAbsX))
+            return caliperModel;
+
+        var safeMaxAbsX = wheel.RimOuterAbsX - MathF.Max(0.035f, wheel.Width * 0.14f);
+        if (caliperOuterAbsX <= safeMaxAbsX)
+            return caliperModel;
+
+        var pushIn = caliperOuterAbsX - safeMaxAbsX;
+        if (rotorCenterX.HasValue)
+        {
+            var maxPush = MathF.Max(0.08f, MathF.Abs(caliperCenter.X - rotorCenterX.Value) + 0.04f);
+            pushIn = Math.Clamp(pushIn, 0f, maxPush);
+        }
+
+        if (pushIn <= 1e-4f)
+            return caliperModel;
+
+        var shiftX = -wheel.SignX * pushIn;
+        return TransformModelByMatrix(caliperModel, caliperModel.SourceName, Matrix4x4.CreateTranslation(shiftX, 0f, 0f));
     }
 
     private static bool HasSuspensionNearWheelY(IReadOnlyList<ParsedModelBin> exteriorParts, Vector3 wheelPos)
@@ -1049,6 +1372,11 @@ public static partial class CarArchiveReader
                 MaterialRole = sm.MaterialRole,
                 BadgeTextureName = sm.BadgeTextureName,
                 BadgeAlphaTextureName = sm.BadgeAlphaTextureName,
+                BadgeTexturePath = sm.BadgeTexturePath,
+                BadgeAlphaTexturePath = sm.BadgeAlphaTexturePath,
+                BadgeRmaoTexturePath = sm.BadgeRmaoTexturePath,
+                BadgeNormalTexturePath = sm.BadgeNormalTexturePath,
+                BadgeTintRgb = sm.BadgeTintRgb,
                 LodStart = sm.LodStart,
                 LodEnd = sm.LodEnd,
                 UvChannelCount = sm.UvChannelCount,
@@ -1095,6 +1423,11 @@ public static partial class CarArchiveReader
             }
 
             var role = sm.MaterialRole == MaterialRole.Other ? MaterialRole.Rim : sm.MaterialRole;
+            if (role == MaterialRole.Badge)
+            {
+                for (var i = 0; i < verts.Length; i++)
+                    verts[i] = verts[i] with { Position = verts[i].Position + verts[i].Normal * 0.0005f };
+            }
             subMeshes.Add(new ParsedSubMesh
             {
                 Name = $"{instanceName}_{sm.Name}",
@@ -1103,6 +1436,11 @@ public static partial class CarArchiveReader
                 MaterialRole = role,
                 BadgeTextureName = sm.BadgeTextureName,
                 BadgeAlphaTextureName = sm.BadgeAlphaTextureName,
+                BadgeTexturePath = sm.BadgeTexturePath,
+                BadgeAlphaTexturePath = sm.BadgeAlphaTexturePath,
+                BadgeRmaoTexturePath = sm.BadgeRmaoTexturePath,
+                BadgeNormalTexturePath = sm.BadgeNormalTexturePath,
+                BadgeTintRgb = sm.BadgeTintRgb,
                 LodStart = sm.LodStart,
                 LodEnd = sm.LodEnd,
                 UvChannelCount = sm.UvChannelCount,
@@ -1216,6 +1554,11 @@ public static partial class CarArchiveReader
                 MaterialRole = sm.MaterialRole == MaterialRole.Badge ? MaterialRole.Badge : role,
                 BadgeTextureName = sm.BadgeTextureName,
                 BadgeAlphaTextureName = sm.BadgeAlphaTextureName,
+                BadgeTexturePath = sm.BadgeTexturePath,
+                BadgeAlphaTexturePath = sm.BadgeAlphaTexturePath,
+                BadgeRmaoTexturePath = sm.BadgeRmaoTexturePath,
+                BadgeNormalTexturePath = sm.BadgeNormalTexturePath,
+                BadgeTintRgb = sm.BadgeTintRgb,
                 LodStart = sm.LodStart,
                 LodEnd = sm.LodEnd,
                 UvChannelCount = sm.UvChannelCount,
@@ -1439,22 +1782,7 @@ public static partial class CarArchiveReader
         {
             try
             {
-                var rawRim = ModelBinParser.Parse(ReadEntryBytes(wheelEntry), wheelEntry.FullName, lod0Only: true);
-                var filtered = rawRim.SubMeshes
-                    .Where(m => !m.Name.Contains("blur", StringComparison.OrdinalIgnoreCase) &&
-                                !m.MaterialName.Contains("blur", StringComparison.OrdinalIgnoreCase))
-                    .ToList();
-                if (filtered.Count > 0)
-                {
-                    rimModel = new ParsedModelBin
-                    {
-                        SourceName = rawRim.SourceName,
-                        GrubVersion = rawRim.GrubVersion,
-                        ChunkVersions = rawRim.ChunkVersions,
-                        Materials = rawRim.Materials,
-                        SubMeshes = filtered,
-                    };
-                }
+                rimModel = ParseWheelModelWithBadgeFallback(ReadEntryBytes(wheelEntry), wheelEntry.FullName);
             }
             catch (Exception) { /* 轮毂异常不阻断车身 */ }
         }
@@ -1616,6 +1944,12 @@ public static partial class CarArchiveReader
                     ? fallbackOtherTo.Value
                     : sm.MaterialRole));
 
+            if (role == MaterialRole.Badge)
+            {
+                for (var i = 0; i < verts.Length; i++)
+                    verts[i] = verts[i] with { Position = verts[i].Position + verts[i].Normal * 0.0005f };
+            }
+
             subMeshes.Add(new ParsedSubMesh
             {
                 Name = $"{instanceName}_{sm.Name}",
@@ -1624,6 +1958,11 @@ public static partial class CarArchiveReader
                 MaterialRole = role,
                 BadgeTextureName = sm.BadgeTextureName,
                 BadgeAlphaTextureName = sm.BadgeAlphaTextureName,
+                BadgeTexturePath = sm.BadgeTexturePath,
+                BadgeAlphaTexturePath = sm.BadgeAlphaTexturePath,
+                BadgeRmaoTexturePath = sm.BadgeRmaoTexturePath,
+                BadgeNormalTexturePath = sm.BadgeNormalTexturePath,
+                BadgeTintRgb = sm.BadgeTintRgb,
                 LodStart = sm.LodStart,
                 LodEnd = sm.LodEnd,
                 UvChannelCount = sm.UvChannelCount,
@@ -1662,6 +2001,11 @@ public static partial class CarArchiveReader
                 MaterialRole = sm.MaterialRole == MaterialRole.Badge ? MaterialRole.Badge : overrideAllRole,
                 BadgeTextureName = sm.BadgeTextureName,
                 BadgeAlphaTextureName = sm.BadgeAlphaTextureName,
+                BadgeTexturePath = sm.BadgeTexturePath,
+                BadgeAlphaTexturePath = sm.BadgeAlphaTexturePath,
+                BadgeRmaoTexturePath = sm.BadgeRmaoTexturePath,
+                BadgeNormalTexturePath = sm.BadgeNormalTexturePath,
+                BadgeTintRgb = sm.BadgeTintRgb,
                 LodStart = sm.LodStart,
                 LodEnd = sm.LodEnd,
                 UvChannelCount = sm.UvChannelCount,
@@ -1754,7 +2098,48 @@ public static partial class CarArchiveReader
 
     private static readonly object LibraryTexGate = new();
     private static string? _cachedLibraryTexZipPath;
-    private static Dictionary<string, string>? _cachedLibraryTexEntryMap;
+    private static Dictionary<string, List<string>>? _cachedLibraryTexEntryMap;
+
+    private static ParsedModelBin? ParseWheelModelWithBadgeFallback(byte[] bytes, string entryName)
+    {
+        var rawRim = ModelBinParser.Parse(bytes, entryName, lod0Only: true);
+        var filtered = rawRim.SubMeshes
+            .Where(m => !m.Name.Contains("blur", StringComparison.OrdinalIgnoreCase) &&
+                        !m.MaterialName.Contains("blur", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+        var hasBadge = filtered.Any(m => m.MaterialRole == MaterialRole.Badge);
+        var hasCapMesh = filtered.Any(m =>
+            m.MaterialName.Contains("wheel_badge", StringComparison.OrdinalIgnoreCase)
+            || m.MaterialName.Contains("wheel_emblem", StringComparison.OrdinalIgnoreCase)
+            || m.MaterialName.Contains("center_cap", StringComparison.OrdinalIgnoreCase)
+            || m.MaterialName.Contains("centercap", StringComparison.OrdinalIgnoreCase));
+
+        if (!hasBadge && !hasCapMesh)
+        {
+            var allLods = ModelBinParser.Parse(bytes, entryName, lod0Only: false);
+            var fallbackBadges = allLods.SubMeshes
+                .Where(m => m.MaterialRole == MaterialRole.Badge &&
+                            !m.Name.Contains("blur", StringComparison.OrdinalIgnoreCase) &&
+                            !m.MaterialName.Contains("blur", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (fallbackBadges.Count > 0)
+            {
+                var minLod = fallbackBadges.Min(m => m.LodStart);
+                filtered.AddRange(fallbackBadges.Where(m => m.LodStart == minLod));
+            }
+        }
+
+        if (filtered.Count == 0) return null;
+        return new ParsedModelBin
+        {
+            SourceName = rawRim.SourceName,
+            GrubVersion = rawRim.GrubVersion,
+            ChunkVersions = rawRim.ChunkVersions,
+            Materials = rawRim.Materials,
+            SubMeshes = filtered,
+        };
+    }
 
     private static IReadOnlyDictionary<string, byte[]> LoadBadgeTextures(
         ZipArchive carZip,
@@ -1764,8 +2149,13 @@ public static partial class CarArchiveReader
         var specs = parts
             .SelectMany(p => p.SubMeshes)
             .Where(sm => sm.MaterialRole == MaterialRole.Badge)
-            .Select(sm => (Base: sm.BadgeTextureName, Alpha: sm.BadgeAlphaTextureName,
-                Key: ModelBinParser.BuildBadgeTextureKey(sm.BadgeTextureName, sm.BadgeAlphaTextureName)))
+            .Select(sm => (
+                Base: !string.IsNullOrWhiteSpace(sm.BadgeTexturePath) ? sm.BadgeTexturePath : sm.BadgeTextureName,
+                Alpha: !string.IsNullOrWhiteSpace(sm.BadgeAlphaTexturePath) ? sm.BadgeAlphaTexturePath : sm.BadgeAlphaTextureName,
+                Rmao: sm.BadgeRmaoTexturePath,
+                Normal: sm.BadgeNormalTexturePath,
+                TintRgb: sm.BadgeTintRgb,
+                Key: ModelBinParser.BuildBadgeTextureKey(sm)))
             .Where(s => !string.IsNullOrWhiteSpace(s.Key))
             .GroupBy(s => s.Key!, StringComparer.OrdinalIgnoreCase)
             .Select(g => g.First())
@@ -1774,24 +2164,29 @@ public static partial class CarArchiveReader
         if (specs.Count == 0)
             return new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
 
-        var carTexMap = new Dictionary<string, ZipArchiveEntry>(StringComparer.OrdinalIgnoreCase);
+        var carTexMap = new Dictionary<string, List<ZipArchiveEntry>>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in carZip.Entries)
         {
-            if (e.Name.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase))
-                carTexMap[e.Name] = e;
+            if (!e.Name.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase)) continue;
+            if (!carTexMap.TryGetValue(e.Name, out var list))
+            {
+                list = [];
+                carTexMap[e.Name] = list;
+            }
+            list.Add(e);
         }
 
         var libTexZipPath = Path.Combine(Path.GetDirectoryName(carZipPath) ?? string.Empty, "_library", "Textures.zip");
-        var allNames = specs
-            .SelectMany(s => new[] { s.Base, s.Alpha })
+        var allPaths = specs
+            .SelectMany(s => new[] { s.Base, s.Alpha, s.Rmao, s.Normal })
             .Where(n => !string.IsNullOrWhiteSpace(n))
             .Cast<string>()
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
-        var needLibrary = allNames.Any(n => !carTexMap.ContainsKey(n)) && File.Exists(libTexZipPath);
+        var needLibrary = allPaths.Any(p => !carTexMap.ContainsKey(Path.GetFileName(p.Replace('\\', '/')))) && File.Exists(libTexZipPath);
 
         ZipArchive? libZip = null;
-        Dictionary<string, string>? libIndex = null;
+        Dictionary<string, List<string>>? libIndex = null;
         try
         {
             if (needLibrary)
@@ -1800,33 +2195,30 @@ public static partial class CarArchiveReader
                 libZip = ZipFile.OpenRead(libTexZipPath);
             }
 
-            DecodedTexture? DecodeByName(string? texName)
+            var decodedCache = new Dictionary<string, DecodedTexture?>(StringComparer.OrdinalIgnoreCase);
+            DecodedTexture? GetDecoded(string? pathOrName)
             {
-                if (string.IsNullOrWhiteSpace(texName)) return null;
-                ZipArchiveEntry? entry = null;
-                if (!carTexMap.TryGetValue(texName, out entry)
-                    && libZip is not null
-                    && libIndex is not null
-                    && libIndex.TryGetValue(texName, out var fullName))
+                if (string.IsNullOrWhiteSpace(pathOrName)) return null;
+                if (decodedCache.TryGetValue(pathOrName, out var cached)) return cached;
+
+                var entry = ResolveTextureEntry(pathOrName, carTexMap, libIndex, libZip);
+                if (entry is null)
                 {
-                    entry = libZip.GetEntry(fullName);
+                    System.Diagnostics.Debug.WriteLine($"[BadgeTex] Missing swatchbin: {pathOrName} ({Path.GetFileName(carZipPath)})");
+                    decodedCache[pathOrName] = null;
+                    return null;
                 }
 
-                if (entry is null) return null;
                 var rawBytes = ReadEntryBytes(entry);
-                return BurGTexture.TryDecode(rawBytes, out var tex, out _) && tex is not null && tex.Width > 0 && tex.Height > 0
-                    ? tex
-                    : null;
-            }
+                if (!BurGTexture.TryDecode(rawBytes, out var tex, out var err) || tex is null || tex.Width <= 0 || tex.Height <= 0)
+                {
+                    System.Diagnostics.Debug.WriteLine($"[BadgeTex] Decode failed: {entry.FullName} -> {err}");
+                    decodedCache[pathOrName] = null;
+                    return null;
+                }
 
-            var decodedCache = new Dictionary<string, DecodedTexture?>(StringComparer.OrdinalIgnoreCase);
-            DecodedTexture? GetDecoded(string? texName)
-            {
-                if (string.IsNullOrWhiteSpace(texName)) return null;
-                if (decodedCache.TryGetValue(texName, out var cached)) return cached;
-                var d = DecodeByName(texName);
-                decodedCache[texName] = d;
-                return d;
+                decodedCache[pathOrName] = tex;
+                return tex;
             }
 
             var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
@@ -1836,51 +2228,13 @@ public static partial class CarArchiveReader
                 {
                     var baseTex = GetDecoded(spec.Base);
                     var alphaTex = GetDecoded(spec.Alpha);
-                    if (baseTex is null && alphaTex is null) continue;
-
-                    int outW, outH;
-                    byte[] outBgra;
-
-                    if (alphaTex is not null)
+                    var rmaoTex = GetDecoded(spec.Rmao);
+                    var normalTex = GetDecoded(spec.Normal);
+                    var outBgra = CompositeBadgeBgra(baseTex, alphaTex, rmaoTex, normalTex, spec.TintRgb, out var outW, out var outH);
+                    if (outBgra is null || outW <= 0 || outH <= 0)
                     {
-                        outW = Math.Max(baseTex?.Width ?? 0, alphaTex.Width);
-                        outH = Math.Max(baseTex?.Height ?? 0, alphaTex.Height);
-                        outBgra = new byte[outW * outH * 4];
-                        for (var y = 0; y < outH; y++)
-                        {
-                            var ay = Math.Min(alphaTex.Height - 1, (int)((long)y * alphaTex.Height / outH));
-                            var by = baseTex is not null ? Math.Min(baseTex.Height - 1, (int)((long)y * baseTex.Height / outH)) : 0;
-                            for (var x = 0; x < outW; x++)
-                            {
-                                var ax = Math.Min(alphaTex.Width - 1, (int)((long)x * alphaTex.Width / outW));
-                                // BC4 *_alpha_*.swatchbin 轮廓遮罩解码在 R 通道（BGRA 偏移 +2），A 恒为 255
-                                var maskA = alphaTex.Bgra[(ay * alphaTex.Width + ax) * 4 + 2];
-                                var dstIdx = (y * outW + x) * 4;
-                                if (baseTex is not null)
-                                {
-                                    var bx = Math.Min(baseTex.Width - 1, (int)((long)x * baseTex.Width / outW));
-                                    var srcIdx = (by * baseTex.Width + bx) * 4;
-                                    outBgra[dstIdx + 0] = baseTex.Bgra[srcIdx + 0];
-                                    outBgra[dstIdx + 1] = baseTex.Bgra[srcIdx + 1];
-                                    outBgra[dstIdx + 2] = baseTex.Bgra[srcIdx + 2];
-                                    outBgra[dstIdx + 3] = (byte)((baseTex.Bgra[srcIdx + 3] * maskA + 127) / 255);
-                                }
-                                else
-                                {
-                                    // 纯遮罩回退为拉丝镀铬银色 (B=232, G=228, R=224)
-                                    outBgra[dstIdx + 0] = 232;
-                                    outBgra[dstIdx + 1] = 228;
-                                    outBgra[dstIdx + 2] = 224;
-                                    outBgra[dstIdx + 3] = maskA;
-                                }
-                            }
-                        }
-                    }
-                    else
-                    {
-                        outW = baseTex!.Width;
-                        outH = baseTex.Height;
-                        outBgra = baseTex.Bgra;
+                        System.Diagnostics.Debug.WriteLine($"[BadgeTex] Empty composite for key: {spec.Key}");
+                        continue;
                     }
 
                     using var bmp = new SKBitmap(new SKImageInfo(outW, outH, SKColorType.Bgra8888, SKAlphaType.Unpremul));
@@ -1890,9 +2244,9 @@ public static partial class CarArchiveReader
                     if (pngData is not null)
                         result[spec.Key!] = pngData.ToArray();
                 }
-                catch (Exception)
+                catch (Exception ex)
                 {
-                    // 单张徽标贴图损坏不影响整车加载
+                    System.Diagnostics.Debug.WriteLine($"[BadgeTex] Error compositing {spec.Key}: {ex.Message}");
                 }
             }
 
@@ -1904,7 +2258,371 @@ public static partial class CarArchiveReader
         }
     }
 
-    private static Dictionary<string, string> GetOrBuildLibraryTextureIndex(string libTexZipPath)
+    internal static byte[]? CompositeBadgeBgra(
+        DecodedTexture? baseTex,
+        DecodedTexture? alphaTex,
+        DecodedTexture? rmaoTex,
+        DecodedTexture? normalTex,
+        uint? tintRgb,
+        out int outW,
+        out int outH)
+    {
+        outW = Math.Max(Math.Max(baseTex?.Width ?? 0, alphaTex?.Width ?? 0), Math.Max(rmaoTex?.Width ?? 0, normalTex?.Width ?? 0));
+        outH = Math.Max(Math.Max(baseTex?.Height ?? 0, alphaTex?.Height ?? 0), Math.Max(rmaoTex?.Height ?? 0, normalTex?.Height ?? 0));
+        if (outW <= 0 || outH <= 0) return null;
+
+        var alphaChannelOffset = alphaTex is not null ? DetectAlphaMaskChannelOffset(alphaTex) : 2;
+
+        // 1. 检测 baseTex 是否为单色/纯白底图
+        var isFlatBase = baseTex is null;
+        if (baseTex is not null)
+        {
+            var n = baseTex.Width * baseTex.Height;
+            var step = Math.Max(1, n / 4096);
+            byte minR = 255, maxR = 0, minG = 255, maxG = 0, minB = 255, maxB = 0;
+            var sampled = 0;
+            for (var i = 0; i < n; i += step)
+            {
+                var idx = i * 4;
+                if (baseTex.Bgra[idx + 3] <= 16) continue;
+                var b = baseTex.Bgra[idx + 0];
+                var g = baseTex.Bgra[idx + 1];
+                var r = baseTex.Bgra[idx + 2];
+                if (r < minR) minR = r; if (r > maxR) maxR = r;
+                if (g < minG) minG = g; if (g > maxG) maxG = g;
+                if (b < minB) minB = b; if (b > maxB) maxB = b;
+                sampled++;
+            }
+            isFlatBase = sampled == 0 || (maxR - minR < 24 && maxG - minG < 24 && maxB - minB < 24);
+        }
+
+        // 2. 分支 1：完整彩色贴图（如 abarth_003 / hon_badge_001 / BMW / Ferrari 彩标）
+        if (baseTex is not null && !isFlatBase)
+        {
+            if (alphaTex is null)
+            {
+                outW = baseTex.Width;
+                outH = baseTex.Height;
+                return baseTex.Bgra;
+            }
+
+            var colorOutW = Math.Max(baseTex.Width, alphaTex.Width);
+            var colorOutH = Math.Max(baseTex.Height, alphaTex.Height);
+            outW = colorOutW;
+            outH = colorOutH;
+            var colorOut = new byte[colorOutW * colorOutH * 4];
+            for (var y = 0; y < colorOutH; y++)
+            {
+                var by = Math.Min(baseTex.Height - 1, (int)((long)y * baseTex.Height / colorOutH));
+                var ay = Math.Min(alphaTex.Height - 1, (int)((long)y * alphaTex.Height / colorOutH));
+                for (var x = 0; x < colorOutW; x++)
+                {
+                    var bx = Math.Min(baseTex.Width - 1, (int)((long)x * baseTex.Width / colorOutW));
+                    var ax = Math.Min(alphaTex.Width - 1, (int)((long)x * alphaTex.Width / colorOutW));
+                    var sIdx = (by * baseTex.Width + bx) * 4;
+                    var aIdx = (ay * alphaTex.Width + ax) * 4;
+                    var dIdx = (y * colorOutW + x) * 4;
+                    var maskA = alphaTex.Bgra[aIdx + alphaChannelOffset];
+                    colorOut[dIdx + 0] = baseTex.Bgra[sIdx + 0];
+                    colorOut[dIdx + 1] = baseTex.Bgra[sIdx + 1];
+                    colorOut[dIdx + 2] = baseTex.Bgra[sIdx + 2];
+                    colorOut[dIdx + 3] = (byte)((baseTex.Bgra[sIdx + 3] * maskA + 127) / 255);
+                }
+            }
+            return colorOut;
+        }
+
+        // 3. 检测 rmaoTex 对比度（R=Roughness, G=Metalness）
+        byte rmaoMinR = 255, rmaoMaxR = 0, rmaoMinG = 255, rmaoMaxG = 0;
+        var hasRmaoMetalContrast = false;
+        var hasRmaoRoughContrast = false;
+        if (rmaoTex is not null)
+        {
+            var n = rmaoTex.Width * rmaoTex.Height;
+            var step = Math.Max(1, n / 4096);
+            for (var i = 0; i < n; i += step)
+            {
+                var idx = i * 4;
+                var g = rmaoTex.Bgra[idx + 1];
+                var r = rmaoTex.Bgra[idx + 2];
+                if (g < rmaoMinG) rmaoMinG = g; if (g > rmaoMaxG) rmaoMaxG = g;
+                if (r < rmaoMinR) rmaoMinR = r; if (r > rmaoMaxR) rmaoMaxR = r;
+            }
+            hasRmaoMetalContrast = (rmaoMaxG - rmaoMinG) > 30;
+            hasRmaoRoughContrast = (rmaoMaxR - rmaoMinR) > 30;
+        }
+
+        var tR = tintRgb.HasValue ? (byte)((tintRgb.Value >> 16) & 0xFF) : (byte)0;
+        var tG = tintRgb.HasValue ? (byte)((tintRgb.Value >> 8) & 0xFF) : (byte)0;
+        var tB = tintRgb.HasValue ? (byte)(tintRgb.Value & 0xFF) : (byte)0;
+
+        // 4. 分支 2：纯白/单色底图 + RMAO 图案（覆盖 FIA_695Abarth_16 / HON_CivicTypeR_23 及全部 E 类车型）
+        if (isFlatBase && rmaoTex is not null && (hasRmaoMetalContrast || hasRmaoRoughContrast))
+        {
+            var outBgra = new byte[outW * outH * 4];
+            var roughSpan = MathF.Max(1f, rmaoMaxR - rmaoMinR);
+
+            // 预估金属前景色与底板对比度（用于银上印银保底对比度）
+            float sampleMetalR = 236f, sampleMetalG = 238f, sampleMetalB = 242f;
+            if (baseTex is not null)
+            {
+                var midIdx = ((baseTex.Height / 2) * baseTex.Width + (baseTex.Width / 2)) * 4;
+                sampleMetalB = baseTex.Bgra[midIdx + 0];
+                sampleMetalG = baseTex.Bgra[midIdx + 1];
+                sampleMetalR = baseTex.Bgra[midIdx + 2];
+            }
+
+            float sampleDielR, sampleDielG, sampleDielB;
+            if (tintRgb.HasValue)
+            {
+                sampleDielR = baseTex is not null ? sampleMetalR * tR / 255f : tR;
+                sampleDielG = baseTex is not null ? sampleMetalG * tG / 255f : tG;
+                sampleDielB = baseTex is not null ? sampleMetalB * tB / 255f : tB;
+            }
+            else
+            {
+                sampleDielR = sampleMetalR * 0.24f;
+                sampleDielG = sampleMetalG * 0.24f;
+                sampleDielB = sampleMetalB * 0.24f;
+            }
+
+            var metalLuma = 0.2126f * sampleMetalR + 0.7152f * sampleMetalG + 0.0722f * sampleMetalB;
+            var dielLuma = 0.2126f * sampleDielR + 0.7152f * sampleDielG + 0.0722f * sampleDielB;
+            var dielSat = MathF.Max(sampleDielR, MathF.Max(sampleDielG, sampleDielB)) - MathF.Min(sampleDielR, MathF.Min(sampleDielG, sampleDielB));
+            var darkenSilverDiel = MathF.Abs(dielLuma - metalLuma) < 55f && dielSat < 20f;
+
+            for (var y = 0; y < outH; y++)
+            {
+                var by = baseTex is not null ? Math.Min(baseTex.Height - 1, (int)((long)y * baseTex.Height / outH)) : 0;
+                var ay = alphaTex is not null ? Math.Min(alphaTex.Height - 1, (int)((long)y * alphaTex.Height / outH)) : 0;
+                var ry = Math.Min(rmaoTex.Height - 1, (int)((long)y * rmaoTex.Height / outH));
+                var ny = normalTex is not null ? Math.Min(normalTex.Height - 1, (int)((long)y * normalTex.Height / outH)) : 0;
+                for (var x = 0; x < outW; x++)
+                {
+                    var rx = Math.Min(rmaoTex.Width - 1, (int)((long)x * rmaoTex.Width / outW));
+                    var rIdx = (ry * rmaoTex.Width + rx) * 4;
+                    var metalWeight = hasRmaoMetalContrast
+                        ? rmaoTex.Bgra[rIdx + 1] / 255f
+                        : Math.Clamp((rmaoMaxR - rmaoTex.Bgra[rIdx + 2]) / roughSpan, 0f, 1f);
+
+                    float mR = 236f, mG = 238f, mB = 242f;
+                    byte baseA = 255;
+                    if (baseTex is not null)
+                    {
+                        var bx = Math.Min(baseTex.Width - 1, (int)((long)x * baseTex.Width / outW));
+                        var bIdx = (by * baseTex.Width + bx) * 4;
+                        mB = baseTex.Bgra[bIdx + 0];
+                        mG = baseTex.Bgra[bIdx + 1];
+                        mR = baseTex.Bgra[bIdx + 2];
+                        baseA = baseTex.Bgra[bIdx + 3];
+                    }
+
+                    float dR, dG, dB;
+                    if (tintRgb.HasValue)
+                    {
+                        dR = baseTex is not null ? mR * tR / 255f : tR;
+                        dG = baseTex is not null ? mG * tG / 255f : tG;
+                        dB = baseTex is not null ? mB * tB / 255f : tB;
+                    }
+                    else
+                    {
+                        dR = mR * 0.24f;
+                        dG = mG * 0.24f;
+                        dB = mB * 0.24f;
+                    }
+
+                    if (darkenSilverDiel)
+                    {
+                        dR *= 0.48f;
+                        dG *= 0.48f;
+                        dB *= 0.48f;
+                    }
+
+                    var outR = dR + (mR - dR) * metalWeight;
+                    var outG = dG + (mG - dG) * metalWeight;
+                    var outB = dB + (mB - dB) * metalWeight;
+
+                    if (normalTex is not null)
+                    {
+                        var nx = Math.Min(normalTex.Width - 1, (int)((long)x * normalTex.Width / outW));
+                        var nIdx = (ny * normalTex.Width + nx) * 4;
+                        var nrmX = normalTex.Bgra[nIdx + 2] / 255f - 0.5f;
+                        var nrmY = normalTex.Bgra[nIdx + 1] / 255f - 0.5f;
+                        var shade = Math.Clamp(1f - (nrmX + nrmY) * 0.32f, 0.78f, 1.18f);
+                        outR *= shade;
+                        outG *= shade;
+                        outB *= shade;
+                    }
+
+                    byte outA = baseA;
+                    if (alphaTex is not null)
+                    {
+                        var ax = Math.Min(alphaTex.Width - 1, (int)((long)x * alphaTex.Width / outW));
+                        var maskA = alphaTex.Bgra[(ay * alphaTex.Width + ax) * 4 + alphaChannelOffset];
+                        outA = baseTex is not null ? (byte)((baseA * maskA + 127) / 255) : maskA;
+                    }
+
+                    var dIdx = (y * outW + x) * 4;
+                    outBgra[dIdx + 0] = (byte)Math.Clamp((int)MathF.Round(outB), 0, 255);
+                    outBgra[dIdx + 1] = (byte)Math.Clamp((int)MathF.Round(outG), 0, 255);
+                    outBgra[dIdx + 2] = (byte)Math.Clamp((int)MathF.Round(outR), 0, 255);
+                    outBgra[dIdx + 3] = outA;
+                }
+            }
+            return outBgra;
+        }
+
+        // 5. 分支 3：纯法线浮雕盖（无 baseTex 与 alphaTex，如 DOD_RamSRT10_06 / DAT_46_1600WTA_71）
+        if (baseTex is null && alphaTex is null && normalTex is not null)
+        {
+            outW = normalTex.Width;
+            outH = normalTex.Height;
+            var useTint = tintRgb.HasValue && Math.Max(tR, Math.Max(tG, tB)) > 40;
+            float baseR = useTint ? tR : 192f;
+            float baseG = useTint ? tG : 196f;
+            float baseB = useTint ? tB : 204f;
+            var outBgra = new byte[outW * outH * 4];
+            for (var i = 0; i < outW * outH; i++)
+            {
+                var idx = i * 4;
+                var nrmX = normalTex.Bgra[idx + 2] / 255f - 0.5f;
+                var nrmY = normalTex.Bgra[idx + 1] / 255f - 0.5f;
+                var shade = Math.Clamp(1f - (nrmX + nrmY) * 0.75f, 0.45f, 1.35f);
+                outBgra[idx + 0] = (byte)Math.Clamp((int)MathF.Round(baseB * shade), 0, 255);
+                outBgra[idx + 1] = (byte)Math.Clamp((int)MathF.Round(baseG * shade), 0, 255);
+                outBgra[idx + 2] = (byte)Math.Clamp((int)MathF.Round(baseR * shade), 0, 255);
+                outBgra[idx + 3] = 255;
+            }
+            return outBgra;
+        }
+
+        // 6. 分支 4：纯遮罩镂空徽标（如 oz_racing_001_opac / symbols_embossed_alpha）
+        if (baseTex is null && alphaTex is not null)
+        {
+            outW = alphaTex.Width;
+            outH = alphaTex.Height;
+            var useTint = tintRgb.HasValue && Math.Max(tR, Math.Max(tG, tB)) > 25;
+            var fR = useTint ? tR : (byte)224;
+            var fG = useTint ? tG : (byte)228;
+            var fB = useTint ? tB : (byte)232;
+            var outBgra = new byte[outW * outH * 4];
+            for (var i = 0; i < outW * outH; i++)
+            {
+                var idx = i * 4;
+                outBgra[idx + 0] = fB;
+                outBgra[idx + 1] = fG;
+                outBgra[idx + 2] = fR;
+                outBgra[idx + 3] = alphaTex.Bgra[idx + alphaChannelOffset];
+            }
+            return outBgra;
+        }
+
+        // 7. 分支 5：单色 baseTex（无 rmao/nrml），可选 tint 与 alphaTex
+        if (baseTex is not null)
+        {
+            outW = alphaTex is not null ? Math.Max(baseTex.Width, alphaTex.Width) : baseTex.Width;
+            outH = alphaTex is not null ? Math.Max(baseTex.Height, alphaTex.Height) : baseTex.Height;
+            var outBgra = new byte[outW * outH * 4];
+            var applyTint = tintRgb.HasValue;
+            for (var y = 0; y < outH; y++)
+            {
+                var by = Math.Min(baseTex.Height - 1, (int)((long)y * baseTex.Height / outH));
+                var ay = alphaTex is not null ? Math.Min(alphaTex.Height - 1, (int)((long)y * alphaTex.Height / outH)) : 0;
+                for (var x = 0; x < outW; x++)
+                {
+                    var bx = Math.Min(baseTex.Width - 1, (int)((long)x * baseTex.Width / outW));
+                    var sIdx = (by * baseTex.Width + bx) * 4;
+                    var dIdx = (y * outW + x) * 4;
+                    var b = baseTex.Bgra[sIdx + 0];
+                    var g = baseTex.Bgra[sIdx + 1];
+                    var r = baseTex.Bgra[sIdx + 2];
+                    var a = baseTex.Bgra[sIdx + 3];
+                    if (applyTint)
+                    {
+                        b = (byte)((b * tB + 127) / 255);
+                        g = (byte)((g * tG + 127) / 255);
+                        r = (byte)((r * tR + 127) / 255);
+                    }
+                    if (alphaTex is not null)
+                    {
+                        var ax = Math.Min(alphaTex.Width - 1, (int)((long)x * alphaTex.Width / outW));
+                        var maskA = alphaTex.Bgra[(ay * alphaTex.Width + ax) * 4 + alphaChannelOffset];
+                        a = (byte)((a * maskA + 127) / 255);
+                    }
+                    outBgra[dIdx + 0] = b;
+                    outBgra[dIdx + 1] = g;
+                    outBgra[dIdx + 2] = r;
+                    outBgra[dIdx + 3] = a;
+                }
+            }
+            return outBgra;
+        }
+
+        return null;
+    }
+
+    private static int DetectAlphaMaskChannelOffset(DecodedTexture alphaTex)
+    {
+        var n = alphaTex.Width * alphaTex.Height;
+        var step = Math.Max(1, n / 4096);
+        byte minR = 255, maxR = 0, minA = 255;
+        for (var i = 0; i < n; i += step)
+        {
+            var idx = i * 4;
+            var r = alphaTex.Bgra[idx + 2];
+            var a = alphaTex.Bgra[idx + 3];
+            if (r < minR) minR = r;
+            if (r > maxR) maxR = r;
+            if (a < minA) minA = a;
+        }
+
+        // 若 A 通道有真实透明变化而 R 通道几乎常量，说明遮罩在 A 通道（+3）；否则沿用 BC4 的 R 通道（+2）。
+        return minA < 250 && (maxR - minR) <= 5 ? 3 : 2;
+    }
+
+    private static ZipArchiveEntry? ResolveTextureEntry(
+        string pathOrName,
+        Dictionary<string, List<ZipArchiveEntry>> carTexMap,
+        Dictionary<string, List<string>>? libIndex,
+        ZipArchive? libZip)
+    {
+        var normReq = pathOrName.Replace('\\', '/').TrimStart('/');
+        var fileName = Path.GetFileName(normReq);
+        if (string.IsNullOrWhiteSpace(fileName)) return null;
+
+        if (carTexMap.TryGetValue(fileName, out var carCandidates) && carCandidates.Count > 0)
+        {
+            if (carCandidates.Count == 1) return carCandidates[0];
+            return carCandidates.OrderByDescending(e => LongestCommonSuffixLength(e.FullName.Replace('\\', '/'), normReq)).First();
+        }
+
+        if (libZip is not null && libIndex is not null && libIndex.TryGetValue(fileName, out var libCandidates) && libCandidates.Count > 0)
+        {
+            var bestFullName = libCandidates.Count == 1
+                ? libCandidates[0]
+                : libCandidates.OrderByDescending(p => LongestCommonSuffixLength(p.Replace('\\', '/'), normReq)).First();
+            return libZip.GetEntry(bestFullName);
+        }
+
+        return null;
+    }
+
+    private static int LongestCommonSuffixLength(string a, string b)
+    {
+        var ia = a.Length - 1;
+        var ib = b.Length - 1;
+        var matched = 0;
+        while (ia >= 0 && ib >= 0)
+        {
+            if (char.ToLowerInvariant(a[ia]) != char.ToLowerInvariant(b[ib])) break;
+            matched++;
+            ia--;
+            ib--;
+        }
+        return matched;
+    }
+
+    private static Dictionary<string, List<string>> GetOrBuildLibraryTextureIndex(string libTexZipPath)
     {
         var full = Path.GetFullPath(libTexZipPath);
         lock (LibraryTexGate)
@@ -1915,12 +2633,17 @@ public static partial class CarArchiveReader
                 return _cachedLibraryTexEntryMap;
             }
 
-            var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
             using var zip = ZipFile.OpenRead(full);
             foreach (var e in zip.Entries)
             {
-                if (e.Name.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase))
-                    map[e.Name] = e.FullName;
+                if (!e.Name.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase)) continue;
+                if (!map.TryGetValue(e.Name, out var list))
+                {
+                    list = [];
+                    map[e.Name] = list;
+                }
+                list.Add(e.FullName);
             }
 
             _cachedLibraryTexZipPath = full;

@@ -27,7 +27,7 @@ const renderer = new THREE.WebGLRenderer({
   preserveDrawingBuffer: false,
   powerPreference: 'high-performance',
 });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -52,7 +52,7 @@ controls.maxDistance = 14;
 controls.maxPolarAngle = Math.PI * 0.495;
 controls.target.set(0, 0.58, 0);
 
-// ---- 程序化 PMREM 展厅柔光箱环境（明亮渐变穹顶 + 环绕柔光板，消除死黑阴影过渡） ----
+// ---- 程序化 PMREM 展厅柔光箱环境（暗底展厅 + 锐利 HDR 高光灯带，塑造轮辐与车身金属反差） ----
 function buildStudioEnvironment() {
   const pmrem = new THREE.PMREMGenerator(renderer);
   const envScene = new THREE.Scene();
@@ -62,10 +62,11 @@ function buildStudioEnvironment() {
   domeCanvas.height = 256;
   const ctx = domeCanvas.getContext('2d');
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#bcc4d2');
-  grad.addColorStop(0.35, '#96a0b0');
-  grad.addColorStop(0.55, '#727c8c');
-  grad.addColorStop(1.0, '#424a56');
+  grad.addColorStop(0.0, '#3a4252');
+  grad.addColorStop(0.32, '#252b36');
+  grad.addColorStop(0.50, '#12161e');
+  grad.addColorStop(0.75, '#141922');
+  grad.addColorStop(1.0, '#10141c');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 4, 256);
   const domeTex = new THREE.CanvasTexture(domeCanvas);
@@ -88,14 +89,14 @@ function buildStudioEnvironment() {
     envScene.add(m);
   };
 
-  // 顶部主柔光箱 + 左右环绕灯条 + 前后补光
-  addPanel(12, 6, 0xffffff, 1.25, [0, 7, 0]);
-  addPanel(16, 3.2, 0xf2f6ff, 1.05, [7.5, 3.6, 0]);
-  addPanel(16, 3.2, 0xfff8f0, 1.0, [-7.5, 3.6, 0]);
-  addPanel(10, 3.0, 0xffffff, 0.95, [0, 3.0, 8.5]);
-  addPanel(10, 3.0, 0xe8f0ff, 0.9, [0, 3.2, -8.5]);
+  // 顶部主长条柔光箱 + 左右细长高光带 + 前后柔和补光
+  addPanel(10, 2.8, 0xffffff, 2.4, [0, 7, 0]);
+  addPanel(14, 1.4, 0xf2f6ff, 2.1, [7.5, 3.6, 0]);
+  addPanel(14, 1.4, 0xfff8f0, 1.95, [-7.5, 3.6, 0]);
+  addPanel(9, 2.2, 0xffffff, 1.1, [0, 3.0, 8.5]);
+  addPanel(9, 2.2, 0xe8f0ff, 1.1, [0, 3.2, -8.5]);
 
-  const rt = pmrem.fromScene(envScene, 0.05);
+  const rt = pmrem.fromScene(envScene, 0.04);
   pmrem.dispose();
   domeTex.dispose();
   envScene.traverse((obj) => {
@@ -119,7 +120,7 @@ const rimLight = new THREE.DirectionalLight(0xfff8f0, 0.38);
 rimLight.position.set(-5, 4, 6);
 scene.add(rimLight);
 
-const hemiLight = new THREE.HemisphereLight(0xf2f6fc, 0x525a68, 0.62);
+const hemiLight = new THREE.HemisphereLight(0xf2f6fc, 0x48505e, 0.42);
 scene.add(hemiLight);
 
 // 地面软接触阴影圆盘
@@ -153,7 +154,10 @@ const texLoader = new THREE.TextureLoader();
 texLoader.setCrossOrigin('anonymous');
 
 let currentCarSlug = '';
+let currentModelUrl = '';
 let currentRoot = null;
+let currentMatCache = null;
+let currentLiveryMeshes = [];
 let currentBodyTex = null;
 let currentGlassTex = null;
 let currentCarSize = new THREE.Vector3(2.0, 1.3, 4.6);
@@ -164,9 +168,78 @@ function setTheme(theme) {
   document.body.classList.toggle('theme-light', isLight);
   document.body.classList.toggle('theme-dark', !isLight);
   hemiLight.groundColor.setHex(isLight ? 0x9aa4b4 : 0x48505e);
+  hemiLight.intensity = isLight ? 0.48 : 0.42;
   renderer.toneMappingExposure = isLight ? 0.88 : 0.92;
   requestRender();
 }
+
+// ---- 全局复用的程序化贴图（刹车盘径向拉丝，切车不重建、不被 disposeObject 误释放） ----
+function createRotorTextures() {
+  const size = 256;
+  const cx = size * 0.5;
+  const cy = size * 0.5;
+
+  const roughCanvas = document.createElement('canvas');
+  roughCanvas.width = size;
+  roughCanvas.height = size;
+  const rCtx = roughCanvas.getContext('2d');
+
+  const bumpCanvas = document.createElement('canvas');
+  bumpCanvas.width = size;
+  bumpCanvas.height = size;
+  const bCtx = bumpCanvas.getContext('2d');
+
+  // 底色：内圈制动帽略暗更粗糙，外圈摩擦环带细密径向拉丝
+  rCtx.fillStyle = '#a0a0a0';
+  rCtx.fillRect(0, 0, size, size);
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, size, size);
+
+  let seed = 1337;
+  const nextRand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+
+  for (let r = 12; r < size * 0.5; r += 1.0) {
+    const t = r / (size * 0.5);
+    const isHat = t < 0.44;
+    const baseRough = isHat ? 176 : 92;
+    const jitter = (nextRand() - 0.5) * (isHat ? 18 : 44);
+    const rv = Math.max(40, Math.min(235, Math.round(baseRough + jitter)));
+    const bv = Math.max(40, Math.min(220, Math.round(128 + (nextRand() - 0.5) * (isHat ? 20 : 88))));
+
+    rCtx.beginPath();
+    rCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    rCtx.strokeStyle = `rgb(${rv},${rv},${rv})`;
+    rCtx.lineWidth = 1.2;
+    rCtx.stroke();
+
+    bCtx.beginPath();
+    bCtx.arc(cx, cy, r, 0, Math.PI * 2);
+    bCtx.strokeStyle = `rgb(${bv},${bv},${bv})`;
+    bCtx.lineWidth = 1.1;
+    bCtx.stroke();
+  }
+
+  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
+  roughnessMap.wrapS = THREE.RepeatWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+
+  return { roughnessMap, bumpMap };
+}
+
+const sharedRotorTextures = createRotorTextures();
+const GLOBAL_SHARED_TEXTURES = new Set([
+  sharedRotorTextures.roughnessMap,
+  sharedRotorTextures.bumpMap,
+]);
 
 const MATERIAL_TEXTURE_SLOTS = [
   'map',
@@ -185,7 +258,7 @@ function disposeMaterial(mat, keepTextures, disposedMats, disposedMaps) {
 
   for (const slot of MATERIAL_TEXTURE_SLOTS) {
     const tex = mat[slot];
-    if (tex && !keepTextures.has(tex) && !disposedMaps.has(tex)) {
+    if (tex && !keepTextures.has(tex) && !GLOBAL_SHARED_TEXTURES.has(tex) && !disposedMaps.has(tex)) {
       disposedMaps.add(tex);
       tex.dispose();
     }
@@ -342,10 +415,93 @@ function buildRoleMaterial(role, baseColorHex, secondaryColorHex, finishCode, bo
     return new THREE.MeshStandardMaterial({ color: 0xe6e8ee, metalness: 0.98, roughness: 0.08 });
   }
   if (role === 'Rim') {
-    return new THREE.MeshStandardMaterial({ color: 0x848c9a, metalness: 0.86, roughness: 0.24, envMapIntensity: 0.95 });
+    const mat = new THREE.MeshPhysicalMaterial({
+      color: 0xbac2ce,
+      metalness: 0.88,
+      roughness: 0.20,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.25,
+    });
+    // 轻量程序化轮辐背面与内桶暗化（无需贴图/SSAO，按车外法线朝向平滑压暗内腔纵深）
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFh6RimWorldNormal;\nvarying vec3 vFh6RimWorldPos;')
+        .replace(
+          '#include <worldpos_vertex>',
+          `#include <worldpos_vertex>
+           vFh6RimWorldNormal = normalize(mat3(modelMatrix) * objectNormal);
+           vFh6RimWorldPos = (modelMatrix * vec4(transformed, 1.0)).xyz;`
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vFh6RimWorldNormal;\nvarying vec3 vFh6RimWorldPos;')
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           float fh6SideSign = vFh6RimWorldPos.x >= 0.0 ? 1.0 : -1.0;
+           float fh6Outward = dot(normalize(vFh6RimWorldNormal), vec3(fh6SideSign, 0.0, 0.0));
+           float fh6RimAo = mix(0.42, 1.0, smoothstep(-0.2, 0.85, fh6Outward));
+           diffuseColor.rgb *= fh6RimAo;`
+        )
+        .replace(
+          '#include <lights_fragment_maps>',
+          `#include <lights_fragment_maps>
+           iblIrradiance *= fh6RimAo;
+           radiance *= mix(0.50, 1.0, smoothstep(-0.2, 0.85, fh6Outward));`
+        );
+    };
+    mat.customProgramCacheKey = () => 'fh6-rim-ao-v1';
+    return mat;
+  }
+  if (role === 'RimLip') {
+    return new THREE.MeshPhysicalMaterial({
+      color: 0xdce2ec,
+      metalness: 0.96,
+      roughness: 0.10,
+      clearcoat: 0.80,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: 1.35,
+    });
+  }
+  if (role === 'RimInner') {
+    return new THREE.MeshStandardMaterial({
+      color: 0x363c46,
+      metalness: 0.72,
+      roughness: 0.44,
+      envMapIntensity: 0.65,
+    });
+  }
+  if (role === 'BrakeRotor') {
+    return new THREE.MeshStandardMaterial({
+      color: 0x9aa2ac,
+      metalness: 0.90,
+      roughness: 0.36,
+      roughnessMap: sharedRotorTextures.roughnessMap,
+      bumpMap: sharedRotorTextures.bumpMap,
+      bumpScale: 0.003,
+      envMapIntensity: 1.1,
+    });
+  }
+  if (role === 'BrakeCaliper') {
+    return new THREE.MeshPhysicalMaterial({
+      color: 0x3b414c,
+      metalness: 0.45,
+      roughness: 0.28,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.14,
+      envMapIntensity: 1.0,
+    });
   }
   if (role === 'Tire') {
-    return new THREE.MeshStandardMaterial({ color: 0x16181c, metalness: 0.02, roughness: 0.88 });
+    return new THREE.MeshPhysicalMaterial({
+      color: 0x1c1f24,
+      metalness: 0.02,
+      roughness: 0.76,
+      sheen: 0.25,
+      sheenRoughness: 0.85,
+      sheenColor: new THREE.Color(0x3a4250),
+      envMapIntensity: 0.65,
+    });
   }
   if (role === 'Light') {
     return new THREE.MeshStandardMaterial({ color: 0xdce6f5, metalness: 0.2, roughness: 0.14 });
@@ -359,15 +515,77 @@ function buildRoleMaterial(role, baseColorHex, secondaryColorHex, finishCode, bo
   return new THREE.MeshStandardMaterial({ color: 0x2a303c, metalness: 0.35, roughness: 0.52 });
 }
 
+const LIVERY_ROLES = new Set(['BodyPaint', 'BodyLivery', 'Glass']);
+
 async function loadScene(payload) {
   const token = ++loadToken;
-  showOverlay('正在加载 3D 车模与贴纸…');
+  const targetModelUrl = payload.modelUrl || '';
+  const isSameModel = Boolean(
+    targetModelUrl &&
+    targetModelUrl === currentModelUrl &&
+    currentRoot &&
+    currentMatCache
+  );
+
   currentCarSlug = payload.carSlug || '';
+
+  // P1 热更新分支：同车型/同套件切换涂装或 P4 二阶段贴图到位时，跳过 GLB 重载与相机重置，仅热替换贴图与车漆材质。
+  if (isSameModel) {
+    const [bodyTex, glassTex] = await Promise.all([
+      loadTextureSafe(payload.bodyTextureUrl),
+      loadTextureSafe(payload.glassTextureUrl),
+    ]);
+
+    if (token !== loadToken) {
+      bodyTex?.dispose();
+      glassTex?.dispose();
+      return;
+    }
+
+    currentBodyTex?.dispose();
+    currentGlassTex?.dispose();
+    currentBodyTex = bodyTex;
+    currentGlassTex = glassTex;
+
+    const keepTextures = new Set();
+    if (currentBodyTex) keepTextures.add(currentBodyTex);
+    if (currentGlassTex) keepTextures.add(currentGlassTex);
+    const disposedMats = new Set();
+    const disposedMaps = new Set();
+
+    const updatedRoles = new Set();
+    for (const entry of currentLiveryMeshes) {
+      if (!updatedRoles.has(entry.role)) {
+        updatedRoles.add(entry.role);
+        const oldMat = currentMatCache.get(entry.role);
+        if (oldMat) disposeMaterial(oldMat, keepTextures, disposedMats, disposedMaps);
+        currentMatCache.set(
+          entry.role,
+          buildRoleMaterial(entry.role, payload.baseColor, payload.secondaryColor, payload.finishCode, bodyTex, glassTex)
+        );
+      }
+      entry.mesh.material = currentMatCache.get(entry.role);
+    }
+
+    hideOverlay();
+    requestRender();
+    postToHost({
+      type: 'loaded',
+      carSlug: currentCarSlug,
+      expectedBodyTex: Boolean(payload.bodyTextureUrl),
+      hasBodyTex: Boolean(bodyTex),
+      hasGlassTex: Boolean(glassTex),
+      hotSwap: true,
+    });
+    return;
+  }
+
+  showOverlay('正在加载 3D 车模与贴纸…');
 
   const [bodyTex, glassTex, gltf] = await Promise.all([
     loadTextureSafe(payload.bodyTextureUrl),
     loadTextureSafe(payload.glassTextureUrl),
-    gltfLoader.loadAsync(payload.modelUrl),
+    gltfLoader.loadAsync(targetModelUrl),
   ]);
 
   if (token !== loadToken) {
@@ -389,6 +607,7 @@ async function loadScene(payload) {
 
   const root = gltf.scene;
   const matCache = new Map();
+  const liveryMeshes = [];
   const replacedOrigMats = new Set();
   const reusedMaps = new Set();
   let meshCount = 0;
@@ -424,11 +643,11 @@ async function loadScene(payload) {
             clearcoatRoughness: 0.08,
             envMapIntensity: 0.95,
             transparent: true,
-            alphaTest: 0.08,
+            alphaTest: 0.05,
             depthWrite: true,
             polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
+            polygonOffsetFactor: -2,
+            polygonOffsetUnits: -2,
             side: THREE.DoubleSide,
           })
         );
@@ -452,6 +671,9 @@ async function loadScene(payload) {
       matCache.set(role, buildRoleMaterial(role, payload.baseColor, payload.secondaryColor, payload.finishCode, bodyTex, glassTex));
     }
     obj.material = matCache.get(role);
+    if (LIVERY_ROLES.has(role)) {
+      liveryMeshes.push({ mesh: obj, role });
+    }
   });
 
   // 释放 GLTFLoader 创建但已被自定义材质替换的原始材质及未复用纹理，避免 GPU 显存泄漏。
@@ -472,6 +694,9 @@ async function loadScene(payload) {
 
   scene.add(root);
   currentRoot = root;
+  currentModelUrl = targetModelUrl;
+  currentMatCache = matCache;
+  currentLiveryMeshes = liveryMeshes;
 
   if (payload.camera) {
     camera.position.set(payload.camera.px, payload.camera.py, payload.camera.pz);
@@ -486,6 +711,7 @@ async function loadScene(payload) {
   postToHost({
     type: 'loaded',
     carSlug: currentCarSlug,
+    expectedBodyTex: Boolean(payload.bodyTextureUrl),
     hasBodyTex: Boolean(bodyTex),
     hasGlassTex: Boolean(glassTex),
     meshCount,

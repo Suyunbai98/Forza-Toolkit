@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using FH6Manager.Core.Thumbnails;
@@ -56,8 +57,8 @@ public sealed class VinylMeshLibrary : IDisposable
     private readonly Dictionary<string, ZipArchiveEntry> _entryByName = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<int, ZipArchiveEntry> _decalTexById = new();
     private readonly Dictionary<int, ZipArchiveEntry> _decalModelById = new();
-    private readonly Dictionary<ushort, VinylShapePath?> _cache = new();
-    private readonly Dictionary<int, VinylDecalSprite?> _decalCache = new();
+    private readonly ConcurrentDictionary<ushort, VinylShapePath?> _cache = new();
+    private readonly ConcurrentDictionary<int, VinylDecalSprite?> _decalCache = new();
     private readonly object _gate = new();
 
     public int EntryCount => _entryByName.Count;
@@ -121,9 +122,13 @@ public sealed class VinylMeshLibrary : IDisposable
 
     public VinylShapePath? TryGet(ushort shapeId)
     {
-        if (IsRasterDecal(shapeId)) return null;
+        if (IsRasterDecal(shapeId) || _disposed) return null;
+        if (_cache.TryGetValue(shapeId, out var fast))
+            return fast;
+
         lock (_gate)
         {
+            if (_disposed) return null;
             if (_cache.TryGetValue(shapeId, out var cached))
                 return cached;
 
@@ -139,9 +144,14 @@ public sealed class VinylMeshLibrary : IDisposable
 
     public VinylDecalSprite? TryGetDecal(ushort shapeId)
     {
+        if (_disposed) return null;
         var rawId = shapeId & 0x7FFF;
+        if (_decalCache.TryGetValue(rawId, out var fast))
+            return fast;
+
         lock (_gate)
         {
+            if (_disposed) return null;
             if (_decalCache.TryGetValue(rawId, out var cached))
                 return cached;
 
@@ -479,7 +489,7 @@ public sealed class VinylMeshLibrary : IDisposable
         return int.TryParse(digits, out var id) ? id : null;
     }
 
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public void Dispose()
     {

@@ -79,30 +79,44 @@ public sealed class Livery3DService
             _ = _window.LoadLiveryAsync(card);
     }
 
-    public (string BodyFile, string GlassFile) WriteLiveTextures(int generation, byte[] bodyPng, byte[] glassPng)
+    public (string? BodyFile, string? GlassFile) WriteLiveTextures(int generation, byte[] bodyPng, byte[] glassPng)
     {
-        Directory.CreateDirectory(LiveCacheDir);
-        var bodyFile = $"body_{generation}.png";
-        var glassFile = $"glass_{generation}.png";
+        string? bodyFile = null;
+        string? glassFile = null;
 
-        WriteAtomic(Path.Combine(LiveCacheDir, bodyFile), bodyPng);
-        WriteAtomic(Path.Combine(LiveCacheDir, glassFile), glassPng);
+        if (bodyPng.Length > 0 || glassPng.Length > 0)
+            Directory.CreateDirectory(LiveCacheDir);
+
+        if (bodyPng.Length > 0)
+        {
+            bodyFile = $"body_{generation}.png";
+            WriteAtomic(Path.Combine(LiveCacheDir, bodyFile), bodyPng);
+        }
+
+        if (glassPng.Length > 0)
+        {
+            glassFile = $"glass_{generation}.png";
+            WriteAtomic(Path.Combine(LiveCacheDir, glassFile), glassPng);
+        }
 
         // 仅保留最近 2 代实时烘焙贴图，避免磁盘占用累积
-        try
+        if (Directory.Exists(LiveCacheDir))
         {
-            foreach (var file in Directory.EnumerateFiles(LiveCacheDir, "*.png"))
+            try
             {
-                var stem = Path.GetFileNameWithoutExtension(file);
-                var us = stem.LastIndexOf('_');
-                if (us > 0 && int.TryParse(stem[(us + 1)..], out var gen) && gen < generation - 1)
+                foreach (var file in Directory.EnumerateFiles(LiveCacheDir, "*.png"))
                 {
-                    try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    var stem = Path.GetFileNameWithoutExtension(file);
+                    var us = stem.LastIndexOf('_');
+                    if (us > 0 && int.TryParse(stem[(us + 1)..], out var gen) && gen < generation - 1)
+                    {
+                        try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                    }
                 }
             }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
 
         return (bodyFile, glassFile);
     }

@@ -143,8 +143,8 @@ public static class MeshExporters
                 pbrMetallicRoughness = new
                 {
                     baseColorFactor = DefaultColorForRole(role),
-                    metallicFactor = role is MaterialRole.Chrome or MaterialRole.Rim ? 0.9 : (role is MaterialRole.BodyPaint or MaterialRole.BodyLivery ? 0.45 : 0.1),
-                    roughnessFactor = role is MaterialRole.Chrome ? 0.1 : (role is MaterialRole.Glass ? 0.08 : (role is MaterialRole.Tire ? 0.85 : (role is MaterialRole.Interior ? 0.78 : 0.35))),
+                    metallicFactor = DefaultMetallicForRole(role),
+                    roughnessFactor = DefaultRoughnessForRole(role),
                 },
                 extras = new { role = role.ToString() },
             });
@@ -188,91 +188,127 @@ public static class MeshExporters
             return accIdx;
         }
 
+        // 按最终材质 matIdx 分组合并静态子网格，将 WebGL Draw Call 从 200-400 降至 ~10-15，并移除冗余 TEXCOORD_1。
+        var groupsByMat = new Dictionary<int, (string GroupName, List<ParsedSubMesh> Meshes)>();
+        var matOrder = new List<int>();
+
         foreach (var part in scene.Parts)
         {
             foreach (var mesh in part.SubMeshes)
             {
                 if (mesh.Vertices.Length == 0 || mesh.Indices.Length < 3) continue;
 
-                var vCount = mesh.Vertices.Length;
-                var positions = new float[vCount * 3];
-                var normals = new float[vCount * 3];
-                var uv0 = new float[vCount * 2];
-                var uv1 = new float[vCount * 2];
+                var matIdx = EnsureMaterial(
+                    mesh.MaterialRole,
+                    mesh.MaterialName,
+                    ModelBinParser.BuildBadgeTextureKey(mesh));
 
-                float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
-                float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+                if (!groupsByMat.TryGetValue(matIdx, out var group))
+                {
+                    group = ($"{mesh.MaterialRole}_{matIdx}", new List<ParsedSubMesh>());
+                    groupsByMat[matIdx] = group;
+                    matOrder.Add(matIdx);
+                }
+
+                group.Meshes.Add(mesh);
+            }
+        }
+
+        foreach (var matIdx in matOrder)
+        {
+            var (groupName, groupMeshes) = groupsByMat[matIdx];
+            var totalVerts = 0;
+            var totalIndices = 0;
+            foreach (var mesh in groupMeshes)
+            {
+                totalVerts += mesh.Vertices.Length;
+                totalIndices += mesh.Indices.Length;
+            }
+            if (totalVerts == 0 || totalIndices < 3) continue;
+
+            var positions = new float[totalVerts * 3];
+            var normals = new float[totalVerts * 3];
+            var uv0 = new float[totalVerts * 2];
+            var indices = new uint[totalIndices];
+
+            float minX = float.MaxValue, minY = float.MaxValue, minZ = float.MaxValue;
+            float maxX = float.MinValue, maxY = float.MinValue, maxZ = float.MinValue;
+
+            var vOffset = 0;
+            var iOffset = 0;
+
+            foreach (var mesh in groupMeshes)
+            {
+                var vCount = mesh.Vertices.Length;
+                var badgeUvChannel = mesh.MaterialRole == MaterialRole.Badge
+                    ? SelectBadgeUvChannel(mesh.Vertices, mesh.UvChannelCount, primaryUvChannel)
+                    : primaryUvChannel;
 
                 for (var i = 0; i < vCount; i++)
                 {
+                    var dstV = vOffset + i;
                     var p = EnsureFinite(mesh.Vertices[i].Position, Vector3.Zero);
                     var n = EnsureFinite(mesh.Vertices[i].Normal, Vector3.UnitY);
 
                     // ForzaTech 为 DirectX 左手系 (-X 左)，glTF 2.0 / Three.js 为右手系 (+X 左)
                     var px = -p.X;
-                    positions[i * 3 + 0] = px;
-                    positions[i * 3 + 1] = p.Y;
-                    positions[i * 3 + 2] = p.Z;
+                    positions[dstV * 3 + 0] = px;
+                    positions[dstV * 3 + 1] = p.Y;
+                    positions[dstV * 3 + 2] = p.Z;
                     if (px < minX) minX = px; if (px > maxX) maxX = px;
                     if (p.Y < minY) minY = p.Y; if (p.Y > maxY) maxY = p.Y;
                     if (p.Z < minZ) minZ = p.Z; if (p.Z > maxZ) maxZ = p.Z;
 
-                    normals[i * 3 + 0] = -n.X;
-                    normals[i * 3 + 1] = n.Y;
-                    normals[i * 3 + 2] = n.Z;
+                    normals[dstV * 3 + 0] = -n.X;
+                    normals[dstV * 3 + 1] = n.Y;
+                    normals[dstV * 3 + 2] = n.Z;
 
-                    var uFallback = primaryUvChannel < mesh.Vertices[i].Uvs.Length ? mesh.Vertices[i].Uvs[primaryUvChannel] : Vector2.Zero;
+                    var uFallback = badgeUvChannel < mesh.Vertices[i].Uvs.Length ? mesh.Vertices[i].Uvs[badgeUvChannel] : Vector2.Zero;
                     var uSelected = mesh.MaterialRole == MaterialRole.Badge
                         ? uFallback
                         : (liveryUvChannel < mesh.Vertices[i].Uvs.Length ? mesh.Vertices[i].Uvs[liveryUvChannel] : uFallback);
-                    var ux = float.IsFinite(uSelected.X) ? uSelected.X : 0f;
-                    var uy = float.IsFinite(uSelected.Y) ? uSelected.Y : 0f;
-
-                    // 品牌徽标使用 UV0，其余外观使用涂装 UV（UDIM 1001 车身 / 1002 车窗），双通道同步写入避免回退错误
-                    uv0[i * 2 + 0] = ux;
-                    uv0[i * 2 + 1] = uy;
-                    uv1[i * 2 + 0] = ux;
-                    uv1[i * 2 + 1] = uy;
+                    uv0[dstV * 2 + 0] = float.IsFinite(uSelected.X) ? uSelected.X : 0f;
+                    uv0[dstV * 2 + 1] = float.IsFinite(uSelected.Y) ? uSelected.Y : 0f;
                 }
 
-                // X 取反后翻转三角形绕序，保持正面朝外
-                var flippedIndices = new uint[mesh.Indices.Length];
-                Array.Copy(mesh.Indices, flippedIndices, mesh.Indices.Length);
-                for (var i = 0; i + 2 < flippedIndices.Length; i += 3)
-                    (flippedIndices[i + 1], flippedIndices[i + 2]) = (flippedIndices[i + 2], flippedIndices[i + 1]);
-
-                var posAcc = AddAccessorFloatVec(positions, 3, "VEC3", [minX, minY, minZ], [maxX, maxY, maxZ]);
-                var nrmAcc = AddAccessorFloatVec(normals, 3, "VEC3");
-                var uv0Acc = AddAccessorFloatVec(uv0, 2, "VEC2");
-                var uv1Acc = AddAccessorFloatVec(uv1, 2, "VEC2");
-                var idxAcc = AddAccessorIndices(flippedIndices);
-                var matIdx = EnsureMaterial(
-                    mesh.MaterialRole,
-                    mesh.MaterialName,
-                    ModelBinParser.BuildBadgeTextureKey(mesh.BadgeTextureName, mesh.BadgeAlphaTextureName));
-
-                var meshIdx = meshes.Count;
-                meshes.Add(new
+                // X 取反后翻转三角形绕序，保持正面朝外，并叠加当前组的顶点偏移
+                var baseVertex = (uint)vOffset;
+                for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
                 {
-                    name = mesh.Name,
-                    primitives = new[]
-                    {
-                        new
-                        {
-                            attributes = new
-                            {
-                                POSITION = posAcc,
-                                NORMAL = nrmAcc,
-                                TEXCOORD_0 = uv0Acc,
-                                TEXCOORD_1 = uv1Acc,
-                            },
-                            indices = idxAcc,
-                            material = matIdx,
-                        }
-                    },
-                });
-                nodes.Add(new { name = mesh.Name, mesh = meshIdx });
+                    indices[iOffset + i + 0] = baseVertex + mesh.Indices[i + 0];
+                    indices[iOffset + i + 1] = baseVertex + mesh.Indices[i + 2];
+                    indices[iOffset + i + 2] = baseVertex + mesh.Indices[i + 1];
+                }
+
+                vOffset += vCount;
+                iOffset += mesh.Indices.Length;
             }
+
+            var posAcc = AddAccessorFloatVec(positions, 3, "VEC3", [minX, minY, minZ], [maxX, maxY, maxZ]);
+            var nrmAcc = AddAccessorFloatVec(normals, 3, "VEC3");
+            var uv0Acc = AddAccessorFloatVec(uv0, 2, "VEC2");
+            var idxAcc = AddAccessorIndices(indices);
+
+            var meshIdx = meshes.Count;
+            meshes.Add(new
+            {
+                name = groupName,
+                primitives = new[]
+                {
+                    new
+                    {
+                        attributes = new
+                        {
+                            POSITION = posAcc,
+                            NORMAL = nrmAcc,
+                            TEXCOORD_0 = uv0Acc,
+                        },
+                        indices = idxAcc,
+                        material = matIdx,
+                    }
+                },
+            });
+            nodes.Add(new { name = groupName, mesh = meshIdx });
         }
 
         Align4(bin);
@@ -331,13 +367,95 @@ public static class MeshExporters
         MaterialRole.BodyPaint => [0.78, 0.12, 0.12, 1.0],
         MaterialRole.Glass => [0.08, 0.1, 0.12, 0.55],
         MaterialRole.Chrome => [0.92, 0.92, 0.94, 1.0],
-        MaterialRole.Tire => [0.09, 0.09, 0.09, 1.0],
-        MaterialRole.Rim => [0.65, 0.67, 0.7, 1.0],
+        MaterialRole.Tire => [0.11, 0.12, 0.14, 1.0],
+        MaterialRole.Rim => [0.73, 0.76, 0.81, 1.0],
+        MaterialRole.RimLip => [0.86, 0.89, 0.93, 1.0],
+        MaterialRole.RimInner => [0.21, 0.24, 0.27, 1.0],
+        MaterialRole.BrakeRotor => [0.60, 0.64, 0.67, 1.0],
+        MaterialRole.BrakeCaliper => [0.23, 0.25, 0.30, 1.0],
         MaterialRole.Trim => [0.15, 0.15, 0.16, 1.0],
         MaterialRole.Interior => [0.11, 0.12, 0.15, 1.0],
         MaterialRole.Badge => [0.85, 0.87, 0.9, 1.0],
         _ => [0.55, 0.57, 0.6, 1.0],
     };
+
+    private static double DefaultMetallicForRole(MaterialRole role) => role switch
+    {
+        MaterialRole.Chrome or MaterialRole.RimLip => 0.96,
+        MaterialRole.Rim or MaterialRole.BrakeRotor => 0.90,
+        MaterialRole.RimInner => 0.72,
+        MaterialRole.BodyPaint or MaterialRole.BodyLivery or MaterialRole.BrakeCaliper => 0.45,
+        _ => 0.10,
+    };
+
+    private static double DefaultRoughnessForRole(MaterialRole role) => role switch
+    {
+        MaterialRole.Glass => 0.08,
+        MaterialRole.Chrome or MaterialRole.RimLip => 0.10,
+        MaterialRole.Rim => 0.20,
+        MaterialRole.BrakeCaliper => 0.28,
+        MaterialRole.BrakeRotor => 0.36,
+        MaterialRole.RimInner => 0.44,
+        MaterialRole.Tire => 0.76,
+        MaterialRole.Interior => 0.78,
+        _ => 0.35,
+    };
+
+    private static int SelectBadgeUvChannel(DecodedVertex[] vertices, int uvChannelCount, int primaryUvChannel)
+    {
+        if (uvChannelCount <= 1 || !IsDegenerateUvChannel(vertices, primaryUvChannel))
+            return primaryUvChannel;
+
+        var firstValid = -1;
+        for (var ch = 0; ch < uvChannelCount; ch++)
+        {
+            if (ch == primaryUvChannel) continue;
+            if (IsDegenerateUvChannel(vertices, ch)) continue;
+
+            if (firstValid < 0) firstValid = ch;
+
+            var inUnit = 0;
+            var total = 0;
+            for (var i = 0; i < vertices.Length; i++)
+            {
+                if (ch >= vertices[i].Uvs.Length) continue;
+                var uv = vertices[i].Uvs[ch];
+                if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) continue;
+                total++;
+                if (uv.X >= -0.25f && uv.X <= 1.25f && uv.Y >= -0.25f && uv.Y <= 1.25f)
+                    inUnit++;
+            }
+
+            if (total > 0 && inUnit * 2 >= total)
+                return ch;
+        }
+
+        return firstValid >= 0 ? firstValid : primaryUvChannel;
+    }
+
+    private static bool IsDegenerateUvChannel(DecodedVertex[] vertices, int channel)
+    {
+        var minU = float.MaxValue;
+        var maxU = float.MinValue;
+        var minV = float.MaxValue;
+        var maxV = float.MinValue;
+        var validCount = 0;
+
+        for (var i = 0; i < vertices.Length; i++)
+        {
+            if (channel >= vertices[i].Uvs.Length) continue;
+            var uv = vertices[i].Uvs[channel];
+            if (!float.IsFinite(uv.X) || !float.IsFinite(uv.Y)) continue;
+            if (uv.X < minU) minU = uv.X;
+            if (uv.X > maxU) maxU = uv.X;
+            if (uv.Y < minV) minV = uv.Y;
+            if (uv.Y > maxV) maxV = uv.Y;
+            validCount++;
+        }
+
+        if (validCount == 0) return true;
+        return (maxU - minU) < 1e-4f && (maxV - minV) < 1e-4f;
+    }
 
     private static Vector3 EnsureFinite(Vector3 v, Vector3 fallback) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z) ? v : fallback;

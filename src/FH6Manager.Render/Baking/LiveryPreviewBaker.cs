@@ -120,18 +120,70 @@ public static class LiveryPreviewBaker
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var dim = Math.Clamp(size, 256, 4096);
-        var layersDrawn = 0;
-        var fallbackRects = 0;
 
+        var hasBodyLayers = HasAnyValidLayers(livery, masks, BodyZones);
+        var hasGlassLayers = HasAnyValidLayers(livery, masks, GlassZones);
+
+        byte[] bodyPng = [];
+        byte[] glassPng = [];
+        int bodyDrawn = 0, bodyFallback = 0;
+        int glassDrawn = 0, glassFallback = 0;
+
+        if (hasBodyLayers && hasGlassLayers)
+        {
+            // 机身与车窗均有图层时双核并行烘焙（各自持有独立只读 ZipArchive，避免非线程安全访问）。
+            Parallel.Invoke(
+                new ParallelOptions { CancellationToken = cancellationToken },
+                () => bodyPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, BodyZones, dim, isGlassPlane: false, out bodyDrawn, out bodyFallback, cancellationToken),
+                () => glassPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, GlassZones, dim, isGlassPlane: true, out glassDrawn, out glassFallback, cancellationToken));
+        }
+        else if (hasBodyLayers)
+        {
+            bodyPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, BodyZones, dim, isGlassPlane: false, out bodyDrawn, out bodyFallback, cancellationToken);
+        }
+        else if (hasGlassLayers)
+        {
+            glassPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, GlassZones, dim, isGlassPlane: true, out glassDrawn, out glassFallback, cancellationToken);
+        }
+
+        sw.Stop();
+        return new BakedAtlasResult(dim, dim, bodyPng, glassPng, bodyDrawn + glassDrawn, bodyFallback + glassFallback, sw.ElapsedMilliseconds);
+    }
+
+    private static bool HasAnyValidLayers(
+        LiveryDetailDocument livery,
+        LiveryMasksDefinition? masks,
+        (int ZoneIndex, string MaskName, string SwatchFile)[] zones)
+    {
+        foreach (var (zoneIndex, maskName, _) in zones)
+        {
+            if (masks is not null && masks.TryGetZone(maskName, out var zone) && !zone.Valid)
+                continue;
+            if (livery.FlattenZone(zoneIndex).Count > 0)
+                return true;
+        }
+        return false;
+    }
+
+    private static byte[] BakePlaneWithOptionalZip(
+        LiveryDetailDocument livery,
+        LiveryMasksDefinition? masks,
+        VinylMeshLibrary? vinyls,
+        string? carZipPath,
+        CarZoneMaskCache? maskCache,
+        (int ZoneIndex, string MaskName, string SwatchFile)[] zones,
+        int size,
+        bool isGlassPlane,
+        out int layersDrawn,
+        out int fallbackRects,
+        CancellationToken cancellationToken)
+    {
+        layersDrawn = 0;
+        fallbackRects = 0;
         using var zip = !string.IsNullOrWhiteSpace(carZipPath) && File.Exists(carZipPath)
             ? ZipFile.OpenRead(carZipPath)
             : null;
-
-        var bodyPng = BakePlane(livery, masks, vinyls, zip, maskCache, BodyZones, dim, isGlassPlane: false, ref layersDrawn, ref fallbackRects, cancellationToken);
-        var glassPng = BakePlane(livery, masks, vinyls, zip, maskCache, GlassZones, dim, isGlassPlane: true, ref layersDrawn, ref fallbackRects, cancellationToken);
-
-        sw.Stop();
-        return new BakedAtlasResult(dim, dim, bodyPng, glassPng, layersDrawn, fallbackRects, sw.ElapsedMilliseconds);
+        return BakePlane(livery, masks, vinyls, zip, maskCache, zones, size, isGlassPlane, ref layersDrawn, ref fallbackRects, cancellationToken);
     }
 
     private static byte[] BakePlane(
@@ -173,8 +225,9 @@ public static class LiveryPreviewBaker
         var linearSampling = new SKSamplingOptions(SKFilterMode.Linear);
         var decalSampling = new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear);
 
-        // 复用单张临时分区画布（按需懒创建），避免每个分区反复分配 64 MB 4K SKSurface。
+        // 复用单张临时分区画布（按需懒创建）与渐变色桶缓冲，消除每分区 64 MB 分配及热循环小数组 GC 压力。
         SKSurface? zoneSurface = null;
+        Dictionary<int, SKColor[]>? gradColorPool = null;
         try
         {
             foreach (var (zoneIndex, maskName, swatchFile) in zones)
@@ -262,7 +315,12 @@ public static class LiveryPreviewBaker
                             {
                                 var pts = shape.GradientPoints!;
                                 var alphas = shape.GradientAlphas!;
-                                var cols = new SKColor[pts.Length];
+                                gradColorPool ??= new Dictionary<int, SKColor[]>(4);
+                                if (!gradColorPool.TryGetValue(pts.Length, out var cols))
+                                {
+                                    cols = new SKColor[pts.Length];
+                                    gradColorPool[pts.Length] = cols;
+                                }
                                 for (var ci = 0; ci < pts.Length; ci++)
                                 {
                                     var a = (byte)((layer.Color.A * alphas[ci] + 127) / 255);

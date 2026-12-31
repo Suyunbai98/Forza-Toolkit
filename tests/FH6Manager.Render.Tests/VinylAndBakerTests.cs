@@ -276,4 +276,56 @@ public sealed class VinylAndBakerTests
         blocks.CopyTo(span[headerSize..]);
         return buffer;
     }
+
+    [Fact]
+    public void BakerShortCircuitsEmptyGlassPlaneAndBakesBothPlanesInParallel()
+    {
+        var emptyGroup = new LiveryGroupNode
+        {
+            PosX = 0, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null, Children = [],
+        };
+
+        // 1) 仅车身有图层、车窗 0 层：GlassPng 必须短路为空数组
+        var bodyOnlyZones = Enumerable.Range(0, LiveryDetailParser.ZoneCount).Select(_ => emptyGroup).ToList();
+        bodyOnlyZones[0] = new LiveryGroupNode
+        {
+            PosX = 0, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null,
+            Children = [new LiveryLeafLayer(0x02, 101, 0, 0, 0, 2, 2, 0, new RgbaColor(255, 0, 0, 255), 0x00)],
+        };
+        var bodyOnlyDoc = new LiveryDetailDocument
+        {
+            Version = 2, CarOrdinal = 4156, ArtworkOffset = 0, ArtworkSize = 0, ParsedEndOffset = 0,
+            Zones = bodyOnlyZones, StatsCounts = new uint[11], PaintSlots = [], BodyBaseColor = null,
+            TotalLeaves = 1, TotalMaskLeaves = 0,
+        };
+
+        var bodyOnly = LiveryPreviewBaker.Bake(bodyOnlyDoc, masks: null, vinyls: null, size: 256);
+        Assert.NotEmpty(bodyOnly.BodyPng);
+        Assert.Empty(bodyOnly.GlassPng);
+        Assert.Equal(1, bodyOnly.LayersDrawn);
+
+        // 2) 车身与车窗均有图层：Parallel.Invoke 并行烘焙两张有效 PNG
+        var bothZones = bodyOnlyZones.ToList();
+        bothZones[6] = new LiveryGroupNode
+        {
+            PosX = 0, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null,
+            Children = [new LiveryLeafLayer(0x02, 101, 0, 0, 0, 2, 2, 0, new RgbaColor(0, 128, 255, 255), 0x00)],
+        };
+        var bothDoc = new LiveryDetailDocument
+        {
+            Version = 2, CarOrdinal = 4156, ArtworkOffset = 0, ArtworkSize = 0, ParsedEndOffset = 0,
+            Zones = bothZones, StatsCounts = new uint[11], PaintSlots = [], BodyBaseColor = null,
+            TotalLeaves = 2, TotalMaskLeaves = 0,
+        };
+
+        var both = LiveryPreviewBaker.Bake(bothDoc, masks: null, vinyls: null, size: 256);
+        Assert.NotEmpty(both.BodyPng);
+        Assert.NotEmpty(both.GlassPng);
+        Assert.Equal(2, both.LayersDrawn);
+
+        using var glassBmp = SKBitmap.Decode(both.GlassPng);
+        Assert.NotNull(glassBmp);
+        Assert.Equal(255, glassBmp.GetPixel(128, 128).Alpha);
+        Assert.True(glassBmp.GetPixel(128, 128).Blue > 200);
+    }
 }

@@ -172,7 +172,8 @@ public partial class Livery3DViewerWindow : Window
                     break;
 
                 case "loaded":
-                    if (doc.RootElement.TryGetProperty("hasBodyTex", out var hasBodyEl) && !hasBodyEl.GetBoolean())
+                    var expectedBody = !doc.RootElement.TryGetProperty("expectedBodyTex", out var expBodyEl) || expBodyEl.GetBoolean();
+                    if (expectedBody && doc.RootElement.TryGetProperty("hasBodyTex", out var hasBodyEl) && !hasBodyEl.GetBoolean())
                     {
                         if (!StatusText.Text.Contains("涂装贴图未加载", StringComparison.Ordinal))
                             StatusText.Text += " [警告: 涂装贴图未加载]";
@@ -223,7 +224,8 @@ public partial class Livery3DViewerWindow : Window
                 return;
             }
 
-            var payload = await Task.Run(() =>
+            // 阶段 1：快速准备车模 .glb、解析 C_livery 与 Masks.xml（与 4K/大图层烘焙解耦）
+            var prep = await Task.Run(() =>
             {
                 token.ThrowIfCancellationRequested();
                 var install = _service.LocateGame();
@@ -249,10 +251,6 @@ public partial class Livery3DViewerWindow : Window
                 using (var zip = ZipFile.OpenRead(carEntry.ZipPath))
                     masks = CarArchiveReader.TryReadMasksXml(zip);
 
-                using var vinylLease = _service.AcquireVinylLibrary(install.MediaRoot);
-                using var maskCacheLease = _service.AcquireZoneMaskCache(carEntry.ZipPath);
-                var baked = LiveryPreviewBaker.Bake(liveryDoc, masks, vinylLease?.Value, resolution, carEntry.ZipPath, token, maskCacheLease?.Value);
-
                 var baseColorHex = liveryDoc.BodyBaseColor is { } c
                     ? $"#{c.R:X2}{c.G:X2}{c.B:X2}"
                     : "#E6E9EF";
@@ -261,37 +259,74 @@ public partial class Livery3DViewerWindow : Window
                     : null;
                 var finishCode = liveryDoc.BodyFinishCode;
 
-                return (carEntry.Slug, glbFile: Path.GetFileName(glbPath), baked, liveryDoc.TotalLeaves, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
+                return (install.MediaRoot, carEntry.Slug, carEntry.ZipPath, glbFile: Path.GetFileName(glbPath), liveryDoc, masks, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
             }, token);
 
             if (generation != _renderGeneration || token.IsCancellationRequested)
                 return;
 
-            _selectedBodyVariantIndex = payload.kitIdx;
-            UpdateBodyKitSelector(payload.bodyVariants, payload.kitIdx);
+            _selectedBodyVariantIndex = prep.kitIdx;
+            UpdateBodyKitSelector(prep.bodyVariants, prep.kitIdx);
 
-            var (bodyFile, glassFile) = _service.WriteLiveTextures(generation, payload.baked.BodyPng, payload.baked.GlassPng);
+            var remembered = _service.GetRememberedCamera(prep.Slug);
+            var cameraObj = remembered is null ? null : new
+            {
+                px = remembered.Px,
+                py = remembered.Py,
+                pz = remembered.Pz,
+                tx = remembered.Tx,
+                ty = remembered.Ty,
+                tz = remembered.Tz,
+            };
+            var modelUrl = $"https://{ModelsHost}/{Uri.EscapeDataString(prep.glbFile)}";
+            var kitHint = prep.bodyVariants.Count > 1 ? $" · {prep.bodyVariants[prep.kitIdx].Label}" : string.Empty;
 
-            var remembered = _service.GetRememberedCamera(payload.Slug);
+            // P4 渐进呈现：大图层或高分辨率（>=2048）烘焙前先秒出车模与原厂底漆，烘焙完成后再热挂涂装贴图。
+            if (prep.liveryDoc.TotalLeaves > 0 && (!sameCar || prep.liveryDoc.TotalLeaves > 1500 || resolution >= 2048))
+            {
+                var preMsg = new
+                {
+                    type = "loadScene",
+                    carSlug = prep.Slug,
+                    modelUrl,
+                    bodyTextureUrl = (string?)null,
+                    glassTextureUrl = (string?)null,
+                    baseColor = prep.baseColorHex,
+                    secondaryColor = prep.secondaryColorHex,
+                    finishCode = prep.finishCode,
+                    camera = cameraObj,
+                };
+                if (_webViewReady) PostJson(preMsg);
+                else _pendingLoadMessage = preMsg;
+
+                StatusText.Text = $"{prep.Slug}{kitHint} · 车模已就绪，正在后台烘焙 {prep.liveryDoc.TotalLeaves} 层贴纸…";
+            }
+
+            // 阶段 2：后台烘焙双平面贴纸（空平面短路 + 双核并行 + 无锁图元缓存）
+            var baked = await Task.Run(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                using var vinylLease = _service.AcquireVinylLibrary(prep.MediaRoot);
+                using var maskCacheLease = _service.AcquireZoneMaskCache(prep.ZipPath);
+                return LiveryPreviewBaker.Bake(prep.liveryDoc, prep.masks, vinylLease?.Value, resolution, prep.ZipPath, token, maskCacheLease?.Value);
+            }, token);
+
+            if (generation != _renderGeneration || token.IsCancellationRequested)
+                return;
+
+            var (bodyFile, glassFile) = _service.WriteLiveTextures(generation, baked.BodyPng, baked.GlassPng);
+
             var msg = new
             {
                 type = "loadScene",
-                carSlug = payload.Slug,
-                modelUrl = $"https://{ModelsHost}/{Uri.EscapeDataString(payload.glbFile)}",
-                bodyTextureUrl = $"https://{LiveHost}/{bodyFile}",
-                glassTextureUrl = $"https://{LiveHost}/{glassFile}",
-                baseColor = payload.baseColorHex,
-                secondaryColor = payload.secondaryColorHex,
-                finishCode = payload.finishCode,
-                camera = remembered is null ? null : new
-                {
-                    px = remembered.Px,
-                    py = remembered.Py,
-                    pz = remembered.Pz,
-                    tx = remembered.Tx,
-                    ty = remembered.Ty,
-                    tz = remembered.Tz,
-                },
+                carSlug = prep.Slug,
+                modelUrl,
+                bodyTextureUrl = bodyFile is null ? null : $"https://{LiveHost}/{bodyFile}",
+                glassTextureUrl = glassFile is null ? null : $"https://{LiveHost}/{glassFile}",
+                baseColor = prep.baseColorHex,
+                secondaryColor = prep.secondaryColorHex,
+                finishCode = prep.finishCode,
+                camera = cameraObj,
             };
 
             if (_webViewReady)
@@ -299,9 +334,8 @@ public partial class Livery3DViewerWindow : Window
             else
                 _pendingLoadMessage = msg;
 
-            var kitHint = payload.bodyVariants.Count > 1 ? $" · {payload.bodyVariants[payload.kitIdx].Label}" : string.Empty;
-            var layerHint = payload.TotalLeaves == 0 ? "（纯车漆/无贴纸图层）" : $"（{payload.TotalLeaves} 层）";
-            StatusText.Text = $"{payload.Slug}{kitHint} · {payload.baked.Width}×{payload.baked.Height} · 烘焙 {payload.baked.ElapsedMs} ms {layerHint}";
+            var layerHint = prep.liveryDoc.TotalLeaves == 0 ? "（纯车漆/无贴纸图层）" : $"（{prep.liveryDoc.TotalLeaves} 层）";
+            StatusText.Text = $"{prep.Slug}{kitHint} · {baked.Width}×{baked.Height} · 烘焙 {baked.ElapsedMs} ms {layerHint}";
         }
         catch (OperationCanceledException)
         {

@@ -12,6 +12,10 @@
     <ProjectReference Include="../FH6Manager.Render/FH6Manager.Render.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <None Include="../../data/car_ids.json" Link="data/car_ids.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../data/car_wheel_specs.json" Link="data/car_wheel_specs.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+  <ItemGroup>
     <PackageReference Include="SkiaSharp" />
   </ItemGroup>
 </Project>
