@@ -3,6 +3,7 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
 using FH6Manager.App.Hud;
@@ -384,6 +385,23 @@ public partial class MainWindow : Window
         {
             _isTransferring = false;
         }
+    }
+
+    private void OnLiveryCardDoubleClick(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.Left) return;
+        if (sender is not ListBoxItem { DataContext: LiveryCard card }) return;
+
+        if (!ReferenceEquals(_viewModel.Selected, card))
+            _viewModel.Selected = card;
+
+        e.Handled = true;
+
+        var action = SettingsStore.Current.LiveryDoubleClickAction;
+        if (string.Equals(action, AppSettings.LiveryDoubleClickView3D, StringComparison.OrdinalIgnoreCase))
+            OnView3DClick(sender, e);
+        else
+            OnViewLargeClick(sender, e);
     }
 
     private void OnViewLargeClick(object sender, RoutedEventArgs e)

@@ -84,6 +84,9 @@ public static class ModelBinParser
     private static readonly Regex SwatchbinPathRegex = new(
         @"([A-Za-z0-9_\-\\/\.]+\.swatchbin)",
         RegexOptions.IgnoreCase | RegexOptions.Compiled);
+    private static readonly Regex MaterialBinPathRegex = new(
+        @"([A-Za-z0-9_\-\\/\.]+\.materialbin)",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
     private sealed record VLayoutElement(
         string Semantic,
@@ -109,7 +112,7 @@ public static class ModelBinParser
         foreach (var b in grub.Blobs)
             chunkVersions.TryAdd(b.Tag, b.VersionText);
 
-        var materials = ParseMaterials(grub, raw);
+        var materials = ParseMaterials(grub, raw, sourceName);
         var matById = materials.ToDictionary(m => m.Id);
 
         var worldBones = ParseSkeletonWorldMatrices(grub, raw);
@@ -839,7 +842,80 @@ public static class ModelBinParser
                || n.Contains("mfr_logo");
     }
 
-    private static List<ParsedMaterial> ParseMaterials(GrubContainer grub, ReadOnlySpan<byte> raw)
+    private static bool IsNonBodySecondaryPaintPart(string sourceName, string materialName)
+    {
+        var file = Path.GetFileName(sourceName ?? string.Empty).ToLowerInvariant();
+        if (file.Contains("suspension")
+            || file.Contains("controlarm")
+            || file.Contains("spring")
+            || file.Contains("strut")
+            || file.Contains("undercarriage")
+            || file.Contains("chassis")
+            || file.Contains("engine")
+            || file.Contains("wheel")
+            || file.Contains("rotor")
+            || file.Contains("caliper")
+            || file.Contains("interior")
+            || file.Contains("trunkbay")
+            || file.Contains("enginebay")
+            || file.Contains("hoodliner")
+            || file.Contains("trunkliner")
+            || file.Contains("doorsill")
+            || file.Contains("doorjamb"))
+        {
+            return true;
+        }
+
+        var mat = (materialName ?? string.Empty).ToLowerInvariant();
+        return mat.Contains("hood_pin") || mat.Contains("blackglass");
+    }
+
+    private static MaterialRole RefineRoleByShader(
+        string ascii,
+        string sourceName,
+        string materialName,
+        MaterialRole nameRole)
+    {
+        var match = MaterialBinPathRegex.Match(ascii);
+        if (!match.Success)
+            return nameRole;
+
+        var shader = match.Groups[1].Value.Replace('\\', '/').ToLowerInvariant();
+
+        // 主车身漆与基础涂装着色器：权威判定为 BodyPaint（保留已有 BodyLivery 语义），
+        // 避免艺术家自定义材质名（如 car_paint / backfacinggeo / polarsilver / paint / bumperF_a_LODS0）漏接车身涂装。
+        if (shader.EndsWith("/carpaint.materialbin", StringComparison.Ordinal)
+            || shader.Equals("carpaint.materialbin", StringComparison.Ordinal)
+            || shader.EndsWith("/trafficcarpaint.materialbin", StringComparison.Ordinal)
+            || shader.EndsWith("_baselivery.materialbin", StringComparison.Ordinal))
+        {
+            return nameRole == MaterialRole.BodyLivery ? MaterialRole.BodyLivery : MaterialRole.BodyPaint;
+        }
+
+        // 第二漆组着色器（如可喷漆硬顶、尾翼、侧裙、双色车身等）：排除底盘/悬架/机舱等非外板件后归为 BodyPaint。
+        if (shader.EndsWith("/carpaint_secondary.materialbin", StringComparison.Ordinal)
+            || shader.Equals("carpaint_secondary.materialbin", StringComparison.Ordinal))
+        {
+            if (nameRole is MaterialRole.BodyPaint or MaterialRole.BodyLivery)
+                return nameRole;
+            if (!IsNonBodySecondaryPaintPart(sourceName, materialName))
+                return MaterialRole.BodyPaint;
+            return nameRole;
+        }
+
+        // 车窗玻璃着色器（可承接车窗 Plane 1 涂装）：修复 Material__221 / clr_gls / Label_CH1 等命名导致的漏窗贴图。
+        if (shader.EndsWith("/glass_windshield.materialbin", StringComparison.Ordinal)
+            || shader.EndsWith("/glass_window_side.materialbin", StringComparison.Ordinal)
+            || shader.EndsWith("/glass_window_rear.materialbin", StringComparison.Ordinal)
+            || shader.EndsWith("/glass_window_limotint.materialbin", StringComparison.Ordinal))
+        {
+            return MaterialRole.Glass;
+        }
+
+        return nameRole;
+    }
+
+    private static List<ParsedMaterial> ParseMaterials(GrubContainer grub, ReadOnlySpan<byte> raw, string sourceName)
     {
         var list = new List<ParsedMaterial>();
         var idx = 0;
@@ -847,7 +923,6 @@ public static class ModelBinParser
         {
             var id = (int)(blob.TryGetId(raw) ?? (uint)idx);
             var name = blob.TryGetName(raw) ?? $"Material_{id}";
-            var role = ClassifyMaterial(name);
             string? badgeTex = null;
             string? badgeAlphaTex = null;
             string? badgeTexPath = null;
@@ -858,6 +933,7 @@ public static class ModelBinParser
 
             var blobData = blob.GetDataSpan(raw);
             var ascii = Encoding.ASCII.GetString(blobData);
+            var role = RefineRoleByShader(ascii, sourceName, name, ClassifyMaterial(name));
             var normalized = ascii.Replace('/', '\\');
             var isExplicitBadgeShader = ascii.Contains("mfr_badge", StringComparison.OrdinalIgnoreCase)
                                         || ascii.Contains("mfr_wheel_badge", StringComparison.OrdinalIgnoreCase);
@@ -865,7 +941,8 @@ public static class ModelBinParser
             var hasSymbolsFolder = IsSymbolsFolderPath(normalized);
             var isBadgeNamed = IsBadgeNamedMaterial(name);
 
-            var shouldSkipForPaint = !isExplicitBadgeShader && role is (MaterialRole.BodyPaint or MaterialRole.BodyLivery);
+            // 车身车漆与涂装材质始终优先受保护，禁止被徽标扫描规则覆写为 Badge
+            var shouldSkipForPaint = role is (MaterialRole.BodyPaint or MaterialRole.BodyLivery);
             var shouldScan = !shouldSkipForPaint && (
                 isExplicitBadgeShader
                 || hasBadgeFolder
@@ -1066,7 +1143,7 @@ public static class ModelBinParser
         if (string.IsNullOrWhiteSpace(name)) return MaterialRole.Other;
         var n = name.ToLowerInvariant();
         if (n.Contains("livery")) return MaterialRole.BodyLivery;
-        if (n.Contains("carpaint")) return MaterialRole.BodyPaint;
+        if (n.Contains("carpaint") || n.Contains("car_paint")) return MaterialRole.BodyPaint;
 
         // 仅按 '|' 前的主材质名分类，防止 '|steeringwheel_a' 等部件后缀误触发 'wheel' → Rim
         var pipeIdx = n.IndexOf('|');

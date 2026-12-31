@@ -25,9 +25,10 @@
 
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
           <TextBlock x:Name="TitleText" Text="3D 涂装预览" Foreground="{DynamicResource TextStrong}"
-                     FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="360"/>
+                     FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" MaxWidth="460"
+                     VerticalAlignment="Center"/>
           <TextBlock x:Name="SubtitleText" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                     Margin="10,0,0,0" VerticalAlignment="Center"/>
+                     Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
         </StackPanel>
 
         <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">

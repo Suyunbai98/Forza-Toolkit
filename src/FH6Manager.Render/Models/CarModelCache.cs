@@ -91,7 +91,7 @@ public sealed class CarModelCache
     private static string ComputeFingerprint(string zipPath, int bodyVariantIndex)
     {
         var fi = new FileInfo(zipPath);
-        return $"v10|kit{bodyVariantIndex}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
+        return $"v12|kit{bodyVariantIndex}|{fi.Length}|{fi.LastWriteTimeUtc.Ticks}";
     }
 
     private static string SanitizeFileName(string name)

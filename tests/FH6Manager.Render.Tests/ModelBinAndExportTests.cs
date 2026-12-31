@@ -503,7 +503,7 @@ public sealed class ModelBinAndExportTests : IDisposable
         Assert.InRange(tg, 0, 20);
         Assert.InRange(tb, 0, 20);
 
-        // 验证包含 mfr_partsbrands _opac_ 的显式徽标材质即使名称含 carpaint 也不会被跳过，且 screws 被排除
+        // 验证包含 mfr_partsbrands _opac_ 的显式徽标材质可完整提取 RMAO/Normal/Opac 与 MTPR 色值，且 screws 被排除
         var matText =
             @"mfr_badge_ch1 " +
             @"\Media\cars\_library\textures\_fmnext\screws\swatches\rivet_001_basecoloralpha_abc.swatchbin " +
@@ -511,7 +511,7 @@ public sealed class ModelBinAndExportTests : IDisposable
             @"\Media\cars\_library\textures\_fmnext\mfr_partsbrands\swatches\ozracing_001_rmao_456.swatchbin " +
             @"\Media\cars\_library\textures\_fmnext\mfr_partsbrands\swatches\ozracing_001_nrml_789.swatchbin ";
         var matBytes = Encoding.ASCII.GetBytes(matText).Concat(ms.ToArray()).ToArray();
-        var modelBin = BuildSingleMatModelBin("carpaint_wheel_badge", matBytes);
+        var modelBin = BuildSingleMatModelBin("wheel_badge", matBytes);
         var parsed = ModelBinParser.Parse(modelBin, "test_badge.modelbin", lod0Only: true);
         var mat = Assert.Single(parsed.Materials);
         Assert.Equal(MaterialRole.Badge, mat.Role);
@@ -520,6 +520,45 @@ public sealed class ModelBinAndExportTests : IDisposable
         Assert.Contains("mfr_partsbrands/swatches/ozracing_001_rmao_456.swatchbin", mat.BadgeRmaoTexturePath);
         Assert.Contains("mfr_partsbrands/swatches/ozracing_001_nrml_789.swatchbin", mat.BadgeNormalTexturePath);
         Assert.NotNull(mat.BadgeTintRgb);
+
+        // 车身车漆与涂装材质始终优先受保护，即使 MatI 含 mfr_badge 字符串也不得被误覆写为 Badge
+        var protectedPaintBin = BuildSingleMatModelBin("carpaint_primary", matBytes);
+        var protectedPaintParsed = ModelBinParser.Parse(protectedPaintBin, "test_bodypaint.modelbin", lod0Only: true);
+        var protectedMat = Assert.Single(protectedPaintParsed.Materials);
+        Assert.Equal(MaterialRole.BodyPaint, protectedMat.Role);
+    }
+
+    [Fact]
+    public void ParseMaterialsRefinesPaintAndWindowGlassRolesByAuthoritativeMaterialBinShader()
+    {
+        Assert.Equal(MaterialRole.BodyPaint, ModelBinParser.ClassifyMaterial("car_paint"));
+        Assert.Equal(MaterialRole.BodyPaint, ModelBinParser.ClassifyMaterial("Car_Paint"));
+
+        // 类似 FER_F40_87 body_a 的材质名 backfacinggeo / polarsilver / bumperF_a_LODS0，
+        // 只要 MatI 着色器为 carPaint.materialbin，就必须权威归类为 BodyPaint 以完整承接车身涂装。
+        var primaryPaintMat = Encoding.ASCII.GetBytes(@"\Media\cars\_library\materials\_FMNext\CarPaint_Default\carPaint.materialbin");
+        foreach (var misleadingName in new[] { "backfacinggeo", "polarsilver", "bumperF_a_LODS0", "ID07_chrome", "paint" })
+        {
+            var parsed = ModelBinParser.Parse(BuildSingleMatModelBin(misleadingName, primaryPaintMat), "body_a.modelbin", lod0Only: true);
+            Assert.Equal(MaterialRole.BodyPaint, Assert.Single(parsed.Materials).Role);
+        }
+
+        // 第二漆组 carpaint_secondary.materialbin：外观件（如硬顶 roof_a）归类为 BodyPaint，但机械悬架件保持原分类。
+        var secondaryPaintMat = Encoding.ASCII.GetBytes(@"\Media\cars\_library\materials\_fmnext\carpaint_default\carpaint_secondary.materialbin");
+        var roofParsed = ModelBinParser.Parse(BuildSingleMatModelBin("blkplastic_sgl", secondaryPaintMat), "roof_a.modelbin", lod0Only: true);
+        Assert.Equal(MaterialRole.BodyPaint, Assert.Single(roofParsed.Materials).Role);
+
+        var suspParsed = ModelBinParser.Parse(BuildSingleMatModelBin("metal_anodized", secondaryPaintMat), "suspension_a.modelbin", lod0Only: true);
+        Assert.Equal(MaterialRole.Other, Assert.Single(suspParsed.Materials).Role);
+
+        // 车窗玻璃着色器：修复 Material__221 / clr_gls 等非标准命名导致的车窗涂装缺失。
+        var sideGlassMat = Encoding.ASCII.GetBytes(@"\Media\cars\_library\materials\_fmnext\glass\glass_window_side.materialbin");
+        var sideGlassParsed = ModelBinParser.Parse(BuildSingleMatModelBin("Material__221", sideGlassMat), "glassRF_a.modelbin", lod0Only: true);
+        Assert.Equal(MaterialRole.Glass, Assert.Single(sideGlassParsed.Materials).Role);
+
+        var windshieldMat = Encoding.ASCII.GetBytes(@"\Media\cars\_library\materials\_fmnext\glass\glass_windshield.materialbin");
+        var windshieldParsed = ModelBinParser.Parse(BuildSingleMatModelBin("clr_gls", windshieldMat), "glassF_a.modelbin", lod0Only: true);
+        Assert.Equal(MaterialRole.Glass, Assert.Single(windshieldParsed.Materials).Role);
     }
 
     [Fact]

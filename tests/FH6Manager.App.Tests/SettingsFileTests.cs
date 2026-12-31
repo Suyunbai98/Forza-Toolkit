@@ -115,6 +115,41 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void LiveryDoubleClickActionDefaultsToViewLarge()
+    {
+        var defaults = new AppSettings();
+        Assert.Equal("ViewLarge", defaults.LiveryDoubleClickAction);
+
+        var file = new SettingsFile(Path_);
+        Assert.Equal("ViewLarge", file.Load().LiveryDoubleClickAction);
+    }
+
+    [Fact]
+    public void LiveryDoubleClickActionRoundTripsAndHandlesLegacyOrInvalidValues()
+    {
+        var file = new SettingsFile(Path_);
+
+        Assert.True(file.Save(new AppSettings { LiveryDoubleClickAction = "View3D" }));
+        Assert.Equal("View3D", file.Load().LiveryDoubleClickAction);
+
+        Assert.True(file.Save(new AppSettings { LiveryDoubleClickAction = "ViewLarge" }));
+        Assert.Equal("ViewLarge", file.Load().LiveryDoubleClickAction);
+
+        // 旧版 settings.json 缺少 liveryDoubleClickAction 字段时应回退到 ViewLarge
+        File.WriteAllText(Path_, """{"theme":"Dark","compactLiveryBadges":false}""");
+        var legacy = file.Load();
+        Assert.Null(file.LastError);
+        Assert.Equal("ViewLarge", legacy.LiveryDoubleClickAction);
+
+        // 空值或未知值同样规范化为 ViewLarge
+        File.WriteAllText(Path_, """{"theme":"Dark","liveryDoubleClickAction":"UnknownAction"}""");
+        Assert.Equal("ViewLarge", file.Load().LiveryDoubleClickAction);
+
+        File.WriteAllText(Path_, """{"theme":"Dark","liveryDoubleClickAction":null}""");
+        Assert.Equal("ViewLarge", file.Load().LiveryDoubleClickAction);
+    }
+
+    [Fact]
     public async Task ConcurrentSaveAndDebouncedSaveLeaveNoTempFilesAndValidJson()
     {
         var file = new SettingsFile(Path_);

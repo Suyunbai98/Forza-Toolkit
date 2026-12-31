@@ -11,10 +11,11 @@
 
 | 包 | 版本 | 使用方 | 说明 |
 |---|---|---|---|
-| SkiaSharp | 3.119.0 | App、CLI | HUD 渲染与 CLI `thumb` 的 PNG 编码；两处版本必须一致 |
+| SkiaSharp | 3.119.0 | App、Render、CLI | HUD 渲染、3D 贴纸双平面烘焙与 CLI `thumb` 的 PNG 编码；版本必须一致 |
+| Microsoft.Web.WebView2 | 1.0.3240.44 | App | 3D 涂装预览展厅视口（内嵌 Three.js 本地离线资源） |
 | BCnEncoder.Net | 2.3.0 | Core | BC7 纹理解码 |
 | SharpCompress | 0.50.9 | Core | 涂装包读取（zip/7z/rar/tar） |
-| xunit / runner / Test.Sdk | 2.9.2 / 2.8.2 / 17.12.0 | 测试 | 仅测试项目 |
+| xunit / runner / Test.Sdk | 2.9.2 / 2.8.2 / 17.12.0 | 测试 | 仅测试项目（Core / Render / App 三套测试集） |
 
 ## 2. 为什么 CLI 需要 SkiaSharp
 
@@ -28,7 +29,7 @@ CLI 的 `thumb` 命令要把解码后的 BGRA 位图编码为 PNG，直接使用
 
 1. 修改 `Directory.Packages.props` 中的版本；
 2. `dotnet restore`；
-3. 运行 `scripts/verify-windows.ps1`（restore / build / 两套测试 / CLI 冒烟 / 多文件发布 /
+3. 运行 `scripts/verify-windows.ps1`（restore / build / 三套测试 / CLI 冒烟 / 多文件发布 /
    启动器发布 / SkiaSharp 版本断言）；
 4. 若升级 SkiaSharp，另用 HUD 截图回归（`--screenshot-preview`、`--test-backdrop`）确认渲染无变化；
 5. 提交 `Directory.Packages.props` 与必要代码改动。

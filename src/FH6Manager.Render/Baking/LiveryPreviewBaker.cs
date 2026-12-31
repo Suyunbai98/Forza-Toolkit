@@ -129,21 +129,17 @@ public static class LiveryPreviewBaker
         int bodyDrawn = 0, bodyFallback = 0;
         int glassDrawn = 0, glassFallback = 0;
 
-        if (hasBodyLayers && hasGlassLayers)
+        // Skia 的 SKPath 非线程安全，禁止跨线程并发 DrawPath；保持串行烘焙并复用同一只读 ZipArchive
+        if (hasBodyLayers || hasGlassLayers)
         {
-            // 机身与车窗均有图层时双核并行烘焙（各自持有独立只读 ZipArchive，避免非线程安全访问）。
-            Parallel.Invoke(
-                new ParallelOptions { CancellationToken = cancellationToken },
-                () => bodyPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, BodyZones, dim, isGlassPlane: false, out bodyDrawn, out bodyFallback, cancellationToken),
-                () => glassPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, GlassZones, dim, isGlassPlane: true, out glassDrawn, out glassFallback, cancellationToken));
-        }
-        else if (hasBodyLayers)
-        {
-            bodyPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, BodyZones, dim, isGlassPlane: false, out bodyDrawn, out bodyFallback, cancellationToken);
-        }
-        else if (hasGlassLayers)
-        {
-            glassPng = BakePlaneWithOptionalZip(livery, masks, vinyls, carZipPath, maskCache, GlassZones, dim, isGlassPlane: true, out glassDrawn, out glassFallback, cancellationToken);
+            using var zip = !string.IsNullOrWhiteSpace(carZipPath) && File.Exists(carZipPath)
+                ? ZipFile.OpenRead(carZipPath)
+                : null;
+
+            if (hasBodyLayers)
+                bodyPng = BakePlane(livery, masks, vinyls, zip, maskCache, BodyZones, dim, isGlassPlane: false, ref bodyDrawn, ref bodyFallback, cancellationToken);
+            if (hasGlassLayers)
+                glassPng = BakePlane(livery, masks, vinyls, zip, maskCache, GlassZones, dim, isGlassPlane: true, ref glassDrawn, ref glassFallback, cancellationToken);
         }
 
         sw.Stop();
@@ -163,27 +159,6 @@ public static class LiveryPreviewBaker
                 return true;
         }
         return false;
-    }
-
-    private static byte[] BakePlaneWithOptionalZip(
-        LiveryDetailDocument livery,
-        LiveryMasksDefinition? masks,
-        VinylMeshLibrary? vinyls,
-        string? carZipPath,
-        CarZoneMaskCache? maskCache,
-        (int ZoneIndex, string MaskName, string SwatchFile)[] zones,
-        int size,
-        bool isGlassPlane,
-        out int layersDrawn,
-        out int fallbackRects,
-        CancellationToken cancellationToken)
-    {
-        layersDrawn = 0;
-        fallbackRects = 0;
-        using var zip = !string.IsNullOrWhiteSpace(carZipPath) && File.Exists(carZipPath)
-            ? ZipFile.OpenRead(carZipPath)
-            : null;
-        return BakePlane(livery, masks, vinyls, zip, maskCache, zones, size, isGlassPlane, ref layersDrawn, ref fallbackRects, cancellationToken);
     }
 
     private static byte[] BakePlane(
@@ -442,16 +417,18 @@ public static class LiveryPreviewBaker
                 // 直接零拷贝写入 SKBitmap 原生像素缓冲，消除 4 MB uint[] + 4 MB byte[] LOH 分配。
                 var src = tex.Bgra;
                 var dst = pixmap.GetPixelSpan<uint>();
+                var strideUints = pixmap.RowBytes / 4;
                 for (var y = 0; y < srcH; y++)
                 {
                     var srcRow = y * srcW;
-                    var dstRow = y * cropW;
+                    var dstRow = y * strideUints;
                     for (var x = 0; x < cropW; x++)
                     {
                         var a = src[(srcRow + cropX + x) * 4 + 2]; // BC4 解码到 RGB 通道
                         dst[dstRow + x] = ((uint)a << 24) | 0x00FFFFFFu;
                     }
                 }
+                bmp.NotifyPixelsChanged();
                 return bmp;
             }
             catch

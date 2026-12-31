@@ -42,6 +42,10 @@ public partial class SettingsView : UserControl
         ThemeBox.SelectedIndex = ThemeManager.Current == ThemeManager.Light ? 1 : 0;
         CompactBadgesBox.IsChecked = SettingsStore.Current.CompactLiveryBadges;
         SoftwareRenderingBox.IsChecked = SettingsStore.Current.SoftwareRendering;
+        LiveryDoubleClickBox.SelectedIndex = string.Equals(
+            SettingsStore.Current.LiveryDoubleClickAction,
+            AppSettings.LiveryDoubleClickView3D,
+            StringComparison.OrdinalIgnoreCase) ? 1 : 0;
         _loadingTheme = false;
 
         _loadingUpdate = true;
@@ -334,6 +338,16 @@ public partial class SettingsView : UserControl
     {
         if (_loadingTheme || SoftwareRenderingBox is null) return;
         SettingsStore.Current.SoftwareRendering = SoftwareRenderingBox.IsChecked == true;
+        SettingsStore.Save();
+    }
+
+    private void OnLiveryDoubleClickChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingTheme || LiveryDoubleClickBox?.SelectedItem is not ComboBoxItem item) return;
+        var action = AppSettings.NormalizeLiveryDoubleClickAction(item.Tag as string);
+        if (string.Equals(SettingsStore.Current.LiveryDoubleClickAction, action, StringComparison.Ordinal))
+            return;
+        SettingsStore.Current.LiveryDoubleClickAction = action;
         SettingsStore.Save();
     }
 

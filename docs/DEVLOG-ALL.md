@@ -1,9 +1,9 @@
 # FH6 工具箱 · 全版本开发日志
 
-- **最新版本**：V1.0.9
-- **整理日期**：2026-12-28
-- **平台**：Windows 11 x64 / .NET 10 / WPF
-- **定位**：Forza Horizon 6 存档、涂装、调校、备份与遥测工具箱
+- **最新版本**：V1.1.0
+- **整理日期**：2026-12-31
+- **平台**：Windows 10/11 x64 / .NET 10 / WPF + SkiaSharp + WebView2 (Three.js)
+- **定位**：Forza Horizon 6 存档、涂装（含 3D 预览）、调校、备份、在线更新与遥测工具箱
 
 ---
 
@@ -11,10 +11,11 @@
 
 | 项目 | 作用 |
 |---|---|
-| FH6Manager.Core | 存档定位、容器解析、涂装/调校读取、备份、车型表、UDP 遥测、DRS 规则 |
-| FH6Manager.App | WPF 桌面端：涂装库、调校库、备份、遥测 HUD、设置 |
-| FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新 |
-| FH6Manager.Core.Tests | xUnit 测试，V1.0.9 共 195 项（另有 App 测试 110 项） |
+| FH6Manager.Core | 存档定位、容器解析、涂装/调校读取、备份、车型表、UDP 遥测、DRS 规则、双源在线更新 |
+| FH6Manager.Render | 独立 3D 车模与涂装贴纸烘焙引擎（游戏目录发现、ModelBin/车模 ZIP 解析、轮毂/卡钳对齐、双平面贴纸烘焙、GLB 导出与磁盘缓存） |
+| FH6Manager.App | WPF 桌面端：涂装库（含 WebView2/Three.js 3D 预览展厅）、调校库、备份、遥测 HUD、OBS 浏览器源、设置与原地热更新 |
+| FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新、在线检查更新与 3D 渲染探针 |
+| FH6Manager.Core.Tests / Render.Tests / App.Tests | xUnit 自动化测试，V1.1.0 共 456 项（Core 246 + Render 89 + App 121） |
 
 HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享同一个 UDP 监听器。
 
@@ -46,6 +47,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 | V1.0.7 | 涂装导入审查：任意层外层目录/垃圾过滤/嵌套递归解包/ImportMany 单遍扫描；预览覆盖与重复项勾选；防重入与游戏进程复核 |
 | V1.0.8 | 游戏内涂装定位与已喷涂检测（多账号分桶 + 正向锚点双 GUID）；OBS 浏览器源；便携化存储写回软件目录；全量安全与交互加固 |
 | V1.0.9 | 首次启动缩略图限流、列表虚拟化与整机卡死综合治理；全局 UI 重构（可折叠侧边栏/品牌筛选/DWM 质感）；预设 04「流光弧影」重构回归；OBS 无损 PNG 与 1×/2×/3× 清晰度 |
+| V1.1.0 | 独立 3D 涂装预览展厅（WebView2 + Three.js PBR/PMREM、轮毂卡钳物理对齐、宽体切换、双平面贴纸烘焙、热切换/渐进加载/封面抓拍）；双源在线检查与便携原地热更新（GitHub 主源 + Gitee 保底 + SHA-256 强制校验）；V1.0.10 级并发安全与性能深度加固；涂装卡片双击自定义与容器名快捷链接；发行包精简不再附带开发日志 |
 
 ---
 
@@ -207,6 +209,27 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 - OBS 浏览器源画质升级：编码切换为极速无损 PNG（零 YUV 4:2:0 色度串扰），新增 `1× / 2× (默认超清) / 3× (4K)` 清晰度倍率（`ObsScale`）与 `minRenderScale` 直接高倍矢量渲染，页面与测试同步更新。
 - 测试：Core 195 + App 110（共 305 项全部通过）。
 
+### V1.1.0
+
+- **3D 涂装预览展厅（`FH6Manager.Render` + WebView2 / Three.js）**：
+  - 新增纯只读游戏资产发现与解析引擎：自动探测 Steam/Xbox *Forza Horizon 6* 安装目录（支持设置页手动指定），解析本地车模 ZIP、`ModelBin` 网格材质与贴纸矢量库（`VinylMeshLibrary`），新增 `data/car_wheel_specs.json` 轮距与姿态规格表。
+  - **轮毂、刹车盘与卡钳物理对齐**：先装配四角轮毂再复用单角 `(SignX, Dx, Dy)` 同步对齐制动盘与卡钳，新增轮辐内缩防穿模约束（`ClampCaliperInsideRimSpokes`）、底盘基准高度防护（兼顾低趴超跑与高底盘越野车）、轮拱顶部最小间隙保护与轴底找平；支持原厂车身与宽体套件实时切换。
+  - **PBR 材质与展厅光照升级**：细分 `RimLip` / `RimInner` / `BrakeRotor` / `BrakeCaliper` 材质角色并保护 `BodyPaint` / `BodyLivery` / `Badge` 不被误覆写；升级暗底高反差棚拍 PMREM 环境贴图、轮毂物理材质与径向外向 AO 着色器、全局共享程序化制动盘拉丝纹理、卡钳清漆与轮胎光泽。
+  - **高性能双平面贴纸烘焙与 GLB 管线**：支持 `1024 极速 / 2048 默认 / 4096 高清` 分辨率、多角度视角预设（展厅 3/4 / 前 / 后 / 左 / 右 / 顶）与车型视角记忆、670×376 PNG 一键抓拍封面；引入同车型热切换（跳过 GLB 重载与相机重置）、两阶段渐进式首显（先亮底漆车模再热替换贴纸）、静态子网格按材质合并、单飞锁 `CarModelCache`（指纹升级至 `v11|`）、空平面短路、区域遮罩 LRU 缓存与零拷贝写入（带 `RowBytes` 步幅对齐与 `NotifyPixelsChanged`）、Skia `SKPath` 串行烘焙线程安全保障、引用计数资源租借、WebGL 全槽位显存释放及 0 FPS 空闲按需渲染。
+- **双源在线检查与纯便携无锁热更新（`FH6Manager.Core.Updates` + `UpdateCoordinator` + `FH6Launcher`）**：
+  - 支持启动延迟自动检查与设置页手动检查（GitHub Releases 主源 + Gitee 保底，ETag 增量缓存与限流容错），新增 CLI `check-update` 与 `render` 子命令。
+  - 强安全三道防线：强制校验 `SHA256SUMS.txt`、校验 ZIP 魔数与停滞超时、拦截登录墙与 Zip-Slip / 符号链接；暂存与更新器严格留在软件根目录 `.update/`（绝不回退 C 盘、不弹 UAC）。
+  - 根目录轻量单文件启动器 `启动 FH6 工具箱.exe` 升级支持 `--apply-update` 原地原子替换，等待主进程退出后替换文件并自动拉起新版本，失败自动回滚并保留救援快照。
+- **核心稳定性、并发安全与性能深度加固（整合原 V1.0.10 工程方案）**：
+  - **并发与崩溃治理**：`SettingsFile.Save` 增加排他写入锁；`ObsStreamServer` / `ObsFramePusher` 消除断开取消竞态与同步原语释放竞态；`ThumbnailViewportLoader` 缓存令牌并加锁保护 worker 启动；补齐 `MainWindow` 与 `SettingsView` 所有 `async void` 异常兜底；`BackupService` 增补 `ContainersRoot` 自身重解析点校验与游戏运行态守护（`allowWhileRunning`）；`InGameNavigator` 实现鼠标停靠 Fail-Closed 与非 UI 线程重扫；`LiveryArchive` 新增总条目上限 `MaxTotalEntries = 5000`。
+  - **内存、渲染与 IO 优化**：`AeroCurveRenderer` 修复 5 处 `SKMaskFilter` 泄漏并拆分为主文件 / 静态层 / 几何三文件；`ThumbnailViewportLoader` 引入 `_flushSignal` 实现空闲零唤醒；`ThumbnailLoader` 改用 `SKCodec.Create` + `GetScaledDimensions` 降采样直出；`HudSurface` 离屏跳过 `AddDirtyRect`；`ObsFramePusher` 复用编码流缓冲区；`BackupService` 限制顶层 JSON 复制 4 MB 并在 `BackupView` 增加 `.fh6restore-*.rollback` 残余回滚提醒横幅；所有 `explorer.exe` 调用统一改为 `UseShellExecute = false` + `ArgumentList`。
+- **交互细节打磨与打包精简**：
+  - 涂装卡片支持左键双击快捷操作，设置页新增「双击涂装卡片」偏好（默认「查看大图」，可切换「3D 预览」）。
+  - 涂装库与调校库右侧详情栏底部容器名改为可点击的文件夹快捷链接，涂装操作按钮精简为整齐的 2×2 布局（「查看大图 / 3D 预览 / 定位到游戏 / 导出涂装包」）。
+  - 3D 预览窗口顶栏简化标题显示并修正俯视图朝向。
+  - 版本号集中由根目录 `Directory.Build.props` 统一管理为 `1.1.0`；发行包改用规范英文包名 `Forza-Toolkit-v1.1.0-win-x64.zip` 并随包生成 UTF-8 无 BOM `SHA256SUMS.txt`；**自 V1.1.0 起发行包内不再附带开发日志**（仅保留面向用户的使用说明）。
+- 测试：Core 246 + Render 89 + App 121（共 456 项全部通过）。
+
 ---
 
 ## 4. V1.0.1 打包结构
@@ -231,7 +254,7 @@ FH6工具箱-V1.0.1/
 
 ## 5. 验证与已知限制
 
-- 单元测试：V1.0.9 Core 195/195、App 110/110 通过。
+- 单元测试：V1.1.0 Core 246/246、Render 89/89、App 121/121（共 456 项全部通过）。
 - 单文件发布在「程序/数据」分离结构下实测可启动，车型表 691 条。
 - 已知限制：
   1. DRS 为遥测推断，不是游戏内部标志。

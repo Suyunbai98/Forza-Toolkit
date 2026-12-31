@@ -737,7 +737,7 @@ function applyCameraPreset(preset) {
       camera.position.set(0, h * 1.18, -maxDim * 1.18);
       break;
     case 'top':
-      camera.position.set(0, maxDim * 1.4, 0.01);
+      camera.position.set(0, maxDim * 1.4, -0.01);
       break;
     case 'hero':
     case 'reset':

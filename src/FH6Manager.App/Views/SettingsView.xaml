@@ -122,6 +122,21 @@
               <Button Content="自动探测" Width="76" Height="32" Margin="8,0,0,0" Click="OnAutoDetectGameDirClick"/>
             </StackPanel>
           </Grid>
+
+          <Border Height="1" Background="{DynamicResource Divider}" Margin="0,14"/>
+
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="140"/>
+              <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+            <TextBlock Text="双击涂装卡片" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center"/>
+            <ComboBox x:Name="LiveryDoubleClickBox" Grid.Column="1" Width="180" HorizontalAlignment="Left"
+                      Style="{StaticResource DarkCombo}" SelectionChanged="OnLiveryDoubleClickChanged">
+              <ComboBoxItem Content="查看大图" Tag="ViewLarge"/>
+              <ComboBoxItem Content="3D 预览" Tag="View3D"/>
+            </ComboBox>
+          </Grid>
         </StackPanel>
       </Border>
 

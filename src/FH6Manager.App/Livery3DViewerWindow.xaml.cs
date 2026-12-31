@@ -208,8 +208,8 @@ public partial class Livery3DViewerWindow : Window
         prevCts?.Cancel();
         var token = cts.Token;
 
-        TitleText.Text = $"{card.CarLabel} — {card.Item.DisplayTitle}";
-        SubtitleText.Text = $"车号 #{card.Item.CarId}";
+        TitleText.Text = card.Item.DisplayTitle;
+        SubtitleText.Text = string.Empty;
         StatusText.Text = "正在解析车模与烘焙双平面贴纸…";
         FallbackPanel.Visibility = Visibility.Collapsed;
 

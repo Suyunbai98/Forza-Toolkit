@@ -40,4 +40,6 @@
   <SolidColorBrush x:Key="CloseHoverBg" Color="#C42B1C"/>
   <SolidColorBrush x:Key="SliderTrackBg" Color="#252B3B"/>
   <SolidColorBrush x:Key="SliderThumbBg" Color="#E6EAF2"/>
+  <SolidColorBrush x:Key="Link" Color="#58A6FF"/>
+  <SolidColorBrush x:Key="LinkHover" Color="#79C0FF"/>
 </ResourceDictionary>

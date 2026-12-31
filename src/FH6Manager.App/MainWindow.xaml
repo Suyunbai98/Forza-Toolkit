@@ -4,7 +4,7 @@
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="FH6 工具箱 V1.0.9" Width="1320" Height="860"
+        Title="FH6 工具箱 V1.1.0" Width="1320" Height="860"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
@@ -85,6 +85,52 @@
         </Setter.Value>
       </Setter>
     </Style>
+    <Style x:Key="FolderLinkButton" TargetType="Button">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="BorderThickness" Value="0"/>
+      <Setter Property="Padding" Value="0"/>
+      <Setter Property="Cursor" Value="Hand"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Link}"/>
+      <Setter Property="FontSize" Value="11"/>
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="Root" Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+              <TextBlock x:Name="Label"
+                         Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}"
+                         Foreground="{TemplateBinding Foreground}"
+                         FontFamily="{TemplateBinding FontFamily}"
+                         FontSize="{TemplateBinding FontSize}"
+                         FontWeight="{TemplateBinding FontWeight}"
+                         TextTrimming="CharacterEllipsis"
+                         TextDecorations="{x:Null}"/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="Label" Property="Foreground" Value="{DynamicResource LinkHover}"/>
+                <Setter TargetName="Label" Property="TextDecorations" Value="Underline"/>
+              </Trigger>
+              <Trigger Property="IsPressed" Value="True">
+                <Setter TargetName="Root" Property="Opacity" Value="0.75"/>
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="Root" Property="Opacity" Value="0.45"/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+      <Style.Triggers>
+        <Trigger Property="Content" Value="{x:Null}">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </Trigger>
+        <Trigger Property="Content" Value="">
+          <Setter Property="Visibility" Value="Collapsed"/>
+        </Trigger>
+      </Style.Triggers>
+    </Style>
   </Window.Resources>
 
   <DockPanel x:Name="ShellRoot" Background="{DynamicResource Bg}">
@@ -164,7 +210,7 @@
             <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
                        LineHeight="19" LineStackingStrategy="BlockLineHeight"/>
             <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
-              <TextBlock x:Name="VersionBadge" Text="V1.0.9" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock x:Name="VersionBadge" Text="V1.1.0" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>
@@ -392,6 +438,7 @@
               <Setter Property="Padding" Value="0"/>
               <Setter Property="Cursor" Value="Hand"/>
               <Setter Property="FocusVisualStyle" Value="{x:Null}"/>
+              <EventSetter Event="MouseDoubleClick" Handler="OnLiveryCardDoubleClick"/>
               <Setter Property="Template">
                 <Setter.Value>
                   <ControlTemplate TargetType="ListBoxItem">
@@ -475,6 +522,7 @@
         <Grid>
           <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
             <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
@@ -598,13 +646,17 @@
                   </TextBlock.Style>
                 </TextBlock>
               </Grid>
-
-              <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,12,0,0"
-                         TextWrapping="Wrap"/>
             </StackPanel>
           </ScrollViewer>
 
-          <Border Grid.Row="1" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
+          <Button Grid.Row="1" Style="{StaticResource FolderLinkButton}"
+                  Margin="20,6,20,10"
+                  DataContext="{Binding Selected}"
+                  Content="{Binding ContainerName}"
+                  Click="OnOpenFolderClick"
+                  ToolTip="点击打开涂装文件夹"/>
+
+          <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
             <StackPanel>
               <Grid>
                 <Grid.ColumnDefinitions>
@@ -614,17 +666,15 @@
                 <Grid.RowDefinitions>
                   <RowDefinition Height="34"/>
                   <RowDefinition Height="34"/>
-                  <RowDefinition Height="34"/>
                 </Grid.RowDefinitions>
 
                 <Button Grid.Row="0" Grid.Column="0" Content="查看大图" Click="OnViewLargeClick" Margin="0,0,4,4"/>
                 <Button Grid.Row="0" Grid.Column="1" Content="3D 预览" Click="OnView3DClick" Margin="4,0,0,4"
                         ToolTip="只读加载游戏本地车模并在独立展厅窗口中 3D 预览当前涂装"/>
-                <Button Grid.Row="1" Grid.Column="0" Content="打开文件夹" Click="OnOpenFolderClick" Margin="0,4,4,4"/>
-                <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="1" Content="定位到游戏" Click="OnNavigateToGameClick"
-                        Margin="4,4,0,4"
+                <Button x:Name="NavigateButton" Grid.Row="1" Grid.Column="0" Content="定位到游戏" Click="OnNavigateToGameClick"
+                        Margin="0,4,4,0"
                         ToolTip="请在游戏内打开「我的设计」并停在 1行1列；发送期间按钮变为「取消定位」"/>
-                <Button Grid.Row="2" Grid.ColumnSpan="2" Content="导出涂装包" Click="OnExportClick" Margin="0,4,0,0"
+                <Button Grid.Row="1" Grid.Column="1" Content="导出涂装包" Click="OnExportClick" Margin="4,4,0,0"
                         Background="{DynamicResource Accent}" Foreground="{DynamicResource AccentText}" BorderThickness="0"/>
               </Grid>
               <TextBlock Text="定位请在游戏内打开「我的设计」并停在 1行1列；发送期间可再次点击按钮取消。"
@@ -798,6 +848,7 @@
           <Grid.RowDefinitions>
             <RowDefinition Height="*"/>
             <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
           </Grid.RowDefinitions>
 
           <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto">
@@ -905,21 +956,18 @@
                   </TextBlock.Style>
                 </TextBlock>
               </Grid>
-
-              <TextBlock Text="{Binding ContainerName}" Foreground="{DynamicResource TextFaint}" FontSize="10" Margin="0,12,0,0"
-                         TextWrapping="Wrap"/>
             </StackPanel>
           </ScrollViewer>
 
-          <Border Grid.Row="1" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"/>
-                <ColumnDefinition Width="*"/>
-              </Grid.ColumnDefinitions>
-              <Button Grid.Column="0" FontSize="13" Content="打开文件夹" Click="OnTuningOpenFolderClick" Height="34" Margin="0,0,4,0"/>
-              <Button Grid.Column="1" FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Height="34" Margin="4,0,0,0"/>
-            </Grid>
+          <Button Grid.Row="1" Style="{StaticResource FolderLinkButton}"
+                  Margin="20,6,20,10"
+                  DataContext="{Binding Tuning.Selected}"
+                  Content="{Binding ContainerName}"
+                  Click="OnTuningOpenFolderClick"
+                  ToolTip="点击打开调校文件夹"/>
+
+          <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
+            <Button FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Height="34"/>
           </Border>
         </Grid>
       </Border>
