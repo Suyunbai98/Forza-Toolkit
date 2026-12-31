@@ -1,14 +1,9 @@
 # FH6 工具箱（Forza Toolkit）
 
-[![Version](https://img.shields.io/badge/Version-V1.1.0-e11d48?style=flat)](https://github.com/Suyunbai98/Forza-Toolkit/releases)
-[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d6?style=flat&logo=windows)](https://github.com/Suyunbai98/Forza-Toolkit)
+[![Version](https://img.shields.io/github/v/tag/Suyunbai98/Forza-Toolkit?sort=semver&style=flat&label=Version&color=e11d48)](https://github.com/Suyunbai98/Forza-Toolkit/releases)
 [![.NET](https://img.shields.io/badge/.NET-10.0-512bd4?style=flat&logo=dotnet)](https://dotnet.microsoft.com/download/dotnet/10.0)
-[![Stack](https://img.shields.io/badge/Stack-WPF%20%7C%20SkiaSharp%20%7C%20Three.js-0ea5e9?style=flat)](docs/ARCHITECTURE.md)
-[![Tests](https://img.shields.io/badge/Tests-456%20Passed-22c55e?style=flat)](scripts/verify-windows.ps1)
+[![Platform](https://img.shields.io/badge/Platform-Windows%2010%2F11%20x64-0078d6?style=flat&logo=windows)](https://github.com/Suyunbai98/Forza-Toolkit)
 [![License](https://img.shields.io/badge/License-MIT-f59e0b?style=flat)](LICENSE)
-[![GitHub](https://img.shields.io/github/v/tag/Suyunbai98/Forza-Toolkit?style=flat&logo=github&label=GitHub&color=24292f)](https://github.com/Suyunbai98/Forza-Toolkit)
-[![GitHub Stars](https://img.shields.io/github/stars/Suyunbai98/Forza-Toolkit?style=flat&logo=github&color=eab308)](https://github.com/Suyunbai98/Forza-Toolkit/stargazers)
-[![Gitee](https://img.shields.io/badge/Gitee-Forza--Toolkit-c71d23?style=flat&logo=gitee)](https://gitee.com/suyunbai/Forza-Toolkit)
 
 **FH6 工具箱**是一款面向 *Forza Horizon 6*（部分协议与存档模型兼顾 FH5 边界隔离）的本地存档管理、涂装/调校浏览、**3D 涂装预览展厅**、事务级备份恢复、**双源在线热更新**与实时遥测 HUD / OBS 推流桌面工具。
 
