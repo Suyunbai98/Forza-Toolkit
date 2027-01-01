@@ -744,6 +744,7 @@ public sealed class MainViewModel : INotifyPropertyChanged, IDisposable
 
     public async Task ReloadAfterCatalogUpdateAsync()
     {
+        Livery3DService.Instance.InvalidateCarCatalog();
         if (SelectedProfile is not null) await LoadLiveryAsync(SelectedProfile);
 
         Tuning.Reset();

@@ -42,7 +42,7 @@ internal static class Program
             foreach (var arg in args)
                 start.ArgumentList.Add(arg);
 
-            Process.Start(start);
+            using var _ = Process.Start(start);
             return 0;
         }
         catch (Exception ex)

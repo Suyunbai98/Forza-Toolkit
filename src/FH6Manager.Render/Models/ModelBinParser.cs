@@ -78,7 +78,7 @@ public sealed class ParsedModelBin
 /// Forza Horizon 6 .modelbin 干净室解析器（burG v1.1 / Modl 1.4 / Mesh 1.12 / VLay 1.1 / VerB 1.1 / IndB 1.0）。
 /// 支持 3D 车模网格与 Vinyls.zip 内 2D 拉花图元三角网。
 /// </summary>
-public static class ModelBinParser
+public static partial class ModelBinParser
 {
     private const int MeshTailTransformBytes = 112; // 5 * uvBounds(16B) + posScale(16B) + posTranslate(16B)
     private static readonly Regex SwatchbinPathRegex = new(
@@ -113,7 +113,9 @@ public static class ModelBinParser
             chunkVersions.TryAdd(b.Tag, b.VersionText);
 
         var materials = ParseMaterials(grub, raw, sourceName);
-        var matById = materials.ToDictionary(m => m.Id);
+        var matById = new Dictionary<int, ParsedMaterial>(materials.Count);
+        foreach (var m in materials)
+            matById[m.Id] = m;
 
         var worldBones = ParseSkeletonWorldMatrices(grub, raw);
         var layouts = ParseVertexLayouts(grub, raw);
@@ -243,20 +245,32 @@ public static class ModelBinParser
         Vector3 posTranslate,
         Matrix4x4? boneWorld)
     {
-        // 提取全局索引列表
+        // 提取全局索引列表（先校验 stride 与边界再分配）
+        var ibStride = ib.Stride > 0 ? ib.Stride : (ib.DxgiFormat == 42 ? 4 : 2);
+        if (ibStride is not (2 or 4)) return null;
+        if (indexCount == 0 || ((long)startIndex + indexCount) * ibStride > ib.Data.Length) return null;
+
         var rawIndices = new int[indexCount];
         var minIdx = int.MaxValue;
         var maxIdx = int.MinValue;
-        var ibStride = ib.Stride > 0 ? ib.Stride : (ib.DxgiFormat == 42 ? 4 : 2);
 
         for (var i = 0; i < indexCount; i++)
         {
             var bytePos = ((long)startIndex + i) * ibStride;
             if (bytePos < 0 || bytePos + ibStride > ib.Data.Length) return null;
 
-            var idx = ibStride == 4
-                ? (int)BinaryPrimitives.ReadUInt32LittleEndian(ib.Data.AsSpan((int)bytePos, 4))
-                : BinaryPrimitives.ReadUInt16LittleEndian(ib.Data.AsSpan((int)bytePos, 2));
+            int idx;
+            if (ibStride == 4)
+            {
+                var rawU32 = BinaryPrimitives.ReadUInt32LittleEndian(ib.Data.AsSpan((int)bytePos, 4));
+                if (rawU32 > 2_000_000u) return null;
+                idx = (int)rawU32;
+            }
+            else
+            {
+                idx = BinaryPrimitives.ReadUInt16LittleEndian(ib.Data.AsSpan((int)bytePos, 2));
+            }
+
             rawIndices[i] = idx;
             if (idx < minIdx) minIdx = idx;
             if (idx > maxIdx) maxIdx = idx;
@@ -296,7 +310,9 @@ public static class ModelBinParser
             var rIdx = rawIndices[i];
             if (!remap.TryGetValue(rIdx, out var outIdx))
             {
-                var vIndex = rIdx + baseVertex;
+                var vIndexLong = (long)rIdx + baseVertex;
+                if (vIndexLong < 0 || vIndexLong > int.MaxValue) return null;
+                var vIndex = (int)vIndexLong;
                 float? normalXFromPosW = null;
                 if (!TryReadPositionAndNormalX(posStream.Buffer, posStream.Binding, posElem, vIndex, out var rawPos, out normalXFromPosW))
                     rawPos = Vector3.Zero;
@@ -345,6 +361,13 @@ public static class ModelBinParser
             }
 
             outIndices[i] = outIdx;
+        }
+
+        // 若骨骼世界矩阵含负行列式（镜像翻转），同步翻转三角形绕序以保持正面朝外
+        if (boneWorld is { } bwDet && Determinant3x3(bwDet) < 0f)
+        {
+            for (var i = 0; i + 2 < outIndices.Length; i += 3)
+                (outIndices[i + 1], outIndices[i + 2]) = (outIndices[i + 2], outIndices[i + 1]);
         }
 
         // 若缺少法线元素，自动计算平滑面法线兜底
@@ -694,365 +717,6 @@ public static class ModelBinParser
         return (names, world);
     }
 
-    public static string? BuildBadgeTextureKey(string? baseTex, string? alphaTex)
-    {
-        var hasBase = !string.IsNullOrWhiteSpace(baseTex);
-        var hasAlpha = !string.IsNullOrWhiteSpace(alphaTex);
-        if (!hasBase && !hasAlpha) return null;
-        if (!hasAlpha) return baseTex;
-        return $"{(hasBase ? baseTex : "chrome")}|{alphaTex}";
-    }
-
-    public static string? BuildBadgeTextureKey(ParsedSubMesh mesh)
-    {
-        var baseKey = !string.IsNullOrWhiteSpace(mesh.BadgeTexturePath) ? mesh.BadgeTexturePath : mesh.BadgeTextureName;
-        var alphaKey = !string.IsNullOrWhiteSpace(mesh.BadgeAlphaTexturePath) ? mesh.BadgeAlphaTexturePath : mesh.BadgeAlphaTextureName;
-        var rmaoKey = mesh.BadgeRmaoTexturePath;
-        var nrmlKey = mesh.BadgeNormalTexturePath;
-        var hasBase = !string.IsNullOrWhiteSpace(baseKey);
-        var hasAlpha = !string.IsNullOrWhiteSpace(alphaKey);
-        var hasRmao = !string.IsNullOrWhiteSpace(rmaoKey);
-        var hasNrml = !string.IsNullOrWhiteSpace(nrmlKey);
-        var hasTint = mesh.BadgeTintRgb.HasValue;
-
-        if (!hasBase && !hasAlpha && !hasRmao && !hasNrml)
-            return null;
-
-        if (hasBase && !hasAlpha && !hasRmao && !hasNrml && !hasTint)
-            return baseKey;
-
-        var parts = new List<string>(5);
-        parts.Add(hasBase ? baseKey! : "chrome");
-        if (hasAlpha) parts.Add($"a:{alphaKey}");
-        if (hasRmao) parts.Add($"r:{rmaoKey}");
-        if (hasNrml) parts.Add($"n:{nrmlKey}");
-        if (hasTint) parts.Add($"t:{mesh.BadgeTintRgb!.Value:X6}");
-        return string.Join('|', parts);
-    }
-
-    internal static uint? TryExtractMtprTintRgb(ReadOnlySpan<byte> matIBytes)
-    {
-        ReadOnlySpan<byte> scan = matIBytes;
-        if (GrubContainer.IsGrub(matIBytes))
-        {
-            try
-            {
-                var inner = GrubContainer.Parse(matIBytes.ToArray());
-                var mtpr = inner.GetBlobs("MTPR").FirstOrDefault();
-                if (mtpr is not null)
-                    scan = mtpr.GetDataSpan(inner.RawData);
-            }
-            catch
-            {
-                // 回退直接扫描原始 MatI 字节
-            }
-        }
-
-        ReadOnlySpan<byte> sig = [0x03, 0x04, 0xB6, 0x46, 0xA9, 0x53];
-        var idx = scan.IndexOf(sig);
-        while (idx >= 0)
-        {
-            var floatOff = idx + 28;
-            if (floatOff + 16 <= scan.Length)
-            {
-                var r = BinaryPrimitives.ReadSingleLittleEndian(scan[floatOff..]);
-                var g = BinaryPrimitives.ReadSingleLittleEndian(scan[(floatOff + 4)..]);
-                var b = BinaryPrimitives.ReadSingleLittleEndian(scan[(floatOff + 8)..]);
-                var a = BinaryPrimitives.ReadSingleLittleEndian(scan[(floatOff + 12)..]);
-                if (float.IsFinite(r) && float.IsFinite(g) && float.IsFinite(b) && float.IsFinite(a)
-                    && r >= 0f && r <= 1.5f && g >= 0f && g <= 1.5f && b >= 0f && b <= 1.5f && a >= 0.01f)
-                {
-                    return ((uint)LinearToSrgbByte(r) << 16)
-                           | ((uint)LinearToSrgbByte(g) << 8)
-                           | LinearToSrgbByte(b);
-                }
-            }
-
-            var nextStart = idx + sig.Length;
-            if (nextStart >= scan.Length) break;
-            var rel = scan[nextStart..].IndexOf(sig);
-            idx = rel < 0 ? -1 : nextStart + rel;
-        }
-
-        return null;
-    }
-
-    private static byte LinearToSrgbByte(float v)
-    {
-        var c = Math.Clamp(v, 0f, 1f);
-        var s = c <= 0.0031308f ? 12.92f * c : 1.055f * MathF.Pow(c, 1f / 2.4f) - 0.055f;
-        return (byte)Math.Clamp((int)MathF.Round(s * 255f), 0, 255);
-    }
-
-    private static string NormalizeRelativeTexturePath(string pathWithBackslashes)
-    {
-        var p = pathWithBackslashes.Replace('\\', '/').TrimStart('/');
-        string[] prefixes =
-        [
-            "game:/media/cars/_library/textures/",
-            "media/cars/_library/textures/",
-            "game:/media/cars/",
-            "media/cars/",
-            "_library/textures/",
-        ];
-        foreach (var prefix in prefixes)
-        {
-            var idx = p.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
-            if (idx >= 0)
-            {
-                p = p[(idx + prefix.Length)..];
-                break;
-            }
-        }
-        return p.TrimStart('/');
-    }
-
-    private static bool IsBadgeFolderPath(string pathWithBackslashes) =>
-        pathWithBackslashes.Contains(@"\mfr\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\mfr_model\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\mfr_plates\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\mfr_trimlevel\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\mfr_partsbrands\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\amw_badges\swatches\", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsSymbolsFolderPath(string pathWithBackslashes) =>
-        pathWithBackslashes.Contains(@"\symbols\swatches\", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsExcludedDetailFolderPath(string pathWithBackslashes) =>
-        pathWithBackslashes.Contains(@"\screws\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\geometricpatterns\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\plastic\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\grilles\swatches\", StringComparison.OrdinalIgnoreCase)
-        || pathWithBackslashes.Contains(@"\fabric\swatches\", StringComparison.OrdinalIgnoreCase);
-
-    private static bool IsBadgeNamedMaterial(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return false;
-        var n = name.ToLowerInvariant();
-        if (n.Contains("valve_cap") || n.Contains("valvecap")) return false;
-        return n.Contains("centercap")
-               || n.Contains("center_cap")
-               || n.Contains("hubcap")
-               || n.Contains("wheel_cap")
-               || n.Contains("wheel_logo")
-               || n.Contains("wheel_badge")
-               || n.Contains("wheel_emblem")
-               || n.Contains("car_badge")
-               || n.Contains("emblem")
-               || n.Contains("mfr_logo");
-    }
-
-    private static bool IsNonBodySecondaryPaintPart(string sourceName, string materialName)
-    {
-        var file = Path.GetFileName(sourceName ?? string.Empty).ToLowerInvariant();
-        if (file.Contains("suspension")
-            || file.Contains("controlarm")
-            || file.Contains("spring")
-            || file.Contains("strut")
-            || file.Contains("undercarriage")
-            || file.Contains("chassis")
-            || file.Contains("engine")
-            || file.Contains("wheel")
-            || file.Contains("rotor")
-            || file.Contains("caliper")
-            || file.Contains("interior")
-            || file.Contains("trunkbay")
-            || file.Contains("enginebay")
-            || file.Contains("hoodliner")
-            || file.Contains("trunkliner")
-            || file.Contains("doorsill")
-            || file.Contains("doorjamb"))
-        {
-            return true;
-        }
-
-        var mat = (materialName ?? string.Empty).ToLowerInvariant();
-        return mat.Contains("hood_pin") || mat.Contains("blackglass");
-    }
-
-    private static MaterialRole RefineRoleByShader(
-        string ascii,
-        string sourceName,
-        string materialName,
-        MaterialRole nameRole)
-    {
-        var match = MaterialBinPathRegex.Match(ascii);
-        if (!match.Success)
-            return nameRole;
-
-        var shader = match.Groups[1].Value.Replace('\\', '/').ToLowerInvariant();
-
-        // 主车身漆与基础涂装着色器：权威判定为 BodyPaint（保留已有 BodyLivery 语义），
-        // 避免艺术家自定义材质名（如 car_paint / backfacinggeo / polarsilver / paint / bumperF_a_LODS0）漏接车身涂装。
-        if (shader.EndsWith("/carpaint.materialbin", StringComparison.Ordinal)
-            || shader.Equals("carpaint.materialbin", StringComparison.Ordinal)
-            || shader.EndsWith("/trafficcarpaint.materialbin", StringComparison.Ordinal)
-            || shader.EndsWith("_baselivery.materialbin", StringComparison.Ordinal))
-        {
-            return nameRole == MaterialRole.BodyLivery ? MaterialRole.BodyLivery : MaterialRole.BodyPaint;
-        }
-
-        // 第二漆组着色器（如可喷漆硬顶、尾翼、侧裙、双色车身等）：排除底盘/悬架/机舱等非外板件后归为 BodyPaint。
-        if (shader.EndsWith("/carpaint_secondary.materialbin", StringComparison.Ordinal)
-            || shader.Equals("carpaint_secondary.materialbin", StringComparison.Ordinal))
-        {
-            if (nameRole is MaterialRole.BodyPaint or MaterialRole.BodyLivery)
-                return nameRole;
-            if (!IsNonBodySecondaryPaintPart(sourceName, materialName))
-                return MaterialRole.BodyPaint;
-            return nameRole;
-        }
-
-        // 车窗玻璃着色器（可承接车窗 Plane 1 涂装）：修复 Material__221 / clr_gls / Label_CH1 等命名导致的漏窗贴图。
-        if (shader.EndsWith("/glass_windshield.materialbin", StringComparison.Ordinal)
-            || shader.EndsWith("/glass_window_side.materialbin", StringComparison.Ordinal)
-            || shader.EndsWith("/glass_window_rear.materialbin", StringComparison.Ordinal)
-            || shader.EndsWith("/glass_window_limotint.materialbin", StringComparison.Ordinal))
-        {
-            return MaterialRole.Glass;
-        }
-
-        return nameRole;
-    }
-
-    private static List<ParsedMaterial> ParseMaterials(GrubContainer grub, ReadOnlySpan<byte> raw, string sourceName)
-    {
-        var list = new List<ParsedMaterial>();
-        var idx = 0;
-        foreach (var blob in grub.GetBlobs("MatI"))
-        {
-            var id = (int)(blob.TryGetId(raw) ?? (uint)idx);
-            var name = blob.TryGetName(raw) ?? $"Material_{id}";
-            string? badgeTex = null;
-            string? badgeAlphaTex = null;
-            string? badgeTexPath = null;
-            string? badgeAlphaPath = null;
-            string? badgeRmaoPath = null;
-            string? badgeNormalPath = null;
-            uint? badgeTintRgb = null;
-
-            var blobData = blob.GetDataSpan(raw);
-            var ascii = Encoding.ASCII.GetString(blobData);
-            var role = RefineRoleByShader(ascii, sourceName, name, ClassifyMaterial(name));
-            var normalized = ascii.Replace('/', '\\');
-            var isExplicitBadgeShader = ascii.Contains("mfr_badge", StringComparison.OrdinalIgnoreCase)
-                                        || ascii.Contains("mfr_wheel_badge", StringComparison.OrdinalIgnoreCase);
-            var hasBadgeFolder = IsBadgeFolderPath(normalized);
-            var hasSymbolsFolder = IsSymbolsFolderPath(normalized);
-            var isBadgeNamed = IsBadgeNamedMaterial(name);
-
-            // 车身车漆与涂装材质始终优先受保护，禁止被徽标扫描规则覆写为 Badge
-            var shouldSkipForPaint = role is (MaterialRole.BodyPaint or MaterialRole.BodyLivery);
-            var shouldScan = !shouldSkipForPaint && (
-                isExplicitBadgeShader
-                || hasBadgeFolder
-                || (hasSymbolsFolder && (isBadgeNamed
-                                         || ascii.Contains("wheelpaint_ch1", StringComparison.OrdinalIgnoreCase)
-                                         || ascii.Contains("detail_metallic_ch1", StringComparison.OrdinalIgnoreCase)
-                                         || ascii.Contains("paintedmetal_ch1", StringComparison.OrdinalIgnoreCase)
-                                         || ascii.Contains("label_", StringComparison.OrdinalIgnoreCase))));
-
-            if (shouldScan)
-            {
-                string? badgeBasePath = null;
-                string? surfaceBasePath = null;
-                string? foundAlphaPath = null;
-                string? foundRmaoPath = null;
-                string? foundNormalPath = null;
-
-                foreach (Match match in SwatchbinPathRegex.Matches(ascii))
-                {
-                    var rawPath = match.Groups[1].Value.Replace('/', '\\');
-                    var fileName = Path.GetFileName(rawPath);
-                    if (string.IsNullOrWhiteSpace(fileName)) continue;
-                    if (fileName.Contains("flat_texture", StringComparison.OrdinalIgnoreCase)) continue;
-                    if (IsExcludedDetailFolderPath(rawPath)) continue;
-
-                    var relPath = NormalizeRelativeTexturePath(rawPath);
-                    var fn = fileName.ToLowerInvariant();
-                    var inBadgeOrSymbols = IsBadgeFolderPath(rawPath) || IsSymbolsFolderPath(rawPath);
-
-                    var isNormal = fn.Contains("_nrml_") || fn.Contains("_normal_") || fn.Contains("_nrm_");
-                    var isRmao = fn.Contains("_rmao_") || fn.Contains("_glos_");
-                    var isMask = (fn.Contains("_alpha_") || fn.Contains("_opac_") || fn.Contains("_mask_"))
-                                 && !fn.Contains("basecoloralpha");
-                    var isColor = !isNormal && !isRmao && !isMask
-                                  && !fn.Contains("_rough") && !fn.Contains("_metal") && !fn.Contains("_ao_")
-                                  && (fn.Contains("basecolor")
-                                      || fn.Contains("_diff")
-                                      || fn.Contains("_albedo")
-                                      || fn.Contains("_col_")
-                                      || fn.Contains("_color")
-                                      || fn.Contains("_bc_"));
-
-                    if (inBadgeOrSymbols)
-                    {
-                        if (badgeBasePath is null && isColor)
-                            badgeBasePath = relPath;
-                        else if (foundAlphaPath is null && isMask)
-                            foundAlphaPath = relPath;
-                        else if (foundRmaoPath is null && isRmao)
-                            foundRmaoPath = relPath;
-                        else if (foundNormalPath is null && isNormal)
-                            foundNormalPath = relPath;
-                    }
-                    else if (surfaceBasePath is null && (isColor || fn.Contains("_chrome_")))
-                    {
-                        surfaceBasePath = relPath;
-                    }
-                }
-
-                if (badgeBasePath is not null)
-                {
-                    badgeTexPath = badgeBasePath;
-                    badgeTex = Path.GetFileName(badgeBasePath);
-                    badgeAlphaPath = foundAlphaPath;
-                    badgeAlphaTex = foundAlphaPath is null ? null : Path.GetFileName(foundAlphaPath);
-                    badgeRmaoPath = foundRmaoPath;
-                    badgeNormalPath = foundNormalPath;
-                    badgeTintRgb = TryExtractMtprTintRgb(blobData);
-                    role = MaterialRole.Badge;
-                }
-                else if (foundAlphaPath is not null)
-                {
-                    badgeTexPath = surfaceBasePath;
-                    badgeTex = surfaceBasePath is null ? null : Path.GetFileName(surfaceBasePath);
-                    badgeAlphaPath = foundAlphaPath;
-                    badgeAlphaTex = Path.GetFileName(foundAlphaPath);
-                    badgeRmaoPath = foundRmaoPath;
-                    badgeNormalPath = foundNormalPath;
-                    badgeTintRgb = TryExtractMtprTintRgb(blobData);
-                    role = MaterialRole.Badge;
-                }
-                else if ((foundRmaoPath is not null || foundNormalPath is not null)
-                         && (isExplicitBadgeShader || hasBadgeFolder))
-                {
-                    badgeTexPath = surfaceBasePath;
-                    badgeTex = surfaceBasePath is null ? null : Path.GetFileName(surfaceBasePath);
-                    badgeRmaoPath = foundRmaoPath;
-                    badgeNormalPath = foundNormalPath;
-                    badgeTintRgb = TryExtractMtprTintRgb(blobData);
-                    role = MaterialRole.Badge;
-                }
-            }
-
-            list.Add(new ParsedMaterial(
-                id,
-                name,
-                role,
-                badgeTex,
-                badgeAlphaTex,
-                badgeTexPath,
-                badgeAlphaPath,
-                badgeRmaoPath,
-                badgeNormalPath,
-                badgeTintRgb));
-            idx++;
-        }
-
-        return list;
-    }
-
     private static Dictionary<int, VLayout> ParseVertexLayouts(GrubContainer grub, ReadOnlySpan<byte> raw)
     {
         var result = new Dictionary<int, VLayout>();
@@ -1073,9 +737,10 @@ public static class ModelBinParser
             for (var s = 0; s < semCount; s++)
             {
                 if (pos + 4 > data.Length) break;
-                var len = (int)BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
+                var lenU = BinaryPrimitives.ReadUInt32LittleEndian(data[pos..]);
                 pos += 4;
-                if (len < 0 || pos + len > data.Length) break;
+                if (lenU > (uint)(data.Length - pos)) break;
+                var len = (int)lenU;
                 semNames.Add(Encoding.ASCII.GetString(data.Slice(pos, len)).TrimEnd('\0'));
                 pos += len;
             }
@@ -1100,6 +765,7 @@ public static class ModelBinParser
 
                 var semName = nameIdx < semNames.Count ? semNames[nameIdx] : "UNKNOWN";
                 var currentOffset = slotOffsets.GetValueOrDefault(inputSlot, 0);
+                if (aligned != uint.MaxValue && aligned > int.MaxValue) continue;
                 var elemOffset = aligned == uint.MaxValue ? currentOffset : (int)aligned;
 
                 elements.Add(new VLayoutElement(semName, semIdx, inputSlot, dxgi, elemOffset));
@@ -1138,47 +804,6 @@ public static class ModelBinParser
         return result;
     }
 
-    public static MaterialRole ClassifyMaterial(string name)
-    {
-        if (string.IsNullOrWhiteSpace(name)) return MaterialRole.Other;
-        var n = name.ToLowerInvariant();
-        if (n.Contains("livery")) return MaterialRole.BodyLivery;
-        if (n.Contains("carpaint") || n.Contains("car_paint")) return MaterialRole.BodyPaint;
-
-        // 仅按 '|' 前的主材质名分类，防止 '|steeringwheel_a' 等部件后缀误触发 'wheel' → Rim
-        var pipeIdx = n.IndexOf('|');
-        var primary = pipeIdx >= 0 ? n[..pipeIdx] : n;
-
-        if (primary.Contains("glass") || primary.Contains("gls_") || primary.Contains("windshield") || primary.Contains("windsheild") || primary.Contains("window")) return MaterialRole.Glass;
-        if (primary.Contains("chrome")) return MaterialRole.Chrome;
-        if (primary.Contains("tire") || primary.Contains("tyre") || primary.Contains("rubber") || primary.Contains("tread") || primary.Contains("scaling_text") || primary.Contains("sidewall")) return MaterialRole.Tire;
-        if (primary.Contains("leather") || primary.Contains("fabric") || primary.Contains("carpet") || primary.Contains("alcantara") ||
-            primary.Contains("suede") || primary.Contains("stitch") || primary.Contains("interior") || primary.Contains("speaker") ||
-            primary.Contains("seat") || primary.Contains("dash"))
-            return MaterialRole.Interior;
-        if (primary.Contains("plastic") || primary.Contains("carbon") || primary.Contains("grille") || primary.Contains("grill") ||
-            primary.Contains("trim") || primary.Contains("painted_metal") || primary.Contains("undercarriage") ||
-            primary.Contains("frame") || primary.Contains("backfacing") || primary.Contains("backface"))
-            return MaterialRole.Trim;
-        if (primary.Contains("rotor"))
-            return MaterialRole.BrakeRotor;
-        if (primary.Contains("caliper"))
-            return MaterialRole.BrakeCaliper;
-        if (primary.Contains("wheellip") || primary.Contains("rim_lip") ||
-            primary == "lip" || primary.EndsWith("_lip") || primary.StartsWith("lip_") ||
-            primary.Contains("lug") || primary.Contains("bolt"))
-            return MaterialRole.RimLip;
-        if (primary.Contains("barrel") || primary.Contains("rim_inner") ||
-            primary.Contains("wheel_inner") || primary.Contains("drum"))
-            return MaterialRole.RimInner;
-        if (primary.Contains("rim") ||
-            (primary.Contains("wheel") && !primary.Contains("steeringwheel")) ||
-            primary.Contains("hub"))
-            return MaterialRole.Rim;
-        if (primary.Contains("light") || primary.Contains("lamp") || primary.Contains("emit") || primary.Contains("bulb") || primary.Contains("digitalgauge")) return MaterialRole.Light;
-        return MaterialRole.Other;
-    }
-
     private static bool IsLod0(byte lodStart, string name)
     {
         if (name.Contains("__SLOD", StringComparison.OrdinalIgnoreCase)) return false;
@@ -1214,6 +839,11 @@ public static class ModelBinParser
         BinaryPrimitives.ReadSingleLittleEndian(s[0..]),
         BinaryPrimitives.ReadSingleLittleEndian(s[4..]),
         BinaryPrimitives.ReadSingleLittleEndian(s[8..]));
+
+    private static float Determinant3x3(in Matrix4x4 m) =>
+        m.M11 * (m.M22 * m.M33 - m.M23 * m.M32) -
+        m.M12 * (m.M21 * m.M33 - m.M23 * m.M31) +
+        m.M13 * (m.M21 * m.M32 - m.M22 * m.M31);
 
     private static bool IsFinite(Vector3 v) =>
         float.IsFinite(v.X) && float.IsFinite(v.Y) && float.IsFinite(v.Z);

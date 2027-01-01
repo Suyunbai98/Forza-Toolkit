@@ -250,4 +250,50 @@ public sealed class UpdateCheckServiceTests : IDisposable
         Assert.Equal(UpdateCheckStatus.Failed, result.Status);
         Assert.Null(result.Release);
     }
+
+    [Fact]
+    public async Task ClockRollbackDoesNotPermanentlyBlockAutoCheck()
+    {
+        var requests = 0;
+        var ghHttp = new HttpClient(new StubHandler((_, _) =>
+        {
+            requests++;
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(GitHubJson("v1.1.1"), Encoding.UTF8, "application/json"),
+            });
+        }));
+
+        var now = new DateTimeOffset(2027, 1, 1, 12, 0, 0, TimeSpan.Zero);
+        var service = new UpdateCheckService(
+            [new GitHubReleaseProvider(ghHttp)],
+            new UpdateCacheStore(_cachePath),
+            () => now);
+
+        await service.CheckAsync(AppVersion.Parse("1.1.0"), new UpdateCheckOptions(Force: false));
+        Assert.Equal(1, requests);
+
+        // 系统时钟回拨 2 小时：不应被判定仍在冷却期而永久跳过检查
+        now = now.AddHours(-2);
+        await service.CheckAsync(AppVersion.Parse("1.1.0"), new UpdateCheckOptions(Force: false));
+        Assert.Equal(2, requests);
+    }
+
+    [Fact]
+    public async Task TagWithPreReleaseSuffixFilteredEvenWhenFlagIsFalse()
+    {
+        var ghHttp = new HttpClient(new StubHandler((_, _) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(GitHubJson("v2.0.0-beta.1"), Encoding.UTF8, "application/json"),
+            })));
+
+        var service = new UpdateCheckService(
+            [new GitHubReleaseProvider(ghHttp)],
+            new UpdateCacheStore(_cachePath));
+
+        var result = await service.CheckAsync(AppVersion.Parse("1.1.0"), new UpdateCheckOptions(Force: true));
+        Assert.Equal(UpdateCheckStatus.Failed, result.Status);
+        Assert.Null(result.Release);
+    }
 }

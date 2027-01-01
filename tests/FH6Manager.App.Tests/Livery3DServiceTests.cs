@@ -39,4 +39,51 @@ public sealed class Livery3DServiceTests
         lease2!.Dispose();
         Assert.Equal(1, tracked.DisposeCount);
     }
+
+    [Fact]
+    public void WriteLiveTexturesUsesUniqueGenerationsAndPrunesStaleSessionFiles()
+    {
+        var service = new Livery3DService();
+        var stale = System.IO.Path.Combine(service.LiveCacheDir, "body_oldsession_999.png");
+        System.IO.Directory.CreateDirectory(service.LiveCacheDir);
+        System.IO.File.WriteAllBytes(stale, [1, 2, 3]);
+
+        try
+        {
+            var g1 = service.NextRenderGeneration();
+            var g2 = service.NextRenderGeneration();
+            Assert.True(g2 > g1);
+
+            var (b1, _) = service.WriteLiveTextures(g1, [0x89, 0x50], []);
+            var (b2, _) = service.WriteLiveTextures(g2, [0x89, 0x51], []);
+            Assert.NotNull(b1);
+            Assert.NotNull(b2);
+            Assert.NotEqual(b1, b2);
+            Assert.False(System.IO.File.Exists(stale));
+        }
+        finally
+        {
+            service.DisposeNow();
+        }
+    }
+
+    [Fact]
+    public void InvalidateCarCatalogReloadsFreshInstance()
+    {
+        var service = new Livery3DService();
+        try
+        {
+            var first = service.GetCarCatalog();
+            var cached = service.GetCarCatalog();
+            Assert.Same(first, cached);
+
+            service.InvalidateCarCatalog();
+            var refreshed = service.GetCarCatalog();
+            Assert.NotSame(first, refreshed);
+        }
+        finally
+        {
+            service.DisposeNow();
+        }
+    }
 }

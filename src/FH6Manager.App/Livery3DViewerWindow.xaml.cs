@@ -8,6 +8,7 @@ using FH6Manager.App.Services;
 using FH6Manager.App.ViewModels;
 using FH6Manager.Core.Cars;
 using FH6Manager.Render.Baking;
+using FH6Manager.Render.IO;
 using FH6Manager.Render.Livery;
 using FH6Manager.Render.Models;
 using Microsoft.Web.WebView2.Core;
@@ -26,6 +27,7 @@ public partial class Livery3DViewerWindow : Window
     private CancellationTokenSource? _loadCts;
     private bool _webViewReady;
     private bool _webViewInitialized;
+    private bool _webViewFailed;
     private bool _isClosed;
     private bool _loadingResolution = true;
     private bool _updatingBodyKits;
@@ -94,16 +96,22 @@ public partial class Livery3DViewerWindow : Window
             core.Settings.AreDefaultContextMenusEnabled = false;
             core.Settings.AreDevToolsEnabled = false;
             core.Settings.IsStatusBarEnabled = false;
+            core.Settings.AreBrowserAcceleratorKeysEnabled = false;
+            core.Settings.IsZoomControlEnabled = false;
+            core.Settings.AreHostObjectsAllowed = false;
+            core.Settings.IsBuiltInErrorPageEnabled = false;
 
             var viewerDir = Path.Combine(AppContext.BaseDirectory, "Assets", "Viewer3D");
             core.SetVirtualHostNameToFolderMapping(ViewerHost, viewerDir, CoreWebView2HostResourceAccessKind.Allow);
             core.SetVirtualHostNameToFolderMapping(ModelsHost, _service.ModelsCacheDir, CoreWebView2HostResourceAccessKind.Allow);
             core.SetVirtualHostNameToFolderMapping(LiveHost, _service.LiveCacheDir, CoreWebView2HostResourceAccessKind.Allow);
 
-            // 100% 离线安全护栏：拦截除本地虚拟主机外的一切外部请求
+            // 100% 离线安全护栏：拦截除本地虚拟主机外的一切外部请求、导航与弹窗
             core.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
             core.WebResourceRequested += OnWebResourceRequested;
             core.WebMessageReceived += OnWebMessageReceived;
+            core.NavigationStarting += OnNavigationStarting;
+            core.NewWindowRequested += OnNewWindowRequested;
 
             core.Navigate($"https://{ViewerHost}/index.html");
         }
@@ -113,19 +121,33 @@ public partial class Livery3DViewerWindow : Window
         }
     }
 
+    private void OnNavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
+    {
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) ||
+            !string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(uri.Host, ViewerHost, StringComparison.OrdinalIgnoreCase))
+        {
+            e.Cancel = true;
+        }
+    }
+
+    private void OnNewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+    }
+
     private void OnWebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
     {
-        if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
-            return;
-
-        if (string.Equals(uri.Host, ViewerHost, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(uri.Host, ModelsHost, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(uri.Host, LiveHost, StringComparison.OrdinalIgnoreCase))
+        if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri) &&
+            string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+            (string.Equals(uri.Host, ViewerHost, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Host, ModelsHost, StringComparison.OrdinalIgnoreCase) ||
+             string.Equals(uri.Host, LiveHost, StringComparison.OrdinalIgnoreCase)))
         {
-            return; // 由虚拟主机映射本地目录直接响应
+            return; // 仅放行 HTTPS 本地三虚拟主机
         }
 
-        // 阻断一切外网请求
+        // 阻断一切外网请求与非 HTTPS 协议请求
         e.Response = WebView.CoreWebView2.Environment.CreateWebResourceResponse(
             Stream.Null, 403, "Blocked (Offline)", "Content-Type: text/plain");
     }
@@ -180,6 +202,11 @@ public partial class Livery3DViewerWindow : Window
                     }
                     break;
 
+                case "contextRestored":
+                    if (_currentCard is not null && !_isClosed)
+                        _ = LoadLiveryAsync(_currentCard, _selectedBodyVariantIndex);
+                    break;
+
                 case "error":
                     if (doc.RootElement.TryGetProperty("message", out var msgEl))
                         StatusText.Text = "3D 渲染提示：" + msgEl.GetString();
@@ -191,6 +218,8 @@ public partial class Livery3DViewerWindow : Window
 
     public async Task LoadLiveryAsync(LiveryCard card, int? bodyVariantIndex = null)
     {
+        if (_webViewFailed || _isClosed) return;
+
         var sameCar = _currentCarId == card.Item.CarId;
         _currentCarId = card.Item.CarId;
         if (bodyVariantIndex.HasValue)
@@ -201,7 +230,8 @@ public partial class Livery3DViewerWindow : Window
         var requestedKit = _selectedBodyVariantIndex;
 
         _currentCard = card;
-        var generation = Interlocked.Increment(ref _renderGeneration);
+        var generation = _service.NextRenderGeneration();
+        _renderGeneration = generation;
         var prevCts = _loadCts;
         var cts = new CancellationTokenSource();
         _loadCts = cts;
@@ -220,6 +250,8 @@ public partial class Livery3DViewerWindow : Window
         {
             if (!File.Exists(liveryPath))
             {
+                if (_webViewReady)
+                    PostJson(new { type = "clearScene", message = "该涂装缺少 C_livery 文件，无法进行 3D 预览。" });
                 StatusText.Text = "该涂装缺少 C_livery 文件，无法进行 3D 预览。";
                 return;
             }
@@ -244,11 +276,13 @@ public partial class Livery3DViewerWindow : Window
                 var kitIdx = Math.Clamp(requestedKit, 0, Math.Max(0, bodyVariants.Count - 1));
                 var modelCache = _service.GetModelCache();
                 var glbPath = modelCache.GetOrBuildGlb(carEntry.Slug, carEntry.ZipPath, kitIdx, token);
+                var glbInfo = new FileInfo(glbPath);
+                var glbVersion = $"{glbInfo.Length}_{glbInfo.LastWriteTimeUtc.Ticks}";
 
                 token.ThrowIfCancellationRequested();
                 var liveryDoc = LiveryDetailParser.ParseFile(liveryPath);
                 LiveryMasksDefinition? masks = null;
-                using (var zip = ZipFile.OpenRead(carEntry.ZipPath))
+                using (var zip = SharedFileAccess.OpenZipRead(carEntry.ZipPath))
                     masks = CarArchiveReader.TryReadMasksXml(zip);
 
                 var baseColorHex = liveryDoc.BodyBaseColor is { } c
@@ -259,7 +293,7 @@ public partial class Livery3DViewerWindow : Window
                     : null;
                 var finishCode = liveryDoc.BodyFinishCode;
 
-                return (install.MediaRoot, carEntry.Slug, carEntry.ZipPath, glbFile: Path.GetFileName(glbPath), liveryDoc, masks, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
+                return (install.MediaRoot, carEntry.Slug, carEntry.ZipPath, glbFile: Path.GetFileName(glbPath), glbVersion, liveryDoc, masks, baseColorHex, secondaryColorHex, finishCode, bodyVariants, kitIdx);
             }, token);
 
             if (generation != _renderGeneration || token.IsCancellationRequested)
@@ -278,7 +312,7 @@ public partial class Livery3DViewerWindow : Window
                 ty = remembered.Ty,
                 tz = remembered.Tz,
             };
-            var modelUrl = $"https://{ModelsHost}/{Uri.EscapeDataString(prep.glbFile)}";
+            var modelUrl = $"https://{ModelsHost}/{Uri.EscapeDataString(prep.glbFile)}?v={prep.glbVersion}";
             var kitHint = prep.bodyVariants.Count > 1 ? $" · {prep.bodyVariants[prep.kitIdx].Label}" : string.Empty;
 
             // P4 渐进呈现：大图层或高分辨率（>=2048）烘焙前先秒出车模与原厂底漆，烘焙完成后再热挂涂装贴图。
@@ -357,6 +391,12 @@ public partial class Livery3DViewerWindow : Window
     private void SaveCapturedCover(string? dataUrl)
     {
         if (string.IsNullOrWhiteSpace(dataUrl)) return;
+        const int maxCoverDataUrlLength = 16 * 1024 * 1024;
+        if (dataUrl.Length > maxCoverDataUrlLength)
+        {
+            StatusText.Text = "保存封面失败：图像数据超过体积上限。";
+            return;
+        }
         const string prefix = "data:image/png;base64,";
         if (!dataUrl.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return;
 
@@ -443,14 +483,25 @@ public partial class Livery3DViewerWindow : Window
 
     private void OnOpenWebView2DownloadClick(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/")
+        try
         {
-            UseShellExecute = true,
-        });
+            using var _ = Process.Start(new ProcessStartInfo("https://developer.microsoft.com/microsoft-edge/webview2/")
+            {
+                UseShellExecute = true,
+            });
+        }
+        catch (Exception ex)
+        {
+            StatusText.Text = $"无法打开浏览器：{ex.Message}";
+        }
     }
 
     private void ShowFallback(string title, string message, bool showWebView2Link)
     {
+        _webViewFailed = true;
+        BodyKitBox.IsEnabled = false;
+        ResolutionBox.IsEnabled = false;
+        CaptureButton.IsEnabled = false;
         FallbackTitle.Text = title;
         FallbackMessage.Text = message;
         FallbackLinkButton.Visibility = showWebView2Link ? Visibility.Visible : Visibility.Collapsed;
@@ -478,6 +529,8 @@ public partial class Livery3DViewerWindow : Window
             {
                 WebView.CoreWebView2.WebResourceRequested -= OnWebResourceRequested;
                 WebView.CoreWebView2.WebMessageReceived -= OnWebMessageReceived;
+                WebView.CoreWebView2.NavigationStarting -= OnNavigationStarting;
+                WebView.CoreWebView2.NewWindowRequested -= OnNewWindowRequested;
             }
             WebView.Dispose();
         }

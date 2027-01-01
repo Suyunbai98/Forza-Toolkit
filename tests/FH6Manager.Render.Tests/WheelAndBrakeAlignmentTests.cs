@@ -48,41 +48,6 @@ public sealed class WheelAndBrakeAlignmentTests
     [Theory]
     [InlineData(1f, "RF")]
     [InlineData(-1f, "LF")]
-    public void CaliperProtrudingBeyondRimSpokesIsClampedInsideOnBothSides(float signX, string corner)
-    {
-        const float rimOuterAbsX = 0.92f;
-        const float tireWidth = 0.30f;
-        var wheelCenter = new Vector3(signX * 0.80f, 0.25f, 1.30f);
-        var wheel = new CarArchiveReader.AssembledWheelCorner(
-            corner,
-            SignX: signX,
-            Dx: signX * 0.06f,
-            Dy: 0f,
-            Center: wheelCenter,
-            Width: tireWidth,
-            RimRadius: 0.25f,
-            RimOuterAbsX: rimOuterAbsX);
-
-        // 构造一个外侧突出轮毂外表面 3 cm 的卡钳（outerAbsX = 0.95 > rimOuterAbsX = 0.92）
-        var caliper = signX > 0f
-            ? MakeBoxModel($"caliper_{corner}", 0.83f, 0.95f, 0.15f, 0.35f, 1.15f, 1.25f)
-            : MakeBoxModel($"caliper_{corner}", -0.95f, -0.83f, 0.15f, 0.35f, 1.15f, 1.25f);
-
-        var rotorCenterX = signX * 0.86f;
-        var clamped = CarArchiveReader.ClampCaliperInsideRimSpokes(caliper, wheel, rotorCenterX);
-
-        var maxOuterAfter = clamped.SubMeshes
-            .SelectMany(m => m.Vertices)
-            .Max(v => signX > 0f ? v.Position.X : -v.Position.X);
-
-        var expectedSafeMax = rimOuterAbsX - MathF.Max(0.035f, tireWidth * 0.14f);
-        Assert.True(maxOuterAfter <= rimOuterAbsX, $"Caliper still protrudes outside rim: {maxOuterAfter:F4} > {rimOuterAbsX:F4}");
-        Assert.InRange(maxOuterAfter, expectedSafeMax - 0.002f, expectedSafeMax + 0.002f);
-    }
-
-    [Theory]
-    [InlineData(1f, "RF")]
-    [InlineData(-1f, "LF")]
     public void CoupledBrakeAssemblyClampsRotorAndCaliperTogetherPreservingAlignment(float signX, string corner)
     {
         const float rimOuterAbsX = 0.913f;

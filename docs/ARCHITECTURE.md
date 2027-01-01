@@ -1,7 +1,7 @@
 # FH6 工具箱 · 架构说明
 
-- **版本**：V1.1.0
-- **日期**：2026-12-31
+- **版本**：V1.1.1
+- **日期**：2027-01-01
 - **目标平台**：Windows 10/11 x64 / .NET 10 / WPF + SkiaSharp + WebView2 (Three.js)
 - **定位**：Forza Horizon 6 本地存档、涂装（含 3D 预览）、调校、备份、在线更新与遥测 HUD 工具箱
 
@@ -31,9 +31,9 @@ FH6 工具箱围绕两类数据工作：
 | FH6Manager.App | WPF 应用 | net10.0-windows | SkiaSharp 3.119.0、WebView2 1.0.3240.44、Core、Render | 桌面 UI、WebView2/Three.js 3D 展厅、HUD 渲染、OBS 推流、主题、设置与热更新协调 |
 | FH6Manager.Cli | 控制台 | net10.0 | SkiaSharp 3.119.0、Core、Render | 定位/扫描/导入导出/回放/备份/更新检查/3D 渲染探针运维 |
 | FH6Launcher | 单文件启动器 | net10.0-windows | 无第三方依赖 | 发行包根目录启动入口 + 原地原子热更新执行器（`--apply-update`） |
-| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为、格式、备份安全与更新协议回归测试（246 项） |
-| FH6Manager.Render.Tests | xUnit | net10.0 | xUnit 2.9.2、Render | 3D 车模解析、轮毂卡钳对齐、GLB 导出与贴纸烘焙测试（89 项） |
-| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/虚拟化/缩略图限流/3D 服务/诊断日志/UI 字体/OBS/导入预览/并发测试（121 项） |
+| FH6Manager.Core.Tests | xUnit | net10.0 | xUnit 2.9.2 | Core 行为、格式、备份安全与更新协议回归测试（265 项） |
+| FH6Manager.Render.Tests | xUnit | net10.0 | xUnit 2.9.2、Render | 3D 车模解析、轮毂卡钳对齐、GLB 导出与贴纸烘焙测试（94 项） |
+| FH6Manager.App.Tests | xUnit | net10.0-windows | xUnit 2.9.2、App | HUD 遥测转换/预设/渲染/虚拟化/缩略图限流/3D 服务/更新协调/诊断日志/OBS/并发测试（130 项） |
 
 ### 2.2 依赖方向
 
@@ -66,8 +66,9 @@ src/FH6Manager.Core/
   Updates/      AppVersion、GitHub/GiteeReleaseProvider、UpdateCheckService、UpdateDownloadService、UpdateHandoffBuilder
 
 src/FH6Manager.Render/
+  IO/           SharedFileAccess（全链路 FileShare.ReadWrite | Delete 共享只读）
   Discovery/    GameInstallLocator、CarAssetIndex
-  Models/       ModelBinParser、CarArchiveReader、MeshExporters、CarModelCache
+  Models/       ModelBinParser（+ MaterialClassifier）、CarArchiveReader（+ WheelBrakeAlignment / BadgeCompositor / XmlAndIo）、MeshExporters、CarModelCache
   Livery/       LiveryDetailParser、VinylMeshLibrary
   Baking/       LiveryPreviewBaker、CarZoneMaskCache
 
@@ -83,7 +84,7 @@ src/FH6Manager.App/
 
 src/FH6Manager.Cli/           Program（入口与分派）+ Commands/（locate/scan/dump/livery/cars/backup/check-update/render 等）
 src/FH6Launcher/              根目录单文件启动器 + --apply-update 原地热更新器
-tests/                        Core.Tests（246） / Render.Tests（89） / App.Tests（121）
+tests/                        Core.Tests（265） / Render.Tests（94） / App.Tests（130）
 data/                         车型表（car_ids/cars-gitee）、轮距规格表（car_wheel_specs）、DRS 名单
 docs/                         设计文档、HUD 文档、使用说明、开发日志、架构图
 ~~~
@@ -364,17 +365,17 @@ UDP → TelemetryListener → TelemetryHub → HudRuntime.OnTick
 |---|---|---|
 | 程序目录 settings.json | 主题、3D/双击偏好、更新偏好与 HUD 配置（排他锁 + 原子写入 + 防抖落盘，保留 .bak / .corrupt 备份；不写 C 盘用户目录） | SettingsStore |
 | 程序目录 cache/thumbs | 缩略图缓存（≤256 MB） | ThumbnailCache |
-| 程序目录 cache/render & cache/webview2 | 3D 车模 GLB 缓存（指纹 `v11|`）、实时烘焙贴图、车型视角记忆与 WebView2 便携数据目录 | Livery3DService / CarModelCache |
+| 程序目录 cache/render & cache/webview2 | 3D 车模 GLB 缓存（指纹 `v13|`）、实时烘焙贴图、车型视角记忆与 WebView2 便携数据目录 | Livery3DService / CarModelCache |
 | 软件根目录 .update/ | 在线更新临时下载、解压暂存与原地热更新器（成功重启后自动清理，回滚失败时保留救援目录） | UpdateDownloadService / UpdateHandoffBuilder |
 | 软件根目录 数据/（开发态 data/） | car_ids.json、cars-gitee.json、car_wheel_specs.json、drs-cars.json（在线更新直接写回，不写 C 盘） | 安装包 / CarTableUpdater |
 | 软件根目录 备份/ 或 FH6_BACKUP_ROOT | 每配置单槽位备份 ZIP（兼容读取/迁移旧版 Documents/FH6Manager/Backups） | BackupService |
 | 软件根目录 logs/ | 启动诊断 `startup.log`（256 KB 轮转）、崩溃日志 `crash.log`（2 MB 轮转）、更新诊断 `update.log` | StartupDiagnostics / CrashLogger / UpdateCoordinator |
 | C:\\XboxGames\\GameSave\\pgs\\...\\ContainersRoot | 游戏存档（只读为主） | 游戏/用户 |
 
-发布包（V1.1.0）目录：
+发布包（V1.1.1）目录：
 
 ~~~
-Forza-Toolkit-v1.1.0/
+Forza-Toolkit-v1.1.1/
   启动 FH6 工具箱.exe        # 启动器 + 原地热更新器（自包含单文件裁剪）
   程序/                      # 多文件自包含发布（FH6Manager.exe + dll/运行时 + WebView2/Three.js 离线资源）
   数据/*.json                # 车型表、轮距规格表、DRS 车辆表
@@ -457,15 +458,15 @@ dotnet build
 dotnet test
 dotnet publish src/FH6Manager.App/FH6Manager.App.csproj -c Release -r win-x64 \
   --self-contained true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.1.0"
+  -o "E:\软件\打包区\软件发行包\_构建输出\FH6Manager-1.1.1"
 dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
   --self-contained true -p:PublishSingleFile=true -p:PublishTrimmed=true \
-  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.1.0"
+  -o "E:\软件\打包区\软件发行包\_构建输出\launcher-1.1.1"
 ~~~
 
-- 测试：246/246（Core）+ 89/89（Render）+ 121/121（App），共 456 项全部通过。
+- 测试：265/265（Core）+ 94/94（Render）+ 130/130（App），共 489 项全部通过。
 - 发布：程序为多文件自包含发布；根目录启动器是独立单文件裁剪 exe，负责启动 `程序/FH6Manager.exe`、转发参数并承担 `--apply-update` 原地热更新。
-- 版本：1.1.0（正式发行版，由 `Directory.Build.props` 单一版本源控制）。
+- 版本：1.1.1（正式发行版，由 `Directory.Build.props` 单一版本源控制）。
 - 发布包结构见第 6 节；包内仅附带 `使用说明`，不再附带开发日志。
 
 ---
@@ -529,4 +530,4 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 \
 
 ---
 
-_文档随 V1.1.0 代码更新，架构图位于 docs/arch/。_
+_文档随 V1.1.1 代码更新，架构图位于 docs/arch/。_

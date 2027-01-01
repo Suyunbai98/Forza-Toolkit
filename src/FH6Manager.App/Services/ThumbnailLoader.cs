@@ -191,9 +191,9 @@ public static class ThumbnailLoader
                 return null;
 
             if (maxWidth <= 0 || texture.Width <= maxWidth)
-                return (texture.Width, texture.Height, texture.Width * 4, texture.Bgra);
+                return (texture.Width, texture.Height, texture.Width * 4, PremultiplyBgra(texture.Bgra));
 
-            var info = new SKImageInfo(texture.Width, texture.Height, SKColorType.Bgra8888, SKAlphaType.Premul);
+            var info = new SKImageInfo(texture.Width, texture.Height, SKColorType.Bgra8888, SKAlphaType.Unpremul);
             using var burImage = SKImage.FromPixelCopy(info, texture.Bgra);
             using var burTarget = RenderBitmap(burImage, maxWidth);
             var burPixels = CopyPixels(burTarget, out var burStride);
@@ -271,6 +271,30 @@ public static class ThumbnailLoader
         var pixels = new byte[byteCount];
         Marshal.Copy(bitmap.GetPixels(), pixels, 0, byteCount);
         return pixels;
+    }
+
+    private static byte[] PremultiplyBgra(byte[] src)
+    {
+        var dst = new byte[src.Length];
+        for (var i = 0; i + 3 < src.Length; i += 4)
+        {
+            var a = src[i + 3];
+            if (a == 255)
+            {
+                dst[i] = src[i];
+                dst[i + 1] = src[i + 1];
+                dst[i + 2] = src[i + 2];
+                dst[i + 3] = 255;
+            }
+            else if (a > 0)
+            {
+                dst[i] = (byte)((src[i] * a + 127) / 255);
+                dst[i + 1] = (byte)((src[i + 1] * a + 127) / 255);
+                dst[i + 2] = (byte)((src[i + 2] * a + 127) / 255);
+                dst[i + 3] = a;
+            }
+        }
+        return dst;
     }
 
     /// <summary>纯托管字节拷贝构造不可变 BitmapSource 并立即 Freeze，零 WIC/COM 依赖，跨线程安全。</summary>

@@ -50,6 +50,9 @@ public sealed class AppVersionTests
     [InlineData("1.2.3-")]
     [InlineData("1.2.3+")]
     [InlineData("1.2.3-beta..1")]
+    [InlineData("1.2.3-01")]
+    [InlineData("1.2.3+build..1")]
+    [InlineData("1.2.3+bad_char")]
     [InlineData("1..3")]
     public void InvalidStringsReturnFalse(string? raw)
     {

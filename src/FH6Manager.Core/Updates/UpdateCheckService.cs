@@ -32,8 +32,8 @@ public sealed class UpdateCheckService
         var now = _utcNow();
         var cache = _cacheStore.Load();
 
-        // 自动检查命中 12 小时冷却窗口时直接复用缓存评估，不发网络请求
-        if (!options.Force && cache.LastCheckUtc is { } lastCheck && (now - lastCheck) < cooldown)
+        // 自动检查命中 12 小时冷却窗口时直接复用缓存评估，不发网络请求（防系统时钟回拨导致永久禁检）
+        if (!options.Force && cache.LastCheckUtc is { } lastCheck && now >= lastCheck && (now - lastCheck) < cooldown)
         {
             var cached = GetPreferredCachedRelease(cache);
             if (cached is not null)

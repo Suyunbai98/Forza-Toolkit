@@ -15,6 +15,7 @@ using Xunit;
 
 namespace FH6Manager.App.Tests;
 
+[Collection("ThumbnailCache")]
 public sealed class ThumbnailLoaderAndCrashLogTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "fh6v109_" + Guid.NewGuid().ToString("N"));

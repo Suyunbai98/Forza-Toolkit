@@ -1,6 +1,8 @@
 using System.IO;
+using System.IO.Compression;
 using FH6Launcher;
 using FH6Manager.App.ViewModels;
+using FH6Manager.Core.Updates;
 using Xunit;
 
 namespace FH6Manager.App.Tests;
@@ -94,6 +96,7 @@ public sealed class UpdateApplierTests : IDisposable
         WriteFile(Path.Combine(target, "程序", "locked.dll"), "old-locked");
         WriteFile(Path.Combine(target, "程序", "settings.json"), "keep-me");
 
+        WriteFile(Path.Combine(source, "程序", "FH6Manager.exe"), "new-app");
         WriteFile(Path.Combine(source, "程序", "a.dll"), "new-a");
         WriteFile(Path.Combine(source, "程序", "locked.dll"), "new-locked");
         WriteFile(Path.Combine(source, "程序", "brand-new.dll"), "brand-new");
@@ -137,5 +140,104 @@ public sealed class UpdateApplierTests : IDisposable
         Assert.True(nav.HasBadge);
         Assert.Contains(nameof(NavItem.HasBadge), raised);
         Assert.Contains(nameof(NavItem.BadgeToolTip), raised);
+    }
+
+    [Fact]
+    public void EndToEndExtractZipAndApplyPreservesNewerCarAndWheelTables()
+    {
+        var target = Path.Combine(_root, "e2e_target");
+        var backup = Path.Combine(_root, "e2e_backup");
+        var zipPath = Path.Combine(_root, "e2e_pkg.zip");
+        var staged = Path.Combine(_root, "e2e_staged");
+
+        var oldUtc = new DateTime(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        var newerUtc = DateTime.UtcNow.AddDays(1);
+
+        WriteFile(Path.Combine(target, "程序", "FH6Manager.exe"), "old-app");
+        WriteFile(Path.Combine(target, "数据", "cars-gitee.json"), new string('c', 12 * 1024), newerUtc);
+        WriteFile(Path.Combine(target, "数据", "car_wheel_specs.json"), "{\"wheels\":true}", newerUtc);
+
+        using (var fs = File.Create(zipPath))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            static void Add(ZipArchive z, string name, string body, DateTime utc)
+            {
+                var e = z.CreateEntry(name);
+                e.LastWriteTime = new DateTimeOffset(utc);
+                using var w = new StreamWriter(e.Open());
+                w.Write(body);
+            }
+            Add(zip, "Forza-Toolkit/程序/FH6Manager.exe", "new-app", oldUtc);
+            Add(zip, "Forza-Toolkit/数据/cars-gitee.json", "older-cars", oldUtc);
+            Add(zip, "Forza-Toolkit/数据/car_wheel_specs.json", "older-wheels", oldUtc);
+        }
+
+        UpdateDownloadService.ExtractZipSafely(zipPath, staged);
+        var sourceRoot = Path.Combine(staged, "Forza-Toolkit");
+
+        var exit = UpdateApplier.Run([
+            "--pid", "0",
+            "--source", sourceRoot,
+            "--target", target,
+            "--backup", backup,
+            "--launch", "",
+            "--version", "1.1.1",
+            "--no-ui",
+        ]);
+
+        Assert.Equal(0, exit);
+        Assert.Equal("new-app", File.ReadAllText(Path.Combine(target, "程序", "FH6Manager.exe")));
+        Assert.Equal(12 * 1024, new FileInfo(Path.Combine(target, "数据", "cars-gitee.json")).Length);
+        Assert.Equal("{\"wheels\":true}", File.ReadAllText(Path.Combine(target, "数据", "car_wheel_specs.json")));
+    }
+
+    [Fact]
+    public void AbortsWhenApplyingOrRollbackFailedMarkerExistsWithoutDeletingBackup()
+    {
+        var target = Path.Combine(_root, "marker_target");
+        var source = Path.Combine(_root, "marker_source");
+        var backup = Path.Combine(target, ".update", "backup");
+
+        WriteFile(Path.Combine(target, "程序", "FH6Manager.exe"), "old-app");
+        WriteFile(Path.Combine(source, "程序", "FH6Manager.exe"), "new-app");
+        WriteFile(Path.Combine(backup, "程序", "FH6Manager.exe"), "rescue-backup");
+        WriteFile(Path.Combine(target, ".update", "APPLYING"), "version=1.1.0");
+
+        var exit = UpdateApplier.Run([
+            "--pid", "0",
+            "--source", source,
+            "--target", target,
+            "--backup", backup,
+            "--launch", "",
+            "--version", "1.1.1",
+            "--no-ui",
+        ]);
+
+        Assert.Equal(23, exit);
+        Assert.Equal("rescue-backup", File.ReadAllText(Path.Combine(backup, "程序", "FH6Manager.exe")));
+        Assert.Equal("old-app", File.ReadAllText(Path.Combine(target, "程序", "FH6Manager.exe")));
+    }
+
+    [Fact]
+    public void AbortsWhenSourceMissingAppExecutableWithoutTouchingTarget()
+    {
+        var target = Path.Combine(_root, "empty_src_target");
+        var source = Path.Combine(_root, "empty_src");
+        var backup = Path.Combine(_root, "empty_src_backup");
+        Directory.CreateDirectory(source);
+        WriteFile(Path.Combine(target, "程序", "FH6Manager.exe"), "keep-app");
+
+        var exit = UpdateApplier.Run([
+            "--pid", "0",
+            "--source", source,
+            "--target", target,
+            "--backup", backup,
+            "--launch", "",
+            "--version", "1.1.1",
+            "--no-ui",
+        ]);
+
+        Assert.Equal(15, exit);
+        Assert.Equal("keep-app", File.ReadAllText(Path.Combine(target, "程序", "FH6Manager.exe")));
     }
 }

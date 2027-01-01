@@ -20,6 +20,7 @@ public sealed class UpdateDownloadService
     public const long MaxExtractedTotalBytes = 512L * 1024 * 1024;
     public const int MaxExtractedEntries = 5000;
     public static readonly TimeSpan DefaultStallTimeout = TimeSpan.FromSeconds(10);
+    public static readonly TimeSpan MaxTotalDownloadDuration = TimeSpan.FromMinutes(10);
 
     private static readonly byte[] ZipMagic = [0x50, 0x4B, 0x03, 0x04];
 
@@ -34,7 +35,7 @@ public sealed class UpdateDownloadService
         TimeSpan? stallTimeout = null,
         AppVersion? clientVersion = null)
     {
-        _http = httpClient ?? SharedHttp.Client;
+        _http = httpClient ?? SharedHttp.UpdateClient;
         _fallbackProvider = fallbackProvider;
         _stallTimeout = stallTimeout ?? DefaultStallTimeout;
         _userAgent = $"Forza-Toolkit/{clientVersion ?? AppVersion.GetCurrentVersion()}";
@@ -239,6 +240,7 @@ public sealed class UpdateDownloadService
         catch (OperationCanceledException)
         {
             TryDeleteFile(tempZipPath);
+            TryDeleteDirectory(stagedDir);
             return new UpdateDownloadResult(
                 UpdateDownloadStatus.Cancelled,
                 null, null, null, null, null, safeManualUrl,
@@ -247,6 +249,7 @@ public sealed class UpdateDownloadService
         catch (UnauthorizedAccessException ex)
         {
             TryDeleteFile(tempZipPath);
+            TryDeleteDirectory(stagedDir);
             return new UpdateDownloadResult(
                 UpdateDownloadStatus.AccessDenied,
                 null, null, null, null, null, safeManualUrl,
@@ -264,6 +267,7 @@ public sealed class UpdateDownloadService
         catch (Exception ex)
         {
             TryDeleteFile(tempZipPath);
+            TryDeleteDirectory(stagedDir);
             return new UpdateDownloadResult(
                 UpdateDownloadStatus.Failed,
                 null, null, null, null, null, safeManualUrl,
@@ -306,6 +310,56 @@ public sealed class UpdateDownloadService
 
     private readonly record struct SingleDownloadResult(SingleDownloadOutcome Status, string? Error);
 
+    private async Task<(HttpResponseMessage? Response, Uri? FinalUri, bool LoginWall, string? Error)> SendWithValidatedRedirectsAsync(
+        string url,
+        CancellationToken cancellationToken,
+        int maxRedirects = 5)
+    {
+        var currentUrl = url;
+        for (var hop = 0; hop <= maxRedirects; hop++)
+        {
+            if (!UpdateHandoffBuilder.IsAllowedDownloadUrl(currentUrl, out var safeUri) || safeUri is null)
+                return (null, null, false, $"下载链接不在 HTTPS 白名单内：{currentUrl}");
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, safeUri);
+            request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+
+            var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            var finalUri = response.RequestMessage?.RequestUri ?? safeUri;
+            if (!UpdateHandoffBuilder.IsAllowedDownloadUrl(finalUri.AbsoluteUri, out _))
+            {
+                var loginWall = IsLoginWallResponse(response, finalUri);
+                response.Dispose();
+                return (null, finalUri, loginWall, loginWall ? "返回登录墙或网页" : "下载连接被重定向至非允许地址");
+            }
+
+            if (IsRedirectStatus(response.StatusCode) && response.Headers.Location is { } location)
+            {
+                var nextUri = location.IsAbsoluteUri ? location : new Uri(finalUri, location);
+                response.Dispose();
+                if (hop == maxRedirects)
+                    return (null, nextUri, false, $"重定向次数超过上限 ({maxRedirects})");
+                if (nextUri.AbsolutePath.Contains("/login", StringComparison.OrdinalIgnoreCase))
+                    return (null, nextUri, true, "返回登录墙或网页");
+                currentUrl = nextUri.AbsoluteUri;
+                continue;
+            }
+
+            return (response, finalUri, false, null);
+        }
+
+        return (null, null, false, $"重定向次数超过上限 ({maxRedirects})");
+    }
+
+    private static bool IsRedirectStatus(HttpStatusCode status) =>
+        status is HttpStatusCode.MovedPermanently
+            or HttpStatusCode.Found
+            or HttpStatusCode.SeeOther
+            or HttpStatusCode.TemporaryRedirect
+            or HttpStatusCode.PermanentRedirect;
+
     private async Task<(string? Text, bool LoginWall, string? Error)> DownloadTextAsync(
         string url, CancellationToken cancellationToken)
     {
@@ -314,22 +368,22 @@ public sealed class UpdateDownloadService
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            var (response, finalUri, redirectLoginWall, redirectErr) =
+                await SendWithValidatedRedirectsAsync(url, stallCts.Token).ConfigureAwait(false);
+            if (response is null)
+                return (null, redirectLoginWall, redirectErr);
 
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stallCts.Token)
-                .ConfigureAwait(false);
-
-            if (IsLoginWallResponse(response, request.RequestUri))
+            using var resp = response;
+            if (IsLoginWallResponse(resp, finalUri))
                 return (null, true, "返回登录墙或网页");
 
-            if (!IsHttps(response.RequestMessage?.RequestUri ?? request.RequestUri))
+            if (!IsHttps(finalUri))
                 return (null, false, "校验清单请求被降级为非 HTTPS");
 
-            if (!response.IsSuccessStatusCode)
-                return (null, false, $"HTTP {(int)response.StatusCode}");
+            if (!resp.IsSuccessStatusCode)
+                return (null, false, $"HTTP {(int)resp.StatusCode}");
 
-            await using var stream = await response.Content.ReadAsStreamAsync(stallCts.Token).ConfigureAwait(false);
+            await using var stream = await resp.Content.ReadAsStreamAsync(stallCts.Token).ConfigureAwait(false);
             using var ms = new MemoryStream();
             await BoundedStreamCopier.CopyAsync(stream, ms, MaxChecksumsBytes, "SHA256SUMS.txt", stallCts.Token)
                 .ConfigureAwait(false);
@@ -362,26 +416,30 @@ public sealed class UpdateDownloadService
 
         try
         {
-            using var request = new HttpRequestMessage(HttpMethod.Get, url);
-            request.Headers.TryAddWithoutValidation("User-Agent", _userAgent);
+            var (response, finalUri, redirectLoginWall, redirectErr) =
+                await SendWithValidatedRedirectsAsync(url, headerCts.Token).ConfigureAwait(false);
+            if (response is null)
+            {
+                return new SingleDownloadResult(
+                    redirectLoginWall ? SingleDownloadOutcome.LoginWall : SingleDownloadOutcome.Failed,
+                    redirectErr);
+            }
 
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, headerCts.Token)
-                .ConfigureAwait(false);
-
-            if (IsLoginWallResponse(response, request.RequestUri))
+            using var resp = response;
+            if (IsLoginWallResponse(resp, finalUri))
                 return new SingleDownloadResult(SingleDownloadOutcome.LoginWall, "拦截到登录页或 text/html 响应");
 
-            if (!IsHttps(response.RequestMessage?.RequestUri ?? request.RequestUri))
+            if (!IsHttps(finalUri))
                 return new SingleDownloadResult(SingleDownloadOutcome.Failed, "下载连接被降级为非 HTTPS");
 
-            if (!response.IsSuccessStatusCode)
-                return new SingleDownloadResult(SingleDownloadOutcome.Failed, $"HTTP {(int)response.StatusCode}");
+            if (!resp.IsSuccessStatusCode)
+                return new SingleDownloadResult(SingleDownloadOutcome.Failed, $"HTTP {(int)resp.StatusCode}");
 
-            var totalBytes = response.Content.Headers.ContentLength;
+            var totalBytes = resp.Content.Headers.ContentLength;
             if (totalBytes is > MaxPackageBytes)
                 return new SingleDownloadResult(SingleDownloadOutcome.Failed, $"安装包过大（超过 {MaxPackageBytes / 1024 / 1024} MB）");
 
-            await using var remote = await response.Content.ReadAsStreamAsync(headerCts.Token).ConfigureAwait(false);
+            await using var remote = await resp.Content.ReadAsStreamAsync(headerCts.Token).ConfigureAwait(false);
             await using var local = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true);
 
             var buffer = new byte[81920];
@@ -394,6 +452,9 @@ public sealed class UpdateDownloadService
             while (true)
             {
                 cancellationToken.ThrowIfCancellationRequested();
+                if (sw.Elapsed > MaxTotalDownloadDuration)
+                    return new SingleDownloadResult(SingleDownloadOutcome.Failed, $"下载总耗时超过上限（{MaxTotalDownloadDuration.TotalMinutes:0} 分钟）");
+
                 using var readCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 readCts.CancelAfter(_stallTimeout);
 
@@ -455,7 +516,7 @@ public sealed class UpdateDownloadService
         }
     }
 
-    internal static void ExtractZipSafely(string zipPath, string destinationDir, CancellationToken cancellationToken = default)
+    public static void ExtractZipSafely(string zipPath, string destinationDir, CancellationToken cancellationToken = default)
     {
         var fullRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(destinationDir));
         var rootWithSep = fullRoot + Path.DirectorySeparatorChar;
@@ -511,9 +572,17 @@ public sealed class UpdateDownloadService
             if (limit < 0)
                 throw new InvalidDataException($"更新包总解压大小超过上限 {MaxExtractedTotalBytes / 1024 / 1024} MB");
 
-            using var entryStream = entry.Open();
-            using var outStream = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            totalWritten += BoundedStreamCopier.Copy(entryStream, outStream, limit, entry.FullName, cancellationToken);
+            using (var entryStream = entry.Open())
+            using (var outStream = new FileStream(targetPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                totalWritten += BoundedStreamCopier.Copy(entryStream, outStream, limit, entry.FullName, cancellationToken);
+            }
+
+            if (entry.LastWriteTime != default)
+            {
+                try { File.SetLastWriteTimeUtc(targetPath, entry.LastWriteTime.UtcDateTime); }
+                catch { /* 极端异常忽略 */ }
+            }
         }
     }
 
@@ -528,7 +597,12 @@ public sealed class UpdateDownloadService
 
     private static bool IsLoginWallResponse(HttpResponseMessage response, Uri? requestUri)
     {
-        if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+        var finalUri = response.RequestMessage?.RequestUri ?? requestUri;
+        var isGiteeHost = finalUri is not null &&
+            (string.Equals(finalUri.Host, "gitee.com", StringComparison.OrdinalIgnoreCase) ||
+             finalUri.Host.EndsWith(".gitee.com", StringComparison.OrdinalIgnoreCase));
+
+        if (isGiteeHost && response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
             return true;
 
         var mediaType = response.Content.Headers.ContentType?.MediaType;
@@ -538,7 +612,6 @@ public sealed class UpdateDownloadService
             return true;
         }
 
-        var finalUri = response.RequestMessage?.RequestUri ?? requestUri;
         if (finalUri is not null &&
             finalUri.AbsolutePath.Contains("/login", StringComparison.OrdinalIgnoreCase))
         {

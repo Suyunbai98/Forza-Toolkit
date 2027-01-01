@@ -4,7 +4,7 @@
         xmlns:views="clr-namespace:FH6Manager.App.Views"
         xmlns:controls="clr-namespace:FH6Manager.App.Controls"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
-        Title="FH6 工具箱 V1.1.0" Width="1320" Height="860"
+        Title="FH6 工具箱 V1.1.1" Width="1320" Height="860"
         WindowStyle="None" ResizeMode="CanResize"
         Background="{DynamicResource Bg}" WindowStartupLocation="CenterScreen"
         FontFamily="Microsoft YaHei UI" TextOptions.TextFormattingMode="Display"
@@ -210,7 +210,7 @@
             <TextBlock Text="FH6 工具箱" Foreground="{DynamicResource TextStrong}" FontSize="16" FontWeight="Bold"
                        LineHeight="19" LineStackingStrategy="BlockLineHeight"/>
             <StackPanel Orientation="Horizontal" Margin="0,1,0,0">
-              <TextBlock x:Name="VersionBadge" Text="V1.1.0" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
+              <TextBlock x:Name="VersionBadge" Text="V1.1.1" Foreground="{DynamicResource TextSubtle}" FontSize="10"/>
               <TextBlock Text=" · FORZA TOOLKIT" Foreground="{DynamicResource TextGhost}" FontSize="10"/>
             </StackPanel>
           </StackPanel>
@@ -654,7 +654,7 @@
                   DataContext="{Binding Selected}"
                   Content="{Binding ContainerName}"
                   Click="OnOpenFolderClick"
-                  ToolTip="点击打开涂装文件夹"/>
+                  ToolTip="{Binding ContainerName, StringFormat='{}{0}（点击打开涂装文件夹）'}"/>
 
           <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
             <StackPanel>
@@ -964,7 +964,7 @@
                   DataContext="{Binding Tuning.Selected}"
                   Content="{Binding ContainerName}"
                   Click="OnTuningOpenFolderClick"
-                  ToolTip="点击打开调校文件夹"/>
+                  ToolTip="{Binding ContainerName, StringFormat='{}{0}（点击打开调校文件夹）'}"/>
 
           <Border Grid.Row="2" BorderBrush="{DynamicResource Divider}" BorderThickness="0,1,0,0" Padding="20,12,20,14">
             <Button FontSize="13" Content="复制容器名" Click="OnTuningCopyNameClick" Height="34"/>

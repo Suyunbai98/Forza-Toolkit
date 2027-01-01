@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Compression;
 using System.Runtime.InteropServices;
 using FH6Manager.Core.Thumbnails;
+using FH6Manager.Render.IO;
 using FH6Manager.Render.Models;
 using SkiaSharp;
 
@@ -18,13 +19,9 @@ public sealed record VinylShapePath(
     public void Dispose() => Path?.Dispose();
 }
 
-public sealed record VinylDecalSprite(string Name, SKBitmap Bitmap, SKImage Image, SKRect LocalBounds) : IDisposable
+public sealed record VinylDecalSprite(string Name, SKImage Image, SKRect LocalBounds) : IDisposable
 {
-    public void Dispose()
-    {
-        Image.Dispose();
-        Bitmap.Dispose();
-    }
+    public void Dispose() => Image.Dispose();
 }
 
 /// <summary>
@@ -66,27 +63,36 @@ public sealed class VinylMeshLibrary : IDisposable
 
     public VinylMeshLibrary(string vinylsZipPath, string? decalsZipPath = null)
     {
-        _archive = ZipFile.OpenRead(vinylsZipPath);
-        foreach (var e in _archive.Entries)
+        _archive = SharedFileAccess.OpenZipRead(vinylsZipPath);
+        try
         {
-            if (e.FullName.EndsWith(".modelbin", StringComparison.OrdinalIgnoreCase))
-                _entryByName[e.Name] = e;
-        }
-
-        decalsZipPath ??= Path.Combine(Path.GetDirectoryName(vinylsZipPath) ?? string.Empty, "Decals.zip");
-        if (File.Exists(decalsZipPath))
-        {
-            _decalArchive = ZipFile.OpenRead(decalsZipPath);
-            foreach (var e in _decalArchive.Entries)
+            foreach (var e in _archive.Entries)
             {
-                var num = ParseDecalNumericId(e.Name);
-                if (num is null) continue;
-
-                if (e.FullName.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase))
-                    _decalTexById[num.Value] = e;
-                else if (e.FullName.EndsWith(".modelbin", StringComparison.OrdinalIgnoreCase))
-                    _decalModelById[num.Value] = e;
+                if (e.FullName.EndsWith(".modelbin", StringComparison.OrdinalIgnoreCase))
+                    _entryByName[e.Name] = e;
             }
+
+            decalsZipPath ??= Path.Combine(Path.GetDirectoryName(vinylsZipPath) ?? string.Empty, "Decals.zip");
+            if (File.Exists(decalsZipPath))
+            {
+                _decalArchive = SharedFileAccess.OpenZipRead(decalsZipPath);
+                foreach (var e in _decalArchive.Entries)
+                {
+                    var num = ParseDecalNumericId(e.Name);
+                    if (num is null) continue;
+
+                    if (e.FullName.EndsWith(".swatchbin", StringComparison.OrdinalIgnoreCase))
+                        _decalTexById[num.Value] = e;
+                    else if (e.FullName.EndsWith(".modelbin", StringComparison.OrdinalIgnoreCase))
+                        _decalModelById[num.Value] = e;
+                }
+            }
+        }
+        catch
+        {
+            _decalArchive?.Dispose();
+            _archive.Dispose();
+            throw;
         }
     }
 
@@ -122,9 +128,7 @@ public sealed class VinylMeshLibrary : IDisposable
 
     public VinylShapePath? TryGet(ushort shapeId)
     {
-        if (IsRasterDecal(shapeId) || _disposed) return null;
-        if (_cache.TryGetValue(shapeId, out var fast))
-            return fast;
+        if (IsRasterDecal(shapeId)) return null;
 
         lock (_gate)
         {
@@ -144,10 +148,7 @@ public sealed class VinylMeshLibrary : IDisposable
 
     public VinylDecalSprite? TryGetDecal(ushort shapeId)
     {
-        if (_disposed) return null;
         var rawId = shapeId & 0x7FFF;
-        if (_decalCache.TryGetValue(rawId, out var fast))
-            return fast;
 
         lock (_gate)
         {
@@ -197,11 +198,12 @@ public sealed class VinylMeshLibrary : IDisposable
                 }
             }
 
-            var bmp = new SKBitmap(new SKImageInfo(tex.Width, tex.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var bmp = new SKBitmap(new SKImageInfo(tex.Width, tex.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
             Marshal.Copy(premul, 0, bmp.GetPixels(), premul.Length);
             var img = SKImage.FromBitmap(bmp);
+            if (img is null) return null;
             var bounds = TryReadDecalBounds(rawId) ?? DefaultDecalBounds;
-            return new VinylDecalSprite($"decal{rawId}", bmp, img, bounds);
+            return new VinylDecalSprite($"decal{rawId}", img, bounds);
         }
         catch (Exception)
         {

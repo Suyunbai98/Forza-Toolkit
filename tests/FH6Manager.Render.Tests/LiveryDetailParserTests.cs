@@ -259,4 +259,99 @@ public sealed class LiveryDetailParserTests
         Assert.InRange(flat[0].Transform.M21, 0.499f, 0.501f);
         Assert.InRange(flat[0].Transform.M22, 0.249f, 0.251f);
     }
+
+    [Fact]
+    public void RejectsDeeplyNestedGroupsExceedingMaxDepth()
+    {
+        var art = new MemoryStream();
+        // Zone 0: chain of MaxGroupDepth + 2 nested groups
+        var depth = LiveryDetailParser.MaxGroupDepth + 2;
+        for (var i = 0; i < depth; i++)
+            WriteGroupHeader(art, 0, 0, 1, 0, 0x00, null, 1, [0b01], null);
+        WriteGroupHeader(art, 0, 0, 1, 0, 0x00, null, 0, [], null);
+        for (var z = 1; z < 11; z++)
+            WriteGroupHeader(art, 0, 0, 1, 0, 0x00, null, 0, [], null);
+
+        var artBytes = art.ToArray();
+        var payload = new MemoryStream();
+        payload.Write("vlrc"u8);
+        var hdr = new byte[22];
+        BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(0), 2);
+        payload.Write(hdr);
+        var artLenBuf = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(artLenBuf, (uint)(artBytes.Length + 4));
+        payload.Write(artLenBuf);
+        payload.Write("gyvl"u8);
+        payload.Write(artBytes);
+
+        var ex = Assert.Throws<FormatException>(() => LiveryDetailParser.ParsePayload(payload.ToArray()));
+        Assert.Contains("嵌套深度", ex.Message);
+    }
+
+    [Fact]
+    public void HandlesMaxUIntArtworkSizeWithoutOverflow()
+    {
+        var art = new MemoryStream();
+        for (var z = 0; z < 11; z++)
+            WriteGroupHeader(art, 0, 0, 1, 0, 0x00, null, 0, [], null);
+
+        var payload = new MemoryStream();
+        payload.Write("vlrc"u8);
+        var hdr = new byte[22];
+        BinaryPrimitives.WriteUInt32LittleEndian(hdr.AsSpan(0), 2);
+        payload.Write(hdr);
+        var artLenBuf = new byte[4];
+        BinaryPrimitives.WriteUInt32LittleEndian(artLenBuf, 0xFFFF_FFFFu);
+        payload.Write(artLenBuf);
+        payload.Write("gyvl"u8);
+        payload.Write(art.ToArray());
+
+        var doc = LiveryDetailParser.ParsePayload(payload.ToArray());
+        Assert.Equal(0xFFFF_FFFFu, doc.ArtworkSize);
+        Assert.Equal(0, doc.TotalLeaves);
+        Assert.True(doc.ByteDiff < 0);
+    }
+
+    [Fact]
+    public void FlattenZoneSkipsNonFiniteTransformNodesSafely()
+    {
+        var emptyGroup = new LiveryGroupNode
+        {
+            PosX = 0, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null, Children = [],
+        };
+        var zones = Enumerable.Range(0, LiveryDetailParser.ZoneCount).Select(_ => emptyGroup).ToList();
+        zones[0] = new LiveryGroupNode
+        {
+            PosX = 0, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null,
+            Children =
+            [
+                new LiveryLeafLayer(0x02, 10, 0f, float.NaN, 0f, 1f, 1f, 0f, RgbaColor.White, 0x00),
+                new LiveryGroupNode
+                {
+                    PosX = float.PositiveInfinity, PosY = 0, ScaleX = 1, ScaleY = 1, RotationDeg = 0, Skew = 0, Flags = 0, ExtraFlag = null,
+                    Children = [new LiveryLeafLayer(0x02, 11, 0f, 0f, 0f, 1f, 1f, 0f, RgbaColor.White, 0x00)],
+                },
+                new LiveryLeafLayer(0x02, 12, 0f, 1f, 2f, 1f, 1f, 0f, RgbaColor.White, 0x00),
+            ],
+        };
+
+        var doc = new LiveryDetailDocument
+        {
+            Version = 2,
+            CarOrdinal = 1,
+            ArtworkOffset = 0,
+            ArtworkSize = 0,
+            ParsedEndOffset = 0,
+            Zones = zones,
+            StatsCounts = new uint[11],
+            PaintSlots = [],
+            BodyBaseColor = null,
+            TotalLeaves = 3,
+            TotalMaskLeaves = 0,
+        };
+
+        var flat = doc.FlattenZone(0);
+        Assert.Single(flat);
+        Assert.Equal(12, flat[0].ShapeId);
+    }
 }

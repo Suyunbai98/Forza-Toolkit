@@ -12,14 +12,16 @@ public static class ThumbnailCacheWriter
 {
     public const int QueueCapacity = 64;
 
-    private readonly record struct CacheWriteItem(string Key, int Width, int Height, int Stride, byte[] Pixels);
+    private readonly record struct CacheWriteItem(string Key, int Width, int Height, int Stride, byte[] Pixels, long Generation);
 
     private static readonly object LifecycleGate = new();
+    private static readonly List<TaskCompletionSource> PendingClears = new();
     private static Channel<CacheWriteItem>? _channel;
     private static CancellationTokenSource? _cts;
     private static Thread? _worker;
     private static volatile bool _stopped;
     private static int _pendingCount;
+    private static long _clearGeneration;
     private static readonly ManualResetEventSlim IdleEvent = new(initialState: true);
 
     /// <summary>当前队列中尚未落盘的写请求数量（供测试与诊断观测）。</summary>
@@ -36,17 +38,54 @@ public static class ThumbnailCacheWriter
         var channel = EnsureStarted();
         if (channel is null) return false;
 
+        var generation = Volatile.Read(ref _clearGeneration);
         Interlocked.Increment(ref _pendingCount);
         IdleEvent.Reset();
 
         // DropOldest 模式下 TryWrite 恒为 true；若通道刚被 Stop 关闭则返回 false 并修正计数。
-        if (!channel.Writer.TryWrite(new CacheWriteItem(key, width, height, stride, pixels)))
+        if (!channel.Writer.TryWrite(new CacheWriteItem(key, width, height, stride, pixels, generation)))
         {
             DecrementPending();
             return false;
         }
 
         return true;
+    }
+
+    /// <summary>
+    /// 递增代际号使队列中全部未落盘旧任务即时失效，并与写盘线程串行执行目录清空，杜绝清理与后台写盘竞态。
+    /// </summary>
+    public static Task ClearAsync()
+    {
+        Interlocked.Increment(ref _clearGeneration);
+
+        Channel<CacheWriteItem>? channel;
+        TaskCompletionSource? tcs = null;
+
+        lock (LifecycleGate)
+        {
+            if (_stopped || _channel is null || _worker is null || !_worker.IsAlive)
+            {
+                ThumbnailCache.Clear();
+                return Task.CompletedTask;
+            }
+
+            tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            PendingClears.Add(tcs);
+            channel = _channel;
+        }
+
+        Interlocked.Increment(ref _pendingCount);
+        IdleEvent.Reset();
+
+        // 推入 Generation=-1 哨兵项唤醒写盘线程（即使被 DropOldest 挤掉，仍有其他新项唤醒 worker 执行 FlushPendingClears）
+        if (!channel.Writer.TryWrite(new CacheWriteItem(string.Empty, 0, 0, 0, [], -1)))
+        {
+            DecrementPending();
+            FlushPendingClears();
+        }
+
+        return tcs.Task;
     }
 
     /// <summary>停止写盘线程并限时等待退出（App.OnExit 调用，绝不长时间阻塞关机）。</summary>
@@ -73,6 +112,7 @@ public static class ThumbnailCacheWriter
         }
 
         try { cts?.Dispose(); } catch { /* 忽略 */ }
+        FlushPendingClears();
         Interlocked.Exchange(ref _pendingCount, 0);
         IdleEvent.Set();
     }
@@ -141,7 +181,8 @@ public static class ThumbnailCacheWriter
                 {
                     try
                     {
-                        ThumbnailCache.StorePixels(item.Key, item.Width, item.Height, item.Stride, item.Pixels);
+                        if (item.Generation >= 0 && item.Generation >= Volatile.Read(ref _clearGeneration))
+                            ThumbnailCache.StorePixels(item.Key, item.Width, item.Height, item.Stride, item.Pixels);
                     }
                     catch (Exception)
                     {
@@ -151,7 +192,11 @@ public static class ThumbnailCacheWriter
                     {
                         DecrementPending();
                     }
+
+                    FlushPendingClears();
                 }
+
+                FlushPendingClears();
             }
         }
         catch (OperationCanceledException)
@@ -167,8 +212,30 @@ public static class ThumbnailCacheWriter
             // 退出时排空残留项计数，避免 IdleEvent 永久阻塞
             while (reader.TryRead(out _))
                 DecrementPending();
+            FlushPendingClears();
             if (Volatile.Read(ref _pendingCount) <= 0)
                 IdleEvent.Set();
+        }
+    }
+
+    private static void FlushPendingClears()
+    {
+        List<TaskCompletionSource>? waiters = null;
+        lock (LifecycleGate)
+        {
+            if (PendingClears.Count == 0) return;
+            waiters = [.. PendingClears];
+            PendingClears.Clear();
+        }
+
+        try
+        {
+            ThumbnailCache.Clear();
+        }
+        finally
+        {
+            foreach (var tcs in waiters)
+                tcs.TrySetResult();
         }
     }
 

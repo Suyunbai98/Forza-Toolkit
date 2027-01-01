@@ -25,6 +25,9 @@ public readonly struct AppVersion : IEquatable<AppVersion>, IComparable<AppVersi
         if (!string.IsNullOrEmpty(preRelease) && !IsValidPreRelease(preRelease))
             throw new ArgumentException($"无效的预发布标签：{preRelease}", nameof(preRelease));
 
+        if (!string.IsNullOrEmpty(buildMetadata) && !IsValidBuildMetadata(buildMetadata))
+            throw new ArgumentException($"无效的构建元数据：{buildMetadata}", nameof(buildMetadata));
+
         Major = major;
         Minor = minor;
         Patch = patch;
@@ -59,6 +62,7 @@ public readonly struct AppVersion : IEquatable<AppVersion>, IComparable<AppVersi
             var buildSpan = span[(plusIndex + 1)..];
             if (buildSpan.Length == 0) return false;
             build = buildSpan.ToString();
+            if (!IsValidBuildMetadata(build)) return false;
             span = span[..plusIndex];
         }
 
@@ -209,6 +213,30 @@ public readonly struct AppVersion : IEquatable<AppVersion>, IComparable<AppVersi
     private static bool IsValidPreRelease(string preRelease)
     {
         var segments = preRelease.Split('.');
+        if (segments.Length == 0) return false;
+        foreach (var seg in segments)
+        {
+            if (seg.Length == 0) return false;
+            var allDigits = true;
+            foreach (var ch in seg)
+            {
+                var ok = (ch is >= '0' and <= '9') ||
+                         (ch is >= 'a' and <= 'z') ||
+                         (ch is >= 'A' and <= 'Z') ||
+                         ch == '-';
+                if (!ok) return false;
+                if (ch is < '0' or > '9') allDigits = false;
+            }
+            // SemVer 2.0.0：纯数字预发布段不得包含前导零（如 01），确保 Equals 与 GetHashCode 严格一致
+            if (allDigits && seg.Length > 1 && seg[0] == '0') return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValidBuildMetadata(string buildMetadata)
+    {
+        var segments = buildMetadata.Split('.');
         if (segments.Length == 0) return false;
         foreach (var seg in segments)
         {

@@ -436,11 +436,19 @@ public static class CarBinParser
         public Matrix4x4 ReadMatrix4x4()
         {
             Ensure(64);
-            return new Matrix4x4(
+            var m = new Matrix4x4(
                 ReadSingle(), ReadSingle(), ReadSingle(), ReadSingle(),
                 ReadSingle(), ReadSingle(), ReadSingle(), ReadSingle(),
                 ReadSingle(), ReadSingle(), ReadSingle(), ReadSingle(),
                 ReadSingle(), ReadSingle(), ReadSingle(), ReadSingle());
+            if (!float.IsFinite(m.M11) || !float.IsFinite(m.M12) || !float.IsFinite(m.M13) || !float.IsFinite(m.M14) ||
+                !float.IsFinite(m.M21) || !float.IsFinite(m.M22) || !float.IsFinite(m.M23) || !float.IsFinite(m.M24) ||
+                !float.IsFinite(m.M31) || !float.IsFinite(m.M32) || !float.IsFinite(m.M33) || !float.IsFinite(m.M34) ||
+                !float.IsFinite(m.M41) || !float.IsFinite(m.M42) || !float.IsFinite(m.M43) || !float.IsFinite(m.M44))
+            {
+                throw new FormatException("CarBin matrix contains non-finite value.");
+            }
+            return m;
         }
 
         public (Vector3 Min, Vector3 Max) ReadBBox8()
@@ -450,6 +458,11 @@ public static class CarBinParser
             _ = ReadSingle(); // pad
             var max = new Vector3(ReadSingle(), ReadSingle(), ReadSingle());
             _ = ReadSingle(); // pad
+            if (!float.IsFinite(min.X) || !float.IsFinite(min.Y) || !float.IsFinite(min.Z) ||
+                !float.IsFinite(max.X) || !float.IsFinite(max.Y) || !float.IsFinite(max.Z))
+            {
+                throw new FormatException("CarBin bounding box contains non-finite value.");
+            }
             return (min, max);
         }
 
@@ -474,14 +487,14 @@ public static class CarBinParser
 
         public void Skip(int count)
         {
-            if (count < 0 || _pos + count > _data.Length)
+            if (count < 0 || count > _data.Length - _pos)
                 throw new EndOfStreamException($"CarBin unexpected EOF at {_pos} (+{count} > {_data.Length})");
             _pos += count;
         }
 
         private readonly void Ensure(int count)
         {
-            if (count < 0 || _pos + count > _data.Length)
+            if (count < 0 || count > _data.Length - _pos)
                 throw new EndOfStreamException($"CarBin unexpected EOF at {_pos} (+{count} > {_data.Length})");
         }
     }

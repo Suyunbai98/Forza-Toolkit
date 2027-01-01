@@ -43,7 +43,9 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
     private string _downloadDetail = string.Empty;
     private bool _hasAvailableUpdate;
     private string _availableVersionText = string.Empty;
-    private bool _disposed;
+    private int _checkInFlight;
+    private int _stateEpoch;
+    private volatile bool _disposed;
 
     public UpdateCoordinator(
         UpdateCheckService? checkService = null,
@@ -151,6 +153,8 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
         _ = Task.Run(async () =>
         {
             await Task.Delay(1500).ConfigureAwait(false);
+            if (_disposed || Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart)
+                return;
             try { UpdateHandoffBuilder.CleanupUpdateArtifacts(_resolveAppRoot()); }
             catch (Exception) { /* 静默 */ }
         });
@@ -166,41 +170,57 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
 
     public void ScheduleStartupAutoCheck()
     {
-        if (!SettingsStore.Current.Update.AutoCheckUpdates) return;
+        if (_disposed || !SettingsStore.Current.Update.AutoCheckUpdates) return;
 
-        _autoCheckCts?.Cancel();
+        var prev = Interlocked.Exchange(ref _autoCheckCts, null);
+        try { prev?.Cancel(); } catch { /* 忽略 */ }
+
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _autoCheckCts = cts;
 
         _ = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(3500, cts.Token).ConfigureAwait(false);
-                if (_disposed || cts.IsCancellationRequested) return;
+                await Task.Delay(3500, token).ConfigureAwait(false);
+                if (_disposed || token.IsCancellationRequested) return;
                 if (!SettingsStore.Current.Update.AutoCheckUpdates) return;
-                await CheckForUpdatesAsync(manual: false, cts.Token).ConfigureAwait(false);
+                await CheckForUpdatesAsync(manual: false, token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
                 // 窗口关闭
             }
+            catch (ObjectDisposedException)
+            {
+                // 已释放
+            }
             catch (Exception ex)
             {
                 LogUpdateDiagnostic($"Auto check failed: {ex.Message}");
+            }
+            finally
+            {
+                Interlocked.CompareExchange(ref _autoCheckCts, null, cts);
+                try { cts.Dispose(); } catch { /* 忽略 */ }
             }
         });
     }
 
     public async Task CheckForUpdatesAsync(bool manual, CancellationToken cancellationToken = default)
     {
-        if (Phase is UpdateUiPhase.Checking or UpdateUiPhase.Downloading)
+        if (_disposed || Phase is UpdateUiPhase.Checking or UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart)
+            return;
+        if (Interlocked.CompareExchange(ref _checkInFlight, 1, 0) != 0)
             return;
 
+        var startEpoch = Volatile.Read(ref _stateEpoch);
         if (manual)
         {
             RunOnUi(() =>
             {
+                if (_disposed || Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart) return;
                 Phase = UpdateUiPhase.Checking;
                 StatusText = "正在检查更新…";
             });
@@ -214,7 +234,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
 
             var result = await _checkService.CheckAsync(CurrentVersion, opts, cancellationToken).ConfigureAwait(false);
 
-            RunOnUi(() => ApplyCheckResult(result, manual));
+            RunOnUi(() => ApplyCheckResult(result, manual, startEpoch));
         }
         catch (OperationCanceledException)
         {
@@ -222,6 +242,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
             {
                 RunOnUi(() =>
                 {
+                    if (_disposed || Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart) return;
                     Phase = UpdateUiPhase.Idle;
                     StatusText = string.Empty;
                 });
@@ -234,15 +255,31 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
             {
                 RunOnUi(() =>
                 {
+                    if (_disposed || Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart) return;
+                    AvailableVersionText = string.Empty;
+                    ReleaseNotes = string.Empty;
+                    SourceBadge = string.Empty;
+                    DownloadDetail = ex.Message;
                     Phase = UpdateUiPhase.Error;
                     StatusText = $"检查失败：{ex.Message}";
                 });
             }
         }
+        finally
+        {
+            Interlocked.Exchange(ref _checkInFlight, 0);
+        }
     }
 
-    private void ApplyCheckResult(UpdateCheckResult result, bool manual)
+    private void ApplyCheckResult(UpdateCheckResult result, bool manual, int startEpoch)
     {
+        if (_disposed ||
+            Phase is UpdateUiPhase.Downloading or UpdateUiPhase.ReadyToRestart ||
+            Volatile.Read(ref _stateEpoch) != startEpoch)
+        {
+            return;
+        }
+
         switch (result.Status)
         {
             case UpdateCheckStatus.UpdateAvailable when result.Release is { } release:
@@ -254,6 +291,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
                 AvailableVersionText = release.Version.ToDisplayString();
                 SourceBadge = release.Source == ReleaseSource.GitHub ? "GitHub" : "Gitee";
                 ReleaseNotes = TrimNotes(release.Body);
+                DownloadDetail = string.Empty;
                 HasAvailableUpdate = true;
                 StatusText = $"发现新版本 {release.Version.ToDisplayString()}";
                 Phase = UpdateUiPhase.UpdateAvailable;
@@ -266,6 +304,10 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
                 HasAvailableUpdate = false;
                 if (manual)
                 {
+                    AvailableVersionText = string.Empty;
+                    ReleaseNotes = string.Empty;
+                    SourceBadge = string.Empty;
+                    DownloadDetail = string.Empty;
                     Phase = UpdateUiPhase.UpToDate;
                     StatusText = result.FromCache ? "已是最新版本（缓存）" : "已是最新版本";
                 }
@@ -279,6 +321,12 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
                 LogUpdateDiagnostic($"Update check rate limited: {result.Error}");
                 if (manual)
                 {
+                    _availableRelease = null;
+                    _effectiveStagedDir = null;
+                    AvailableVersionText = string.Empty;
+                    ReleaseNotes = string.Empty;
+                    SourceBadge = string.Empty;
+                    DownloadDetail = string.IsNullOrWhiteSpace(result.Error) ? "接口触发限流，请稍后再试" : result.Error;
                     Phase = UpdateUiPhase.Error;
                     StatusText = "接口触发限流，请稍后再试";
                 }
@@ -288,6 +336,12 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
                 LogUpdateDiagnostic($"Update check failed: {result.Error}");
                 if (manual)
                 {
+                    _availableRelease = null;
+                    _effectiveStagedDir = null;
+                    AvailableVersionText = string.Empty;
+                    ReleaseNotes = string.Empty;
+                    SourceBadge = string.Empty;
+                    DownloadDetail = string.IsNullOrWhiteSpace(result.Error) ? "检查更新失败" : result.Error;
                     Phase = UpdateUiPhase.Error;
                     StatusText = string.IsNullOrWhiteSpace(result.Error) ? "检查更新失败" : $"检查失败：{result.Error}";
                 }
@@ -297,13 +351,17 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
 
     public async Task DownloadUpdateAsync()
     {
-        if (_availableRelease is not { } release || Phase == UpdateUiPhase.Downloading)
+        if (_disposed || _availableRelease is not { } release || Phase == UpdateUiPhase.Downloading)
             return;
 
+        Interlocked.Increment(ref _stateEpoch);
         var appRoot = _resolveAppRoot();
-        _downloadCts?.Cancel();
-        _downloadCts?.Dispose();
+
+        var prev = Interlocked.Exchange(ref _downloadCts, null);
+        try { prev?.Cancel(); } catch { /* 忽略 */ }
+
         var cts = new CancellationTokenSource();
+        var token = cts.Token;
         _downloadCts = cts;
 
         Phase = UpdateUiPhase.Downloading;
@@ -315,7 +373,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
         {
             RunOnUi(() =>
             {
-                if (Phase != UpdateUiPhase.Downloading) return;
+                if (_disposed || Phase != UpdateUiPhase.Downloading) return;
                 SourceBadge = p.Source == ReleaseSource.GitHub ? "GitHub" : "Gitee";
                 if (p.TotalBytes is > 0)
                 {
@@ -333,11 +391,49 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
             });
         });
 
-        var result = await Task.Run(
-            () => _downloadService.DownloadAndStageAsync(release, appRoot, progress, cts.Token));
+        UpdateDownloadResult result;
+        try
+        {
+            result = await Task.Run(
+                () => _downloadService.DownloadAndStageAsync(release, appRoot, progress, token)).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            result = new UpdateDownloadResult(
+                UpdateDownloadStatus.Cancelled,
+                null, null, null, null, release.Source,
+                _manualDownloadUrl,
+                "已取消下载更新。");
+        }
+        catch (ObjectDisposedException)
+        {
+            result = new UpdateDownloadResult(
+                UpdateDownloadStatus.Cancelled,
+                null, null, null, null, release.Source,
+                _manualDownloadUrl,
+                "下载已取消。");
+        }
+        catch (Exception ex)
+        {
+            LogUpdateDiagnostic($"Download error: {ex.Message}");
+            result = new UpdateDownloadResult(
+                UpdateDownloadStatus.Failed,
+                null, null, null, null, release.Source,
+                _manualDownloadUrl,
+                $"更新下载失败：{ex.Message}");
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _downloadCts, null, cts);
+            try { cts.Dispose(); } catch { /* 忽略 */ }
+        }
+
+        if (_disposed) return;
 
         RunOnUi(() =>
         {
+            if (_disposed) return;
+
             if (result.Source is { } src)
                 SourceBadge = src == ReleaseSource.GitHub ? "GitHub" : "Gitee";
 
@@ -348,6 +444,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
             switch (result.Status)
             {
                 case UpdateDownloadStatus.Ready:
+                    Interlocked.Increment(ref _stateEpoch);
                     _effectiveStagedDir = result.EffectiveRootDirectory;
                     DownloadPercent = 100;
                     DownloadDetail = "SHA-256 校验通过，已就绪";
@@ -446,7 +543,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
             foreach (var arg in plan.ArgumentList)
                 psi.ArgumentList.Add(arg);
 
-            Process.Start(psi);
+            using var _ = Process.Start(psi);
             Application.Current?.Shutdown();
             return true;
         }
@@ -475,7 +572,7 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
 
         try
         {
-            Process.Start(new ProcessStartInfo(safeUri!.AbsoluteUri) { UseShellExecute = true });
+            using var _ = Process.Start(new ProcessStartInfo(safeUri!.AbsoluteUri) { UseShellExecute = true });
         }
         catch (Exception ex)
         {
@@ -533,7 +630,8 @@ public sealed class UpdateCoordinator : INotifyPropertyChanged, IDisposable
     public void Dispose()
     {
         _disposed = true;
-        try { _autoCheckCts?.Cancel(); _autoCheckCts?.Dispose(); } catch { /* 忽略 */ }
-        try { _downloadCts?.Cancel(); _downloadCts?.Dispose(); } catch { /* 忽略 */ }
+        // 仅发送取消信号，CTS 由各自任务 finally 块安全 Dispose，消除跨线程 ObjectDisposedException 竞态
+        try { Volatile.Read(ref _autoCheckCts)?.Cancel(); } catch { /* 忽略 */ }
+        try { Volatile.Read(ref _downloadCts)?.Cancel(); } catch { /* 忽略 */ }
     }
 }

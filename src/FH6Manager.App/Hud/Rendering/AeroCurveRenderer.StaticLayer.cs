@@ -18,14 +18,15 @@ public sealed partial class AeroCurveRenderer
             return;
 
         _staticLayer?.Dispose();
-        _cachedBackdrop = clamped;
-        _cachedScaleX = sx;
-        _cachedScaleY = sy;
+        _staticLayer = null;
 
         var w = Math.Max(1, (int)Math.Ceiling(DesignWidth * sx));
         var h = Math.Max(1, (int)Math.Ceiling(DesignHeight * sy));
         using var surface = SKSurface.Create(new SKImageInfo(w, h, SKColorType.Bgra8888, SKAlphaType.Premul));
         if (surface is null) return;
+        _cachedBackdrop = clamped;
+        _cachedScaleX = sx;
+        _cachedScaleY = sy;
         var c = surface.Canvas;
         c.Clear(SKColors.Transparent);
         c.Scale(sx, sy);

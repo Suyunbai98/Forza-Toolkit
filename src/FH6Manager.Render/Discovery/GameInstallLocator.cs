@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using System.Text.RegularExpressions;
+using FH6Manager.Render.IO;
 using Microsoft.Win32;
 
 namespace FH6Manager.Render.Discovery;
@@ -169,7 +170,7 @@ public static partial class GameInstallLocator
     {
         try
         {
-            using var fs = new FileStream(sampleZip, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var fs = SharedFileAccess.OpenRead(sampleZip);
             Span<byte> header = stackalloc byte[4];
             var read = fs.Read(header);
             if (read < 4)

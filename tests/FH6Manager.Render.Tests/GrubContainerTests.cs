@@ -53,4 +53,34 @@ public sealed class GrubContainerTests
     {
         Assert.Throws<FormatException>(() => GrubContainer.Parse(new byte[32]));
     }
+
+    [Fact]
+    public void RejectsOverlappingMetadataExceedingGlobalLimit()
+    {
+        // 1,100 blobs each pointing to the same 500-item metadata table = 550,000 > 500,000
+        const int blobCount = 1_100;
+        const ushort metaCount = 500;
+        var metaOffset = GrubContainer.HeaderBytes + blobCount * GrubContainer.BlobRecordBytes;
+        var totalSize = metaOffset + metaCount * 8;
+        var buf = new byte[totalSize];
+        "burG"u8.CopyTo(buf);
+        buf[4] = 1;
+        buf[5] = 1;
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(8), (uint)metaOffset);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(12), (uint)totalSize);
+        BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(16), (uint)blobCount);
+
+        for (var i = 0; i < blobCount; i++)
+        {
+            var off = GrubContainer.HeaderBytes + i * GrubContainer.BlobRecordBytes;
+            "hseM"u8.CopyTo(buf.AsSpan(off));
+            BinaryPrimitives.WriteUInt16LittleEndian(buf.AsSpan(off + 6), metaCount);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(off + 8), (uint)metaOffset);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(off + 12), 0);
+            BinaryPrimitives.WriteUInt32LittleEndian(buf.AsSpan(off + 16), 0);
+        }
+
+        var ex = Assert.Throws<FormatException>(() => GrubContainer.Parse(buf));
+        Assert.Contains("exceeds limit", ex.Message);
+    }
 }

@@ -275,7 +275,7 @@ public partial class BackupView : UserControl
             Directory.CreateDirectory(_service.Root);
             var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
             psi.ArgumentList.Add(_service.Root);
-            Process.Start(psi);
+            using var _ = Process.Start(psi);
         }
         catch (Exception ex)
         {
@@ -302,9 +302,12 @@ public partial class BackupView : UserControl
 
     private void AppendLog(string message)
     {
+        if (Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished)
+            return;
+
         if (!Dispatcher.CheckAccess())
         {
-            Dispatcher.Invoke(() => AppendLog(message));
+            Dispatcher.BeginInvoke(() => AppendLog(message));
             return;
         }
 

@@ -93,14 +93,14 @@
 
 ## 快速开始（发行包用户）
 
-1. 将发行压缩包 `Forza-Toolkit-v1.1.0-win-x64.zip` 完整解压到任意常规可写目录（支持中文路径；建议避开 OneDrive 与 `Program Files` 等受限目录）。
+1. 将发行压缩包 `Forza-Toolkit-v1.1.1-win-x64.zip` 完整解压到任意常规可写目录（支持中文路径；建议避开 OneDrive 与 `Program Files` 等受限目录）。
 2. 双击根目录的 **`启动 FH6 工具箱.exe`** 即可运行（已自带 .NET 10 运行时，无需额外安装环境）。
 3. 首次启动会在软件目录内自动初始化设置与缩略图缓存；后续版本可直接在「设置 → 软件信息」中一键检查并原地更新。
 
 ### 发行包目录结构
 
 ```text
-Forza-Toolkit-v1.1.0/
+Forza-Toolkit-v1.1.1/
 ├── 启动 FH6 工具箱.exe      # 根目录唯一启动入口（轻量启动器 + 原地热更新执行器）
 ├── 程序/                    # 主程序与自包含运行时（运行后生成 settings.json、cache/thumbs/、cache/render/、cache/webview2/）
 ├── 数据/                    # 车型表（car_ids.json、cars-gitee.json）、轮距规格表（car_wheel_specs.json）、DRS 车辆表
@@ -198,19 +198,19 @@ dotnet run --project src/FH6Manager.Cli -- <command> [options]
 | `src/FH6Manager.App` | `net10.0-windows` | `SkiaSharp 3.119.0`<br/>`Microsoft.Web.WebView2 1.0.3240.44` | WPF 桌面端：虚拟化列表、零 WIC 缩略图管线、WebView2 + Three.js 3D 展厅、一键定位、Skia HUD 渲染器、OBS 推流、主题、热更新协调与崩溃/启动诊断 |
 | `src/FH6Manager.Cli` | `net10.0` | `SkiaSharp 3.119.0` | 命令行运维、批量导入导出、格式转储、版本检查与 3D 资产探针 |
 | `src/FH6Launcher` | `net10.0-windows` | 无第三方依赖 | 发行包根目录单文件裁剪启动器（转发参数拉起 `程序/FH6Manager.exe` 并承担 `--apply-update` 原地原子热更新） |
-| `tests/FH6Manager.Core.Tests` | `net10.0` | `xUnit 2.9.2` | 核心库格式、安全边界、归档限流、备份事务回滚、在线更新协议、遥测与清单解析单元测试（**246 项**） |
-| `tests/FH6Manager.Render.Tests` | `net10.0` | `xUnit 2.9.2` | 3D 车模解析、材质分类、轮毂/卡钳对齐、GLB 导出缓存与双平面贴纸烘焙单元测试（**89 项**） |
-| `tests/FH6Manager.App.Tests` | `net10.0-windows` | `xUnit 2.9.2` | 桌面端 HUD 预设渲染、OBS 推流、虚拟化与缩略图调度、3D 服务租借、设置与诊断日志单元测试（**121 项**） |
+| `tests/FH6Manager.Core.Tests` | `net10.0` | `xUnit 2.9.2` | 核心库格式、安全边界、归档限流、备份事务回滚、在线更新协议、遥测与清单解析单元测试（**265 项**） |
+| `tests/FH6Manager.Render.Tests` | `net10.0` | `xUnit 2.9.2` | 3D 车模解析、材质分类、轮毂/卡钳对齐、GLB 导出缓存与双平面贴纸烘焙单元测试（**94 项**） |
+| `tests/FH6Manager.App.Tests` | `net10.0-windows` | `xUnit 2.9.2` | 桌面端 HUD 预设渲染、OBS 推流、虚拟化与缩略图调度、3D 服务租借、更新协调、设置与诊断日志单元测试（**130 项**） |
 
 ```text
 Forza-Toolkit/
 ├── FH6Manager.slnx              # .NET 10 解决方案
-├── Directory.Build.props        # 统一版本号唯一来源（当前 1.1.0）
+├── Directory.Build.props        # 统一版本号唯一来源（当前 1.1.1）
 ├── Directory.Packages.props     # NuGet 依赖版本唯一集中管理入口
 ├── data/                        # 基础车型表（car_ids / cars-gitee）、轮距规格表（car_wheel_specs）与 DRS 名单
 ├── docs/                        # 架构说明、存档格式笔记、HUD 设计规范、使用说明与开发日志
 ├── scripts/
-│   ├── verify-windows.ps1       # 一键还原、构建、三套测试集（456 项）、CLI 冒烟与双端发布校验脚本
+│   ├── verify-windows.ps1       # 一键还原、构建、三套测试集（489 项）、CLI 冒烟与双端发布校验脚本
 │   └── md2docx.py               # 发行文档生成脚本
 ├── src/                         # Core / Render / App / Cli / FH6Launcher 源码
 └── tests/                       # Core.Tests / Render.Tests / App.Tests 自动化测试及最小化 Fixtures
@@ -230,7 +230,7 @@ Forza-Toolkit/
 # 1. 还原并构建全解决方案
 dotnet build FH6Manager.slnx -c Release
 
-# 2. 运行全部单元测试（Core 246 + Render 89 + App 121 = 456 项）
+# 2. 运行全部单元测试（Core 265 + Render 94 + App 130 = 489 项）
 dotnet test FH6Manager.slnx -c Release
 
 # 3. 执行完整 Windows 构建 + 测试 + CLI 冒烟 + 发布产物校验
@@ -265,7 +265,7 @@ dotnet publish src/FH6Launcher/FH6Launcher.csproj -c Release -r win-x64 `
 | [docs/HUD-DESIGN.md](docs/HUD-DESIGN.md) | HUD 透明窗口机制与渲染架构（附预设细则：[01 竞速经典](docs/HUD-PRESET-01.md) · [02 详实信息](docs/HUD-PRESET-02.md) · [03 现代F1](docs/HUD-PRESET-03.md) · [G 值](docs/HUD-GFORCE.md) · [四轮](docs/HUD-TIRE.md) · [悬挂](docs/HUD-SUSPENSION.md)） |
 | [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) | NuGet 集中版本管理策略、SkiaSharp / WebView2 版本一致性约束与 CI 说明 |
 | [docs/PACKAGING.md](docs/PACKAGING.md) | 仓库洁净度规则、测试 Fixtures 体积约束与正式版打包流程（含 `SHA256SUMS.txt` 规范） |
-| [docs/DEVLOG-ALL.md](docs/DEVLOG-ALL.md) | V0.1 → V1.1.0 全版本演进记录与技术变更摘要（仅保留在源码仓库内） |
+| [docs/DEVLOG-ALL.md](docs/DEVLOG-ALL.md) | V0.1 → V1.1.1 全版本演进记录与技术变更摘要（仅保留在源码仓库内） |
 
 ---
 

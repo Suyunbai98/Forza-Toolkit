@@ -223,7 +223,11 @@ connect();
         try { cts?.Dispose(); } catch { /* 忽略 */ }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        try { _tcpConcurrencyGate.Dispose(); } catch { /* 忽略 */ }
+    }
 
     /// <summary>向指定频道的在线客户端并发广播一帧无损图像；单连接串行写锁保证线程安全，超时/失败客户端自动剔除。</summary>
     public async Task BroadcastAsync(string channel, ReadOnlyMemory<byte> frameBytes, CancellationToken cancellationToken = default)
@@ -262,6 +266,10 @@ connect();
 
             await session.Socket.SendAsync(payload, WebSocketMessageType.Binary, endOfMessage: true, sendCts.Token)
                 .ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!lockTaken && cancellationToken.IsCancellationRequested)
+        {
+            // 等待发送锁时被调用方外部取消，客户端连接本身仍健康，不误剔除
         }
         catch (Exception)
         {

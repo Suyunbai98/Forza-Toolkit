@@ -322,8 +322,75 @@ public sealed class UpdateDownloadServiceTests : IDisposable
     [InlineData("https://evil-github.com/Suyunbai98/Forza-Toolkit/releases/tag/v1.1.0", false)]
     [InlineData("https://github.com/other/repo/releases/tag/v1.1.0", false)]
     [InlineData("https://user:pass@github.com/Suyunbai98/Forza-Toolkit/releases", false)]
+    [InlineData("https://github.com/Suyunbai98/Forza-Toolkit-evil/releases", false)]
+    [InlineData("https://github.com/Suyunbai98/Forza-Toolkit/../other/releases", false)]
+    [InlineData("https://github.com/Suyunbai98/Forza-Toolkit/%2e%2e/other", false)]
     public void ExternalUrlWhitelistChecksHostAndScheme(string url, bool expected)
     {
         Assert.Equal(expected, UpdateHandoffBuilder.IsAllowedExternalUrl(url, out _));
+    }
+
+    [Theory]
+    [InlineData("https://github.com/Suyunbai98/Forza-Toolkit/releases/download/v1.1.0/pkg.zip", true)]
+    [InlineData("https://objects.githubusercontent.com/github-production-release-asset/123/pkg.zip", true)]
+    [InlineData("https://release-assets.githubusercontent.com/123/pkg.zip", true)]
+    [InlineData("https://gitee.com/suyunbai/Forza-Toolkit/releases/download/v1.1.0/pkg.zip", true)]
+    [InlineData("http://objects.githubusercontent.com/123/pkg.zip", false)]
+    [InlineData("https://127.0.0.1/pkg.zip", false)]
+    [InlineData("https://evil.example.com/pkg.zip", false)]
+    [InlineData("https://github.com/Suyunbai98/Forza-Toolkit-fake/pkg.zip", false)]
+    public void DownloadUrlWhitelistValidatesHostSchemeAndPrefix(string url, bool expected)
+    {
+        Assert.Equal(expected, UpdateHandoffBuilder.IsAllowedDownloadUrl(url, out _));
+    }
+
+    [Fact]
+    public async Task RedirectDowngradeToHttpOrUntrustedHostIsRejectedBeforeSending()
+    {
+        var requestedUrls = new List<string>();
+        var http = new HttpClient(new StubHandler((req, _) =>
+        {
+            requestedUrls.Add(req.RequestUri!.AbsoluteUri);
+            var redirect = new HttpResponseMessage(HttpStatusCode.Found);
+            redirect.Headers.Location = new Uri("http://objects.githubusercontent.com/downgraded.txt");
+            return Task.FromResult(redirect);
+        }));
+
+        var gh = MakeRelease(
+            ReleaseSource.GitHub,
+            "https://github.com/Suyunbai98/Forza-Toolkit/releases/download/v1.1.0/pkg.zip",
+            "https://github.com/Suyunbai98/Forza-Toolkit/releases/download/v1.1.0/SHA256SUMS.txt");
+
+        var service = new UpdateDownloadService(http);
+        var result = await service.DownloadAndStageAsync(gh, _appRoot);
+
+        Assert.Equal(UpdateDownloadStatus.VerificationFailed, result.Status);
+        Assert.DoesNotContain(requestedUrls, u => u.StartsWith("http://", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ExtractZipSafelyRestoresEntryTimestamps()
+    {
+        var zipPath = Path.Combine(_appRoot, "stamped.zip");
+        var extractDir = Path.Combine(_appRoot, "extracted");
+        // ZIP DOS 时间戳无时区字段，.NET ZipArchive 按本地时间读写
+        var expectedLocal = new DateTime(2025, 6, 15, 10, 30, 0, DateTimeKind.Local);
+        var expectedUtc = expectedLocal.ToUniversalTime();
+
+        using (var fs = File.Create(zipPath))
+        using (var zip = new ZipArchive(fs, ZipArchiveMode.Create))
+        {
+            var entry = zip.CreateEntry("Forza-Toolkit/数据/cars-gitee.json");
+            entry.LastWriteTime = new DateTimeOffset(expectedLocal);
+            using var w = new StreamWriter(entry.Open());
+            w.Write("{\"fh6\":{}}");
+        }
+
+        UpdateDownloadService.ExtractZipSafely(zipPath, extractDir);
+
+        var outFile = Path.Combine(extractDir, "Forza-Toolkit", "数据", "cars-gitee.json");
+        Assert.True(File.Exists(outFile));
+        var actualUtc = File.GetLastWriteTimeUtc(outFile);
+        Assert.True(Math.Abs((actualUtc - expectedUtc).TotalSeconds) <= 2, $"Expected {expectedUtc:O}, got {actualUtc:O}");
     }
 }

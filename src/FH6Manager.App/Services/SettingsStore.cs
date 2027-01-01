@@ -9,6 +9,7 @@ public sealed class AppSettings
     public const string LiveryDoubleClickView3D = "View3D";
 
     private string _liveryDoubleClickAction = LiveryDoubleClickViewLarge;
+    private int _viewer3DResolution = 2048;
 
     public string Theme { get; set; } = "Dark";
     public bool CompactLiveryBadges { get; set; }
@@ -19,7 +20,11 @@ public sealed class AppSettings
         set => _liveryDoubleClickAction = NormalizeLiveryDoubleClickAction(value);
     }
     public string? GameInstallDirectory { get; set; }
-    public int Viewer3DResolution { get; set; } = 2048;
+    public int Viewer3DResolution
+    {
+        get => _viewer3DResolution;
+        set => _viewer3DResolution = NormalizeViewer3DResolution(value);
+    }
     public HudSettings Hud { get; set; } = new();
     public InGameNavigationSettings InGame { get; set; } = new();
     public UpdateSettings Update { get; set; } = new();
@@ -28,6 +33,13 @@ public sealed class AppSettings
         string.Equals(value?.Trim(), LiveryDoubleClickView3D, StringComparison.OrdinalIgnoreCase)
             ? LiveryDoubleClickView3D
             : LiveryDoubleClickViewLarge;
+
+    public static int NormalizeViewer3DResolution(int value) => value switch
+    {
+        1024 => 1024,
+        4096 => 4096,
+        _ => 2048,
+    };
 }
 
 /// <summary>用户可控的更新偏好（大体积 Release 日志与 ETag 独立存放在 cache/update-cache.json）。</summary>
@@ -98,6 +110,7 @@ public static class SettingsStore
         MigrateLegacySettings();
 
         Current = _file.Load();
+        if (Current.Hud is null) Current.Hud = new HudSettings();
         Current.Hud.MigrateLegacyPresetSettings();
         if (Current.InGame is null) Current.InGame = new InGameNavigationSettings();
         if (Current.Update is null) Current.Update = new UpdateSettings();

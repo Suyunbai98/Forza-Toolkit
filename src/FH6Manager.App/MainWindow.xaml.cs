@@ -428,7 +428,7 @@ public partial class MainWindow : Window
     {
         var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
         psi.ArgumentList.Add(path);
-        Process.Start(psi);
+        using var _ = Process.Start(psi);
     }
 
     private async void OnExportClick(object sender, RoutedEventArgs e)

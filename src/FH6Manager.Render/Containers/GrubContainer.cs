@@ -80,6 +80,8 @@ public sealed class GrubContainer
 {
     public const int HeaderBytes = 20;
     public const int BlobRecordBytes = 24;
+    public const int MaxBlobMetadataCount = 512;
+    public const int MaxTotalMetadataCount = 500_000;
 
     private readonly byte[] _data;
 
@@ -129,6 +131,7 @@ public sealed class GrubContainer
             throw new FormatException($"Invalid burG blob count: {blobCount}.");
 
         var blobs = new List<GrubBlob>((int)blobCount);
+        long totalMeta = 0;
         for (var i = 0; i < blobCount; i++)
         {
             var off = HeaderBytes + i * BlobRecordBytes;
@@ -142,6 +145,13 @@ public sealed class GrubContainer
 
             if ((long)dataOffset + dataSize > data.Length)
                 throw new FormatException($"Blob [{i}] '{tag}' data out of bounds ({dataOffset}+{dataSize} > {data.Length}).");
+
+            if (metaCount > MaxBlobMetadataCount)
+                throw new FormatException($"Blob [{i}] '{tag}' metadata count {metaCount} exceeds limit {MaxBlobMetadataCount}.");
+
+            totalMeta += metaCount;
+            if (totalMeta > MaxTotalMetadataCount)
+                throw new FormatException($"Total burG metadata count {totalMeta} exceeds limit {MaxTotalMetadataCount}.");
 
             var metas = new List<GrubMetadataItem>(metaCount);
             if (metaCount > 0)

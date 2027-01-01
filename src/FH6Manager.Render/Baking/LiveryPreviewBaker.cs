@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using FH6Manager.Core.Thumbnails;
+using FH6Manager.Render.IO;
 using FH6Manager.Render.Livery;
 using FH6Manager.Render.Models;
 using SkiaSharp;
@@ -121,8 +122,13 @@ public static class LiveryPreviewBaker
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var dim = Math.Clamp(size, 256, 4096);
 
-        var hasBodyLayers = HasAnyValidLayers(livery, masks, BodyZones);
-        var hasGlassLayers = HasAnyValidLayers(livery, masks, GlassZones);
+        // 预扁平化 11 个分区一次，避免 HasAnyValidLayers 与 BakePlane 重复 FlattenZone
+        var flattenedZones = new IReadOnlyList<FlattenedLiveryLayer>[LiveryDetailParser.ZoneCount];
+        for (var z = 0; z < LiveryDetailParser.ZoneCount; z++)
+            flattenedZones[z] = livery.FlattenZone(z);
+
+        var hasBodyLayers = HasAnyValidLayers(flattenedZones, masks, BodyZones);
+        var hasGlassLayers = HasAnyValidLayers(flattenedZones, masks, GlassZones);
 
         byte[] bodyPng = [];
         byte[] glassPng = [];
@@ -133,13 +139,13 @@ public static class LiveryPreviewBaker
         if (hasBodyLayers || hasGlassLayers)
         {
             using var zip = !string.IsNullOrWhiteSpace(carZipPath) && File.Exists(carZipPath)
-                ? ZipFile.OpenRead(carZipPath)
+                ? SharedFileAccess.OpenZipRead(carZipPath)
                 : null;
 
             if (hasBodyLayers)
-                bodyPng = BakePlane(livery, masks, vinyls, zip, maskCache, BodyZones, dim, isGlassPlane: false, ref bodyDrawn, ref bodyFallback, cancellationToken);
+                bodyPng = BakePlane(livery, flattenedZones, masks, vinyls, zip, maskCache, BodyZones, dim, isGlassPlane: false, ref bodyDrawn, ref bodyFallback, cancellationToken);
             if (hasGlassLayers)
-                glassPng = BakePlane(livery, masks, vinyls, zip, maskCache, GlassZones, dim, isGlassPlane: true, ref glassDrawn, ref glassFallback, cancellationToken);
+                glassPng = BakePlane(livery, flattenedZones, masks, vinyls, zip, maskCache, GlassZones, dim, isGlassPlane: true, ref glassDrawn, ref glassFallback, cancellationToken);
         }
 
         sw.Stop();
@@ -147,7 +153,7 @@ public static class LiveryPreviewBaker
     }
 
     private static bool HasAnyValidLayers(
-        LiveryDetailDocument livery,
+        IReadOnlyList<FlattenedLiveryLayer>[] flattenedZones,
         LiveryMasksDefinition? masks,
         (int ZoneIndex, string MaskName, string SwatchFile)[] zones)
     {
@@ -155,7 +161,7 @@ public static class LiveryPreviewBaker
         {
             if (masks is not null && masks.TryGetZone(maskName, out var zone) && !zone.Valid)
                 continue;
-            if (livery.FlattenZone(zoneIndex).Count > 0)
+            if (zoneIndex >= 0 && zoneIndex < flattenedZones.Length && flattenedZones[zoneIndex].Count > 0)
                 return true;
         }
         return false;
@@ -163,6 +169,7 @@ public static class LiveryPreviewBaker
 
     private static byte[] BakePlane(
         LiveryDetailDocument livery,
+        IReadOnlyList<FlattenedLiveryLayer>[] flattenedZones,
         LiveryMasksDefinition? masks,
         VinylMeshLibrary? vinyls,
         ZipArchive? carZip,
@@ -208,7 +215,7 @@ public static class LiveryPreviewBaker
             foreach (var (zoneIndex, maskName, swatchFile) in zones)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                var layers = livery.FlattenZone(zoneIndex);
+                var layers = zoneIndex >= 0 && zoneIndex < flattenedZones.Length ? flattenedZones[zoneIndex] : [];
                 if (layers.Count == 0) continue;
 
                 if (masks is not null && masks.TryGetZone(maskName, out var zone) && !zone.Valid)
@@ -375,15 +382,22 @@ public static class LiveryPreviewBaker
                 .PreConcat(SKMatrix.CreateScale(scale, scale));
         }
 
-        var cx = (zone.OriginX + xOffset) * scale;
-        var cy = (512f - zone.OriginY) * scale;
-        var sx = (zone.XScale == 0f ? 1f : zone.XScale) * scale;
-        var sy = (zone.YScale == 0f ? 1f : zone.YScale) * scale;
+        var originX = float.IsFinite(zone.OriginX) ? zone.OriginX : 0f;
+        var originY = float.IsFinite(zone.OriginY) ? zone.OriginY : 0f;
+        var rawSx = float.IsFinite(zone.XScale) && zone.XScale != 0f ? zone.XScale : 1f;
+        var rawSy = float.IsFinite(zone.YScale) && zone.YScale != 0f ? zone.YScale : 1f;
+        var rawRot = float.IsFinite(zone.Rotation) ? zone.Rotation : 0f;
+        var rootRot = float.IsFinite(zoneRootRotationDeg) ? zoneRootRotationDeg : 0f;
+
+        var cx = (originX + xOffset) * scale;
+        var cy = (512f - originY) * scale;
+        var sx = rawSx * scale;
+        var sy = rawSy * scale;
 
         var mat = SKMatrix.CreateTranslation(cx, cy);
         // FH6 的 C_livery 分区根组自身已携带旋转角度，仅当根组角度为 0 时才回退应用 Masks.xml 旋转，避免双重旋转。
-        if (MathF.Abs(zoneRootRotationDeg) < 0.01f && MathF.Abs(zone.Rotation) > 0.01f)
-            mat = mat.PreConcat(SKMatrix.CreateRotationDegrees(-zone.Rotation));
+        if (MathF.Abs(rootRot) < 0.01f && MathF.Abs(rawRot) > 0.01f)
+            mat = mat.PreConcat(SKMatrix.CreateRotationDegrees(-rawRot));
         return mat.PreConcat(SKMatrix.CreateScale(sx, sy));
     }
 
@@ -401,10 +415,13 @@ public static class LiveryPreviewBaker
 
             var srcW = tex.Width;
             var srcH = tex.Height;
-            var cropW = srcW >= 2048 ? 1024 : srcW;
-            var cropX = srcW >= 2048 && isGlassPlane ? 1024 : 0;
+            if (srcW <= 0 || srcH <= 0) return null;
+            var isDualPlane = srcW >= srcH * 2;
+            var cropW = isDualPlane ? srcW / 2 : srcW;
+            var cropX = isDualPlane && isGlassPlane ? cropW : 0;
 
-            var bmp = new SKBitmap(new SKImageInfo(cropW, srcH, SKColorType.Rgba8888, SKAlphaType.Premul));
+            // 使用单通道 Alpha8 + Opaque（既符合 Skia 像素语义又省 4× 内存）
+            var bmp = new SKBitmap(new SKImageInfo(cropW, srcH, SKColorType.Alpha8, SKAlphaType.Opaque));
             try
             {
                 using var pixmap = bmp.PeekPixels();
@@ -414,18 +431,16 @@ public static class LiveryPreviewBaker
                     return null;
                 }
 
-                // 直接零拷贝写入 SKBitmap 原生像素缓冲，消除 4 MB uint[] + 4 MB byte[] LOH 分配。
                 var src = tex.Bgra;
-                var dst = pixmap.GetPixelSpan<uint>();
-                var strideUints = pixmap.RowBytes / 4;
+                var dst = pixmap.GetPixelSpan<byte>();
+                var strideBytes = pixmap.RowBytes;
                 for (var y = 0; y < srcH; y++)
                 {
                     var srcRow = y * srcW;
-                    var dstRow = y * strideUints;
+                    var dstRow = y * strideBytes;
                     for (var x = 0; x < cropW; x++)
                     {
-                        var a = src[(srcRow + cropX + x) * 4 + 2]; // BC4 解码到 RGB 通道
-                        dst[dstRow + x] = ((uint)a << 24) | 0x00FFFFFFu;
+                        dst[dstRow + x] = src[(srcRow + cropX + x) * 4 + 2]; // BC4 解码到 RGB 通道
                     }
                 }
                 bmp.NotifyPixelsChanged();

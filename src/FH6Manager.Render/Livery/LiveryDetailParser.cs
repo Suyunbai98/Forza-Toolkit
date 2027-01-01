@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Numerics;
 using FH6Manager.Core.Codecs;
+using FH6Manager.Render.IO;
 
 namespace FH6Manager.Render.Livery;
 
@@ -75,7 +76,7 @@ public sealed class LiveryDetailDocument
     public required int ArtworkOffset { get; init; }
     public required uint ArtworkSize { get; init; }
     public required int ParsedEndOffset { get; init; }
-    public int ByteDiff => ParsedEndOffset - (ArtworkOffset + (int)ArtworkSize);
+    public long ByteDiff => (long)ParsedEndOffset - ((long)ArtworkOffset + ArtworkSize);
     public required IReadOnlyList<LiveryGroupNode> Zones { get; init; }
     public required IReadOnlyList<uint> StatsCounts { get; init; }
     public required IReadOnlyList<PaintMaterialSlot> PaintSlots { get; init; }
@@ -93,36 +94,68 @@ public sealed class LiveryDetailDocument
         return list;
     }
 
-    private static void FlattenNode(LiveryGroupNode group, Matrix3x2 parent, bool inheritedMask, List<FlattenedLiveryLayer> output)
+    private static void FlattenNode(LiveryGroupNode group, Matrix3x2 parent, bool inheritedMask, List<FlattenedLiveryLayer> output, int depth = 0)
     {
-        var local = BuildAffine(group.PosX, group.PosY, group.ScaleX, group.ScaleY, group.RotationDeg, group.Skew);
+        if (depth > LiveryDetailParser.MaxGroupDepth)
+            return;
+
+        if (!TryBuildAffine(group.PosX, group.PosY, group.ScaleX, group.ScaleY, group.RotationDeg, group.Skew, out var local))
+            return;
+
         var combined = local * parent;
+        if (!IsFiniteMatrix(combined))
+            return;
+
         var mask = inheritedMask || group.IsMaskGroup;
 
         foreach (var child in group.Children)
         {
             if (child is LiveryGroupNode sub)
-                FlattenNode(sub, combined, mask, output);
+                FlattenNode(sub, combined, mask, output, depth + 1);
             else if (child is LiveryLeafLayer leaf)
             {
-                var leafLocal = BuildAffine(leaf.PosX, leaf.PosY, leaf.ScaleX, leaf.ScaleY, leaf.RotationDeg, leaf.Skew);
+                if (!TryBuildAffine(leaf.PosX, leaf.PosY, leaf.ScaleX, leaf.ScaleY, leaf.RotationDeg, leaf.Skew, out var leafLocal))
+                    continue;
+                var leafWorld = leafLocal * combined;
+                if (!IsFiniteMatrix(leafWorld))
+                    continue;
                 // 0x60 遮罩组祖先对全部后代权威生效；组外有彩色叶子可消除含糊的记录级 mask 位。
                 var effectiveMask = mask || (leaf.IsMask && leaf.Color.IsAchromatic);
-                output.Add(new FlattenedLiveryLayer(leaf.ShapeId, leafLocal * combined, leaf.Color, effectiveMask));
+                output.Add(new FlattenedLiveryLayer(leaf.ShapeId, leafWorld, leaf.Color, effectiveMask));
             }
         }
     }
 
-    private static Matrix3x2 BuildAffine(float tx, float ty, float sx, float sy, float rotDeg, float skew)
+    private static bool TryBuildAffine(float tx, float ty, float sx, float sy, float rotDeg, float skew, out Matrix3x2 matrix)
     {
+        if (!float.IsFinite(tx) || !float.IsFinite(ty) ||
+            !float.IsFinite(sx) || !float.IsFinite(sy) ||
+            !float.IsFinite(rotDeg) || !float.IsFinite(skew))
+        {
+            matrix = default;
+            return false;
+        }
+
         // Forza skew 为线性水平错切系数（非弧度），行向量下 S * H = [sx, 0; sy * skew, sy]
         var m = new Matrix3x2(sx, 0f, sy * skew, sy, 0f, 0f);
         var rad = rotDeg * (MathF.PI / 180f);
         if (MathF.Abs(rad) > 1e-6f)
             m *= Matrix3x2.CreateRotation(rad);
         m *= Matrix3x2.CreateTranslation(tx, ty);
-        return m;
+        if (!IsFiniteMatrix(m))
+        {
+            matrix = default;
+            return false;
+        }
+
+        matrix = m;
+        return true;
     }
+
+    private static bool IsFiniteMatrix(in Matrix3x2 m) =>
+        float.IsFinite(m.M11) && float.IsFinite(m.M12) &&
+        float.IsFinite(m.M21) && float.IsFinite(m.M22) &&
+        float.IsFinite(m.M31) && float.IsFinite(m.M32);
 }
 
 /// <summary>
@@ -133,13 +166,14 @@ public static class LiveryDetailParser
 {
     public const int ZoneCount = 11;
     public const int LeafSize = 32;
+    public const int MaxGroupDepth = 64;
 
     private static ReadOnlySpan<byte> GyvlTag => "gyvl"u8;
     private static ReadOnlySpan<byte> YrvlTag => "yrvl"u8;
 
     public static LiveryDetailDocument ParseFile(string path)
     {
-        var fileBytes = File.ReadAllBytes(path);
+        var fileBytes = SharedFileAccess.ReadAllBytes(path);
         if (!LiveryCodec.TryDecodeEnvelope(fileBytes, out var envelope, out var err) || envelope is null)
             throw new FormatException($"无法解压 C_livery：{err}");
 
@@ -162,14 +196,17 @@ public static class LiveryDetailParser
         for (var z = 0; z < ZoneCount; z++)
             zones.Add(ParseGroup(payload, ref pos, ref leafCounter, ref maskCounter, inheritedMask: false));
 
-        // 读取紧随其后的 yrvl 11 分区层数统计表
+        // 读取紧随其后的 yrvl 11 分区层数统计表（使用 64 位偏移防止 artworkSize 溢出）
         var statsCounts = new uint[ZoneCount];
-        var statsOff = gyvl + (int)artworkSize;
-        if (statsOff + 4 + ZoneCount * 4 <= payload.Length &&
-            payload.Slice(statsOff, 4).SequenceEqual(YrvlTag))
+        long statsOffLong = (long)gyvl + artworkSize;
+        if (statsOffLong >= 0 && statsOffLong + 4 + ZoneCount * 4 <= payload.Length)
         {
-            for (var i = 0; i < ZoneCount; i++)
-                statsCounts[i] = BinaryPrimitives.ReadUInt32LittleEndian(payload[(statsOff + 4 + i * 4)..]);
+            var statsOff = (int)statsOffLong;
+            if (payload.Slice(statsOff, 4).SequenceEqual(YrvlTag))
+            {
+                for (var i = 0; i < ZoneCount; i++)
+                    statsCounts[i] = BinaryPrimitives.ReadUInt32LittleEndian(payload[(statsOff + 4 + i * 4)..]);
+            }
         }
 
         // 解析第二个 yrvl 车漆材质槽（best-effort）
@@ -177,9 +214,9 @@ public static class LiveryDetailParser
         RgbaColor? bodyColor = null;
         RgbaColor? bodySecondaryColor = null;
         uint bodyFinishCode = 0u;
-        if (statsOff + 4 <= payload.Length)
+        if (statsOffLong >= 0 && statsOffLong + 4 <= payload.Length)
         {
-            var paintOff = IndexOf(payload, YrvlTag, statsOff + 4);
+            var paintOff = IndexOf(payload, YrvlTag, (int)statsOffLong + 4);
             if (paintOff >= 0)
                 paintSlots = ParsePaintSlots(payload, paintOff, out bodyColor, out bodySecondaryColor, out bodyFinishCode);
         }
@@ -202,8 +239,11 @@ public static class LiveryDetailParser
         };
     }
 
-    private static LiveryGroupNode ParseGroup(ReadOnlySpan<byte> payload, ref int pos, ref int leafCounter, ref int maskCounter, bool inheritedMask)
+    private static LiveryGroupNode ParseGroup(ReadOnlySpan<byte> payload, ref int pos, ref int leafCounter, ref int maskCounter, bool inheritedMask, int depth = 0)
     {
+        if (depth > MaxGroupDepth)
+            throw new FormatException($"涂装组嵌套深度超过上限 ({MaxGroupDepth}) @0x{pos:X}");
+
         if (pos + 23 > payload.Length)
             throw new FormatException($"组头越界 @0x{pos:X}");
 
@@ -257,7 +297,7 @@ public static class LiveryDetailParser
             var isGroup = byteIdx < bitsetLen && (((payload[bitsetStart + byteIdx] >> bitIdx) & 1) != 0);
             if (isGroup)
             {
-                children.Add(ParseGroup(payload, ref pos, ref leafCounter, ref maskCounter, effectiveMaskGroup));
+                children.Add(ParseGroup(payload, ref pos, ref leafCounter, ref maskCounter, effectiveMaskGroup, depth + 1));
             }
             else
             {

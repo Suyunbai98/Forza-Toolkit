@@ -1,7 +1,7 @@
 # FH6 工具箱 · 全版本开发日志
 
-- **最新版本**：V1.1.0
-- **整理日期**：2026-12-31
+- **最新版本**：V1.1.1
+- **整理日期**：2027-01-01
 - **平台**：Windows 10/11 x64 / .NET 10 / WPF + SkiaSharp + WebView2 (Three.js)
 - **定位**：Forza Horizon 6 存档、涂装（含 3D 预览）、调校、备份、在线更新与遥测工具箱
 
@@ -15,7 +15,7 @@
 | FH6Manager.Render | 独立 3D 车模与涂装贴纸烘焙引擎（游戏目录发现、ModelBin/车模 ZIP 解析、轮毂/卡钳对齐、双平面贴纸烘焙、GLB 导出与磁盘缓存） |
 | FH6Manager.App | WPF 桌面端：涂装库（含 WebView2/Three.js 3D 预览展厅）、调校库、备份、遥测 HUD、OBS 浏览器源、设置与原地热更新 |
 | FH6Manager.Cli | 命令行：定位、扫描、导出、回放、车型表更新、在线检查更新与 3D 渲染探针 |
-| FH6Manager.Core.Tests / Render.Tests / App.Tests | xUnit 自动化测试，V1.1.0 共 456 项（Core 246 + Render 89 + App 121） |
+| FH6Manager.Core.Tests / Render.Tests / App.Tests | xUnit 自动化测试，V1.1.1 共 489 项（Core 265 + Render 94 + App 130） |
 
 HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享同一个 UDP 监听器。
 
@@ -48,6 +48,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
 | V1.0.8 | 游戏内涂装定位与已喷涂检测（多账号分桶 + 正向锚点双 GUID）；OBS 浏览器源；便携化存储写回软件目录；全量安全与交互加固 |
 | V1.0.9 | 首次启动缩略图限流、列表虚拟化与整机卡死综合治理；全局 UI 重构（可折叠侧边栏/品牌筛选/DWM 质感）；预设 04「流光弧影」重构回归；OBS 无损 PNG 与 1×/2×/3× 清晰度 |
 | V1.1.0 | 独立 3D 涂装预览展厅（WebView2 + Three.js PBR/PMREM、轮毂卡钳物理对齐、宽体切换、双平面贴纸烘焙、热切换/渐进加载/封面抓拍）；双源在线检查与便携原地热更新（GitHub 主源 + Gitee 保底 + SHA-256 强制校验）；V1.0.10 级并发安全与性能深度加固；涂装卡片双击自定义与容器名快捷链接；发行包精简不再附带开发日志 |
+| V1.1.1 | V1.1.0 全面审查与合并修复专项（Batch A–D）：P0 解析深度/溢出/OOM 防线、热更新 HTTPS 白名单/重定向校验与防变砖 `APPLYING` 事务标记、WebView2 沙盒锁死、更新与缩略图缓存并发竞态治理、`FH6Manager.Render` 全链路共享读、烘焙 `Alpha8` 省 4× 内存与 GLB 指纹升 `v13|`、巨型类 `CarArchiveReader`/`ModelBinParser` 拆分与句柄/死代码清理 |
 
 ---
 
@@ -215,7 +216,7 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
   - 新增纯只读游戏资产发现与解析引擎：自动探测 Steam/Xbox *Forza Horizon 6* 安装目录（支持设置页手动指定），解析本地车模 ZIP、`ModelBin` 网格材质与贴纸矢量库（`VinylMeshLibrary`），新增 `data/car_wheel_specs.json` 轮距与姿态规格表。
   - **轮毂、刹车盘与卡钳物理对齐**：先装配四角轮毂再复用单角 `(SignX, Dx, Dy)` 同步对齐制动盘与卡钳，新增轮辐内缩防穿模约束（`ClampCaliperInsideRimSpokes`）、底盘基准高度防护（兼顾低趴超跑与高底盘越野车）、轮拱顶部最小间隙保护与轴底找平；支持原厂车身与宽体套件实时切换。
   - **PBR 材质与展厅光照升级**：细分 `RimLip` / `RimInner` / `BrakeRotor` / `BrakeCaliper` 材质角色并保护 `BodyPaint` / `BodyLivery` / `Badge` 不被误覆写；升级暗底高反差棚拍 PMREM 环境贴图、轮毂物理材质与径向外向 AO 着色器、全局共享程序化制动盘拉丝纹理、卡钳清漆与轮胎光泽。
-  - **高性能双平面贴纸烘焙与 GLB 管线**：支持 `1024 极速 / 2048 默认 / 4096 高清` 分辨率、多角度视角预设（展厅 3/4 / 前 / 后 / 左 / 右 / 顶）与车型视角记忆、670×376 PNG 一键抓拍封面；引入同车型热切换（跳过 GLB 重载与相机重置）、两阶段渐进式首显（先亮底漆车模再热替换贴纸）、静态子网格按材质合并、单飞锁 `CarModelCache`（指纹升级至 `v11|`）、空平面短路、区域遮罩 LRU 缓存与零拷贝写入（带 `RowBytes` 步幅对齐与 `NotifyPixelsChanged`）、Skia `SKPath` 串行烘焙线程安全保障、引用计数资源租借、WebGL 全槽位显存释放及 0 FPS 空闲按需渲染。
+  - **高性能双平面贴纸烘焙与 GLB 管线**：支持 `1024 极速 / 2048 默认 / 4096 高清` 分辨率、多角度视角预设（展厅 3/4 / 前 / 后 / 左 / 右 / 顶）与车型视角记忆、670×376 PNG 一键抓拍封面；引入同车型热切换（跳过 GLB 重载与相机重置）、两阶段渐进式首显（先亮底漆车模再热替换贴纸）、静态子网格按材质合并、单飞锁 `CarModelCache`（指纹升级至 `v13|`）、空平面短路、区域遮罩 LRU 缓存与零拷贝写入（带 `RowBytes` 步幅对齐与 `NotifyPixelsChanged`）、Skia `SKPath` 串行烘焙线程安全保障、引用计数资源租借、WebGL 全槽位显存释放及 0 FPS 空闲按需渲染。
 - **双源在线检查与纯便携无锁热更新（`FH6Manager.Core.Updates` + `UpdateCoordinator` + `FH6Launcher`）**：
   - 支持启动延迟自动检查与设置页手动检查（GitHub Releases 主源 + Gitee 保底，ETag 增量缓存与限流容错），新增 CLI `check-update` 与 `render` 子命令。
   - 强安全三道防线：强制校验 `SHA256SUMS.txt`、校验 ZIP 魔数与停滞超时、拦截登录墙与 Zip-Slip / 符号链接；暂存与更新器严格留在软件根目录 `.update/`（绝不回退 C 盘、不弹 UAC）。
@@ -229,6 +230,23 @@ HUD 使用透明置顶 WPF 窗口 + SkiaSharp CPU 渲染；多个悬浮窗共享
   - 3D 预览窗口顶栏简化标题显示并修正俯视图朝向。
   - 版本号集中由根目录 `Directory.Build.props` 统一管理为 `1.1.0`；发行包改用规范英文包名 `Forza-Toolkit-v1.1.0-win-x64.zip` 并随包生成 UTF-8 无 BOM `SHA256SUMS.txt`；**自 V1.1.0 起发行包内不再附带开发日志**（仅保留面向用户的使用说明）。
 - 测试：Core 246 + Render 89 + App 121（共 456 项全部通过）。
+
+### V1.1.1
+
+- **Batch A（P0 崩溃/OOM 封堵与安全防变砖红线）**：
+  - `LiveryDetailParser` 增加最大嵌套深度 `MaxGroupDepth = 64`、64 位 `artworkSize` 偏移防溢出与非有限变换节点安全跳过；`GrubContainer.Parse` 增加单 blob（512）与全局（500,000）元数据总量上限防 OOM。
+  - 在线更新加固：`UpdateHandoffBuilder.IsAllowedExternalUrl` / `IsAllowedDownloadUrl` 强校验 HTTPS 白名单与路径边界，`UpdateDownloadService` 禁用自动重定向并逐跳重检（防降级与 SSRF），`ExtractZipSafely` 还原 ZIP 条目时间戳；`UpdateApplier` 新增 `.update\APPLYING` 持久化事务标记、`程序/FH6Manager.exe` 入口校验、软链接跳过、`WaitForProcessExit` Fail-Closed、`WaitForFileUnlock` 纳入 `UnauthorizedAccessException` 重试、`Rollback` 退避重试，同时保留较新的用户 `cars-gitee.json` 与 `car_wheel_specs.json`。
+  - `BackupService.Restore` 隔离 `progress` 回调异常确保事务回滚必达；`BackupView.AppendLog` 改用 `BeginInvoke` + 关闭态守卫；WebView2 沙盒锁死外部导航/拖拽/弹窗/快捷键与非 HTTPS 请求，封面抓拍 dataUrl 限流 16 MB。
+- **Batch B（并发竞态、共享读与显存防漏）**：
+  - `UpdateCoordinator` 消除 CTS 跨线程 `Dispose` 竞态（由任务 `finally` 单一回收），新增检查互斥锁与状态代数防慢返回覆盖；`SettingsView` 更新/清空按钮补齐异常日志兜底。
+  - `ThumbnailCache` 增加 60 秒节流持续容量裁剪与逐文件容错；`ThumbnailCacheWriter` 引入代际号与 `ClearAsync()` 串行清空，彻底消除边滚动边清空缓存竞态。
+  - 新增 `SharedFileAccess` 统一 `FH6Manager.Render` / CLI / 3D 窗全链路共享只读（`FileShare.ReadWrite | FileShare.Delete`）；`CarAssetIndex` 线程安全化；`ModelBinParser` 补齐索引 stride/越界/重复 `MatI` 防线与多 `.materialbin` 优先级判定（`carpaint_secondary` 排除 `badge/emblem/grille`）；`CarArchiveReader` 增补 96 MB Zip-Bomb 限流、大刹车盘 `Math.Clamp` 防崩溃与 XML DTD 禁用；`VinylMeshLibrary` 移除冗余 `SKBitmap` 砍半非托管显存并防构造异常句柄泄漏；3D 窗补齐 WebView2 失败短路、进程级渲染代数与 `?v=` 缓存穿透及 `viewer.js` GLB 失败纹理回收。
+- **Batch C（正确性、内存治理与细节收口）**：
+  - 更新源 Provider 增加 2 MB 限流、HTTPS 终态校验、标签预发布过滤；`AppVersion` 严格遵循 SemVer 2.0.0（拒前导零与非法 `BuildMetadata`）；`UpdateCheckService` 防时钟回拨永久禁检。
+  - `LiveryPreviewBaker` 遮罩改用 `Alpha8`（省 4× 内存）并预扁平化 11 分区；`MeshExporters` 校验负 UV / 空场景、零拷贝写入 BIN 并为玻璃补齐 `alphaMode = "BLEND"`；`CarModelCache` 指纹升级至 `v13|` 并增加 1.5 GB 磁盘 LRU 上限；`Livery3DService` 锁外打开贴纸库、相机记忆防抖落盘与 `InvalidateCarCatalog()` 联动；`viewer.js` 补齐 `webglcontextrestored`、空包围盒、`resize` 与 `captureCover` `try/finally`；`MainWindow.xaml` 长容器名 `ToolTip` 补齐完整路径提示；`ThumbnailLoader` 修正 `burG` 直通 Alpha 预乘。
+- **Batch D（架构重构与技术债清理）**：
+  - `CarArchiveReader` 按职责拆分为 4 个局部类文件（核心装配 / `WheelBrakeAlignment` / `BadgeCompositor` / `XmlAndIo`），`ModelBinParser` 拆分为 2 个局部类文件（结构解析 / `MaterialClassifier`）；删除死方法 `ClampCaliperInsideRimSpokes` 与 `CarAssetIndex.BuildOrLoadCache`；全仓 `Process.Start` 统一 `using` 释放进程句柄。
+- 测试：Core 265 + Render 94 + App 130（共 489 项全部通过）。
 
 ---
 
@@ -254,7 +272,7 @@ FH6工具箱-V1.0.1/
 
 ## 5. 验证与已知限制
 
-- 单元测试：V1.1.0 Core 246/246、Render 89/89、App 121/121（共 456 项全部通过）。
+- 单元测试：V1.1.1 Core 265/265、Render 94/94、App 130/130（共 489 项全部通过）。
 - 单文件发布在「程序/数据」分离结构下实测可启动，车型表 691 条。
 - 已知限制：
   1. DRS 为遥测推断，不是游戏内部标志。

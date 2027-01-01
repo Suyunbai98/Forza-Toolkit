@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 
@@ -67,6 +68,11 @@ public static class MeshExporters
 
     public static void ExportGlb(CarSceneModel scene, string outputPath, int primaryUvChannel = 0, int liveryUvChannel = 3)
     {
+        if (primaryUvChannel < 0)
+            throw new ArgumentOutOfRangeException(nameof(primaryUvChannel), "UV 通道索引不能为负数。");
+        if (liveryUvChannel < 0)
+            throw new ArgumentOutOfRangeException(nameof(liveryUvChannel), "涂装 UV 通道索引不能为负数。");
+
         var dir = Path.GetDirectoryName(outputPath);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
 
@@ -137,6 +143,23 @@ public static class MeshExporters
                 return idx;
             }
 
+            if (role == MaterialRole.Glass)
+            {
+                materials.Add(new
+                {
+                    name = $"{role}_{name}",
+                    pbrMetallicRoughness = new
+                    {
+                        baseColorFactor = DefaultColorForRole(role),
+                        metallicFactor = DefaultMetallicForRole(role),
+                        roughnessFactor = DefaultRoughnessForRole(role),
+                    },
+                    alphaMode = "BLEND",
+                    extras = new { role = role.ToString() },
+                });
+                return idx;
+            }
+
             materials.Add(new
             {
                 name = $"{role}_{name}",
@@ -155,12 +178,11 @@ public static class MeshExporters
         {
             Align4(bin);
             var offset = (int)bin.Position;
-            var bytes = new byte[data.Length * 4];
-            Buffer.BlockCopy(data, 0, bytes, 0, bytes.Length);
-            bin.Write(bytes);
+            var rawBytes = MemoryMarshal.AsBytes(data.AsSpan());
+            bin.Write(rawBytes);
 
             var bvIdx = bufferViews.Count;
-            bufferViews.Add(new { buffer = 0, byteOffset = offset, byteLength = bytes.Length, target });
+            bufferViews.Add(new { buffer = 0, byteOffset = offset, byteLength = rawBytes.Length, target });
 
             var accIdx = accessors.Count;
             var count = data.Length / componentCount;
@@ -176,12 +198,11 @@ public static class MeshExporters
         {
             Align4(bin);
             var offset = (int)bin.Position;
-            var bytes = new byte[indices.Length * 4];
-            Buffer.BlockCopy(indices, 0, bytes, 0, bytes.Length);
-            bin.Write(bytes);
+            var rawBytes = MemoryMarshal.AsBytes(indices.AsSpan());
+            bin.Write(rawBytes);
 
             var bvIdx = bufferViews.Count;
-            bufferViews.Add(new { buffer = 0, byteOffset = offset, byteLength = bytes.Length, target = 34963 });
+            bufferViews.Add(new { buffer = 0, byteOffset = offset, byteLength = rawBytes.Length, target = 34963 });
 
             var accIdx = accessors.Count;
             accessors.Add(new { bufferView = bvIdx, componentType = 5125, count = indices.Length, type = "SCALAR" });
@@ -222,7 +243,7 @@ public static class MeshExporters
             foreach (var mesh in groupMeshes)
             {
                 totalVerts += mesh.Vertices.Length;
-                totalIndices += mesh.Indices.Length;
+                totalIndices += mesh.Indices.Length - (mesh.Indices.Length % 3);
             }
             if (totalVerts == 0 || totalIndices < 3) continue;
 
@@ -273,7 +294,8 @@ public static class MeshExporters
 
                 // X 取反后翻转三角形绕序，保持正面朝外，并叠加当前组的顶点偏移
                 var baseVertex = (uint)vOffset;
-                for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+                var validIdxCount = mesh.Indices.Length - (mesh.Indices.Length % 3);
+                for (var i = 0; i < validIdxCount; i += 3)
                 {
                     indices[iOffset + i + 0] = baseVertex + mesh.Indices[i + 0];
                     indices[iOffset + i + 1] = baseVertex + mesh.Indices[i + 2];
@@ -281,7 +303,7 @@ public static class MeshExporters
                 }
 
                 vOffset += vCount;
-                iOffset += mesh.Indices.Length;
+                iOffset += validIdxCount;
             }
 
             var posAcc = AddAccessorFloatVec(positions, 3, "VEC3", [minX, minY, minZ], [maxX, maxY, maxZ]);
@@ -311,8 +333,12 @@ public static class MeshExporters
             nodes.Add(new { name = groupName, mesh = meshIdx });
         }
 
+        if (nodes.Count == 0)
+            throw new InvalidOperationException("场景中没有可导出的有效子网格。");
+
         Align4(bin);
-        var binBytes = bin.ToArray();
+        var hasBuffer = bin.TryGetBuffer(out var binSeg);
+        var binLen = hasBuffer ? binSeg.Count : (int)bin.Length;
 
         var gltf = new Dictionary<string, object>
         {
@@ -324,7 +350,7 @@ public static class MeshExporters
             ["materials"] = materials,
             ["accessors"] = accessors,
             ["bufferViews"] = bufferViews,
-            ["buffers"] = new[] { new { byteLength = binBytes.Length } },
+            ["buffers"] = new[] { new { byteLength = binLen } },
         };
         if (images.Count > 0)
         {
@@ -336,7 +362,7 @@ public static class MeshExporters
         var jsonBytes = JsonSerializer.SerializeToUtf8Bytes(gltf);
         var jsonPad = (4 - (jsonBytes.Length % 4)) % 4;
         var jsonChunkLen = jsonBytes.Length + jsonPad;
-        var totalLen = 12 + 8 + jsonChunkLen + 8 + binBytes.Length;
+        var totalLen = 12 + 8 + jsonChunkLen + 8 + binLen;
 
         using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
         using var bw = new BinaryWriter(fs);
@@ -350,9 +376,12 @@ public static class MeshExporters
         bw.Write(jsonBytes);
         for (var p = 0; p < jsonPad; p++) bw.Write((byte)0x20);
         // BIN Chunk
-        bw.Write((uint)binBytes.Length);
+        bw.Write((uint)binLen);
         bw.Write(0x004E4942u); // "BIN\0"
-        bw.Write(binBytes);
+        if (hasBuffer)
+            bw.Write(binSeg.Array!, binSeg.Offset, binSeg.Count);
+        else
+            bw.Write(bin.ToArray());
     }
 
     private static void Align4(MemoryStream ms)

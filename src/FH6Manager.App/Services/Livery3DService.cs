@@ -26,6 +26,12 @@ public sealed class Livery3DService
 
     private readonly Dictionary<string, CameraPose> _cameraMemory = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _gate = new();
+    private readonly string _sessionId = Guid.NewGuid().ToString("N")[..6];
+    private int _globalRenderGeneration;
+    private string? _lastLiveBodyFile;
+    private string? _lastLiveGlassFile;
+    private string? _prevLiveBodyFile;
+    private string? _prevLiveGlassFile;
 
     private Livery3DViewerWindow? _window;
     private DispatcherTimer? _disposeTimer;
@@ -39,6 +45,7 @@ public sealed class Livery3DService
     private string? _carIndexDir;
     private CarCatalog? _carCatalog;
     private CarModelCache? _modelCache;
+    private Timer? _cameraSaveTimer;
     private bool _cameraMemoryLoaded;
 
     public string CacheRoot => Path.Combine(AppContext.BaseDirectory, "cache", "render");
@@ -79,6 +86,8 @@ public sealed class Livery3DService
             _ = _window.LoadLiveryAsync(card);
     }
 
+    public int NextRenderGeneration() => Interlocked.Increment(ref _globalRenderGeneration);
+
     public (string? BodyFile, string? GlassFile) WriteLiveTextures(int generation, byte[] bodyPng, byte[] glassPng)
     {
         string? bodyFile = null;
@@ -89,26 +98,40 @@ public sealed class Livery3DService
 
         if (bodyPng.Length > 0)
         {
-            bodyFile = $"body_{generation}.png";
+            bodyFile = $"body_{_sessionId}_{generation}.png";
             WriteAtomic(Path.Combine(LiveCacheDir, bodyFile), bodyPng);
         }
 
         if (glassPng.Length > 0)
         {
-            glassFile = $"glass_{generation}.png";
+            glassFile = $"glass_{_sessionId}_{generation}.png";
             WriteAtomic(Path.Combine(LiveCacheDir, glassFile), glassPng);
         }
 
-        // 仅保留最近 2 代实时烘焙贴图，避免磁盘占用累积
+        HashSet<string> keep;
+        lock (_gate)
+        {
+            _prevLiveBodyFile = _lastLiveBodyFile;
+            _prevLiveGlassFile = _lastLiveGlassFile;
+            _lastLiveBodyFile = bodyFile;
+            _lastLiveGlassFile = glassFile;
+
+            keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (_lastLiveBodyFile is not null) keep.Add(_lastLiveBodyFile);
+            if (_lastLiveGlassFile is not null) keep.Add(_lastLiveGlassFile);
+            if (_prevLiveBodyFile is not null) keep.Add(_prevLiveBodyFile);
+            if (_prevLiveGlassFile is not null) keep.Add(_prevLiveGlassFile);
+        }
+
+        // 仅保留最近 2 代实时烘焙贴图，清理其余所有历史会话或过期世代残留 .png
         if (Directory.Exists(LiveCacheDir))
         {
             try
             {
                 foreach (var file in Directory.EnumerateFiles(LiveCacheDir, "*.png"))
                 {
-                    var stem = Path.GetFileNameWithoutExtension(file);
-                    var us = stem.LastIndexOf('_');
-                    if (us > 0 && int.TryParse(stem[(us + 1)..], out var gen) && gen < generation - 1)
+                    var name = Path.GetFileName(file);
+                    if (!keep.Contains(name))
                     {
                         try { File.Delete(file); } catch (IOException) { } catch (UnauthorizedAccessException) { }
                     }
@@ -160,6 +183,12 @@ public sealed class Livery3DService
             return _carCatalog ??= CarCatalog.LoadDefault();
     }
 
+    public void InvalidateCarCatalog()
+    {
+        lock (_gate)
+            _carCatalog = null;
+    }
+
     public CarModelCache GetModelCache()
     {
         lock (_gate)
@@ -204,29 +233,46 @@ public sealed class Livery3DService
 
     internal ResourceLease<VinylMeshLibrary>? AcquireVinylLibrary(string mediaRoot)
     {
+        lock (_gate)
+        {
+            if (_vinylLibrary is not null && string.Equals(_vinylMediaRoot, mediaRoot, StringComparison.OrdinalIgnoreCase))
+            {
+                var fastLease = _vinylLibrary.TryAcquire();
+                if (fastLease is not null) return fastLease;
+            }
+        }
+
+        // 在锁外执行磁盘 ZIP 打开与索引构建，避免阻塞其它并发调用方
+        var opened = VinylMeshLibrary.TryOpenFromMediaRoot(mediaRoot);
         RefCountedResource<VinylMeshLibrary>? stale = null;
         ResourceLease<VinylMeshLibrary>? lease = null;
+        var disposeOpened = false;
 
         lock (_gate)
         {
             if (_vinylLibrary is not null && string.Equals(_vinylMediaRoot, mediaRoot, StringComparison.OrdinalIgnoreCase))
             {
                 lease = _vinylLibrary.TryAcquire();
-                if (lease is not null) return lease;
+                if (lease is not null)
+                {
+                    disposeOpened = true;
+                }
             }
 
-            stale = _vinylLibrary;
-            _vinylLibrary = null;
-            _vinylMediaRoot = mediaRoot;
-
-            var opened = VinylMeshLibrary.TryOpenFromMediaRoot(mediaRoot);
-            if (opened is not null)
+            if (lease is null)
             {
-                _vinylLibrary = new RefCountedResource<VinylMeshLibrary>(opened);
-                lease = _vinylLibrary.TryAcquire();
+                stale = _vinylLibrary;
+                _vinylLibrary = null;
+                _vinylMediaRoot = mediaRoot;
+                if (opened is not null)
+                {
+                    _vinylLibrary = new RefCountedResource<VinylMeshLibrary>(opened);
+                    lease = _vinylLibrary.TryAcquire();
+                }
             }
         }
 
+        if (disposeOpened) opened?.Dispose();
         stale?.RequestDispose();
         return lease;
     }
@@ -244,26 +290,38 @@ public sealed class Livery3DService
         lock (_gate)
         {
             _cameraMemory[carSlug] = pose;
+            _cameraSaveTimer ??= new Timer(_ => FlushCameraMemory(), null, Timeout.Infinite, Timeout.Infinite);
+            _cameraSaveTimer.Change(400, Timeout.Infinite);
+        }
+    }
+
+    private void FlushCameraMemory()
+    {
+        string json;
+        lock (_gate)
+        {
+            if (_cameraMemory.Count == 0) return;
+            json = JsonSerializer.Serialize(_cameraMemory);
+        }
+
+        try
+        {
+            Directory.CreateDirectory(CacheRoot);
+            var tmp = CameraMemoryPath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
             try
             {
-                Directory.CreateDirectory(CacheRoot);
-                var json = JsonSerializer.Serialize(_cameraMemory);
-                var tmp = CameraMemoryPath + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
-                try
+                File.WriteAllText(tmp, json);
+                File.Move(tmp, CameraMemoryPath, overwrite: true);
+            }
+            finally
+            {
+                if (File.Exists(tmp))
                 {
-                    File.WriteAllText(tmp, json);
-                    File.Move(tmp, CameraMemoryPath, overwrite: true);
-                }
-                finally
-                {
-                    if (File.Exists(tmp))
-                    {
-                        try { File.Delete(tmp); } catch { /* 忽略 */ }
-                    }
+                    try { File.Delete(tmp); } catch { /* 忽略 */ }
                 }
             }
-            catch { /* 忽略 */ }
         }
+        catch { /* 忽略 */ }
     }
 
     private void EnsureCameraMemoryLoaded()
@@ -315,12 +373,24 @@ public sealed class Livery3DService
 
     public void DisposeNow()
     {
-        CancelDelayedDispose();
-        if (_window is not null)
+        var win = _window;
+        _window = null;
+        if (win is not null)
         {
-            try { _window.Close(); } catch { /* 忽略 */ }
-            _window = null;
+            try { win.Close(); } catch { /* 忽略 */ }
         }
+
+        // 在 Close() 之后取消延迟回收计时器，避免 Closed 事件再次拉起游离计时器
+        CancelDelayedDispose();
+
+        Timer? timerToDispose;
+        lock (_gate)
+        {
+            timerToDispose = _cameraSaveTimer;
+            _cameraSaveTimer = null;
+        }
+        try { timerToDispose?.Dispose(); } catch { /* 忽略 */ }
+        FlushCameraMemory();
 
         ReleaseResources();
     }

@@ -6,6 +6,7 @@ using Xunit;
 
 namespace FH6Manager.App.Tests;
 
+[Collection("ThumbnailCache")]
 public sealed class ThumbnailCacheTests
 {
     [Fact]
@@ -85,5 +86,53 @@ public sealed class ThumbnailCacheTests
             try { if (cachePath.Length > 0 && File.Exists(cachePath)) File.Delete(cachePath); } catch { }
             try { Directory.Delete(dir, true); } catch { }
         }
+    }
+
+    [Fact]
+    public void CheckCacheCapacityPrunesOldestFilesBelowTargetLimit()
+    {
+        Assert.True(ThumbnailCache.Enabled);
+        var created = new List<string>();
+        var baseTime = DateTime.UtcNow.AddHours(-2);
+
+        try
+        {
+            for (var i = 0; i < 6; i++)
+            {
+                var path = Path.Combine(ThumbnailCache.Root, $"prune_test_{Guid.NewGuid():N}_{i}.png");
+                File.WriteAllBytes(path, new byte[8 * 1024]);
+                File.SetLastWriteTimeUtc(path, baseTime.AddMinutes(i));
+                created.Add(path);
+            }
+
+            // 触发按容量裁剪：总计 >= 48KB，强制裁剪到 <= 20KB
+            ThumbnailCache.CheckCacheCapacity(force: true, maxBytes: 32 * 1024, pruneToBytes: 20 * 1024);
+
+            var remainingBytes = Directory.GetFiles(ThumbnailCache.Root, "*.png").Sum(f => new FileInfo(f).Length);
+            Assert.True(remainingBytes <= 20 * 1024, $"Expected <= 20KB after prune, got {remainingBytes}");
+        }
+        finally
+        {
+            foreach (var p in created)
+                try { if (File.Exists(p)) File.Delete(p); } catch { }
+        }
+    }
+
+    [Fact]
+    public async Task ClearAsyncInvalidatesConcurrentWritesLeavingZeroPngs()
+    {
+        ThumbnailCacheWriter.ResetForTests();
+        Assert.True(ThumbnailCache.Enabled);
+        await ThumbnailCacheWriter.ClearAsync();
+
+        var pixels = new byte[16 * 16 * 4];
+        for (var i = 0; i < 40; i++)
+            ThumbnailCacheWriter.TryEnqueue($"clear_race_{i}_{Guid.NewGuid():N}", 16, 16, 16 * 4, pixels);
+
+        await ThumbnailCacheWriter.ClearAsync();
+        Assert.True(ThumbnailCacheWriter.WaitUntilIdle(5000));
+
+        var remaining = Directory.GetFiles(ThumbnailCache.Root, "*.png");
+        Assert.Empty(remaining);
     }
 }

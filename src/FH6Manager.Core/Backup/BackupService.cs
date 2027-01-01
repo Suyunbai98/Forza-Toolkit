@@ -365,8 +365,8 @@ public sealed class BackupService
             preRestoreKey = $"{profile.Key}.prerestore-{DateTime.Now:yyyyMMddHHmmss}";
 
         // 恢复前快照当前状态（即使后续回滚失败，也有整包可人工恢复）
-        progress?.Invoke("保存当前状态快照…");
-        var preRestore = Create(profile with { Key = preRestoreKey }, progress).ArchivePath;
+        SafeProgress(progress, "保存当前状态快照…");
+        var preRestore = Create(profile with { Key = preRestoreKey }, msg => SafeProgress(progress, msg)).ArchivePath;
 
         var token = Guid.NewGuid().ToString("N")[..8];
         var staging = Path.Combine(parent, ".fh6restore-" + token + ".staging");
@@ -381,7 +381,7 @@ public sealed class BackupService
 
         try
         {
-            progress?.Invoke("解压到暂存目录并校验…");
+            SafeProgress(progress, "解压到暂存目录并校验…");
             Directory.CreateDirectory(staging);
 
             try
@@ -409,7 +409,7 @@ public sealed class BackupService
             {
                 var deleted = ApplyStaged(manifest, staging, target, rollback, applied, progress);
 
-                progress?.Invoke("比对恢复结果…");
+                SafeProgress(progress, "比对恢复结果…");
                 VerifyTarget(manifest, target);
                 RemoveEmptyDirectories(target);
 
@@ -419,7 +419,7 @@ public sealed class BackupService
             }
             catch (Exception ex)
             {
-                progress?.Invoke("恢复失败，正在回滚…");
+                SafeProgress(progress, "恢复失败，正在回滚…");
                 var rollbackErrors = RollbackChanges(applied);
                 RemoveCreatedEmptyDirectories(target, existingDirs);
 
@@ -437,6 +437,13 @@ public sealed class BackupService
         {
             TryDeleteDirectory(staging);
         }
+    }
+
+    private static void SafeProgress(Action<string>? progress, string message)
+    {
+        if (progress is null) return;
+        try { progress(message); }
+        catch { /* 进度回调绝不得中断备份/回滚事务 */ }
     }
 
     private enum AppliedChangeKind
@@ -479,7 +486,7 @@ public sealed class BackupService
             if (!string.Equals(HashFile(destination), file.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("备份条目哈希不一致：" + relative);
 
-            if (++count % 200 == 0) progress?.Invoke($"校验 {count}/{manifest.Files.Count} 个文件…");
+            if (++count % 200 == 0) SafeProgress(progress, $"校验 {count}/{manifest.Files.Count} 个文件…");
         }
     }
 
@@ -548,7 +555,7 @@ public sealed class BackupService
             }
 
             File.Move(staged, destination);
-            if (applied.Count % 200 == 0) progress?.Invoke($"写入 {applied.Count} 个文件…");
+            if (applied.Count % 200 == 0) SafeProgress(progress, $"写入 {applied.Count} 个文件…");
         }
 
         return deleted;

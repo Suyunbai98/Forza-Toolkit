@@ -451,6 +451,26 @@ public sealed class BackupServiceTests : IDisposable
         Assert.Null(zip.GetEntry("u_test/huge.json"));
     }
 
+    [Fact]
+    public void RestoreRollsBackEvenWhenProgressCallbackThrowsDuringFailure()
+    {
+        _service.Create(_profile);
+
+        var existingFile = Directory.EnumerateFiles(_save, "*", SearchOption.AllDirectories).First();
+        var sentinelContent = "before-failed-restore-" + Guid.NewGuid().ToString("N");
+        File.WriteAllText(existingFile, sentinelContent);
+
+        // 以 FileShare.Read 打开文件：允许 pre-restore 快照读取，但阻止 ApplyStaged 移动覆盖从而触发回滚
+        RestoreResult result;
+        using (new FileStream(existingFile, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            result = _service.Restore(_profile, progress: _ => throw new InvalidOperationException("UI closed"));
+        }
+
+        Assert.Equal(RestoreOutcome.RolledBack, result.Outcome);
+        Assert.Equal(sentinelContent, File.ReadAllText(existingFile));
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { }

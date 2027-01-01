@@ -1,12 +1,15 @@
 using System.Net;
 using System.Net.Http;
+using System.Text;
 using System.Text.Json;
+using FH6Manager.Core.IO;
 
 namespace FH6Manager.Core.Updates;
 
 public sealed class GitHubReleaseProvider : IReleaseProvider
 {
     public const string DefaultEndpoint = "https://api.github.com/repos/Suyunbai98/Forza-Toolkit/releases/latest";
+    private const long MaxApiResponseBytes = 2L * 1024 * 1024;
 
     private readonly HttpClient _http;
     private readonly string _endpoint;
@@ -41,8 +44,12 @@ public sealed class GitHubReleaseProvider : IReleaseProvider
             if (!string.IsNullOrWhiteSpace(etag))
                 request.Headers.TryAddWithoutValidation("If-None-Match", etag);
 
-            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseContentRead, cts.Token)
+            using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cts.Token)
                 .ConfigureAwait(false);
+
+            var finalUri = response.RequestMessage?.RequestUri ?? request.RequestUri;
+            if (finalUri is null || !string.Equals(finalUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: "GitHub 请求被降级为非 HTTPS");
 
             if (response.StatusCode == HttpStatusCode.NotModified)
             {
@@ -66,16 +73,19 @@ public sealed class GitHubReleaseProvider : IReleaseProvider
                     Error: $"GitHub 返回 HTTP {(int)response.StatusCode}");
             }
 
-            var json = await response.Content.ReadAsStringAsync(cts.Token).ConfigureAwait(false);
+            await using var stream = await response.Content.ReadAsStreamAsync(cts.Token).ConfigureAwait(false);
+            using var ms = new MemoryStream();
+            await BoundedStreamCopier.CopyAsync(stream, ms, MaxApiResponseBytes, "GitHub Release JSON", cts.Token).ConfigureAwait(false);
+            var json = Encoding.UTF8.GetString(ms.ToArray());
             var dto = JsonSerializer.Deserialize(json, ReleaseJsonContext.Default.GitHubReleaseDto);
             if (dto is null || string.IsNullOrWhiteSpace(dto.TagName))
                 return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: "GitHub 响应缺少 tag_name");
 
-            if (dto.Draft || dto.PreRelease)
-                return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: "GitHub 最新 Release 为草稿或预发布");
-
             if (!AppVersion.TryParse(dto.TagName, out var version))
                 return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: $"无法解析 GitHub 版本号：{dto.TagName}");
+
+            if (dto.Draft || dto.PreRelease || version.IsPreRelease)
+                return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: "GitHub 最新 Release 为草稿或预发布");
 
             var (pkg, sums) = ReleaseAssetSelector.Select(dto.Assets);
             var htmlUrl = !string.IsNullOrWhiteSpace(dto.HtmlUrl)
@@ -108,7 +118,7 @@ public sealed class GitHubReleaseProvider : IReleaseProvider
         {
             throw;
         }
-        catch (Exception ex) when (ex is HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or IOException or InvalidOperationException)
         {
             return new ProviderFetchOutcome(ProviderFetchStatus.Unavailable, Source, Error: $"GitHub 请求失败：{ex.Message}");
         }
@@ -136,6 +146,16 @@ internal static class SharedHttp
 {
     public static readonly HttpClient Client = new(new SocketsHttpHandler
     {
+        AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
+        PooledConnectionLifetime = TimeSpan.FromMinutes(2),
+    })
+    {
+        Timeout = Timeout.InfiniteTimeSpan,
+    };
+
+    public static readonly HttpClient UpdateClient = new(new SocketsHttpHandler
+    {
+        AllowAutoRedirect = false,
         AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate,
         PooledConnectionLifetime = TimeSpan.FromMinutes(2),
     })

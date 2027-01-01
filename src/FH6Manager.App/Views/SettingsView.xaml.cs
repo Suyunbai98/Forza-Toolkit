@@ -379,13 +379,26 @@ public partial class SettingsView : UserControl
         Directory.CreateDirectory(ThumbnailCache.Root);
         var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
         psi.ArgumentList.Add(ThumbnailCache.Root);
-        Process.Start(psi);
+        using var _ = Process.Start(psi);
     }
 
-    private void OnClearCacheClick(object sender, RoutedEventArgs e)
+    private async void OnClearCacheClick(object sender, RoutedEventArgs e)
     {
-        ThumbnailCache.Clear();
-        Refresh();
+        var btn = sender as Button;
+        if (btn is not null) btn.IsEnabled = false;
+        try
+        {
+            await ThumbnailCacheWriter.ClearAsync();
+            Refresh();
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.TryLog("SettingsView.OnClearCacheClick", ex);
+        }
+        finally
+        {
+            if (btn is not null) btn.IsEnabled = true;
+        }
     }
 
     private void RefreshGameDirText()
@@ -433,12 +446,12 @@ public partial class SettingsView : UserControl
         Directory.CreateDirectory(BackupService.DefaultRoot);
         var psi = new ProcessStartInfo("explorer.exe") { UseShellExecute = false };
         psi.ArgumentList.Add(BackupService.DefaultRoot);
-        Process.Start(psi);
+        using var _ = Process.Start(psi);
     }
 
     private void OnOpenRepoClick(object sender, RoutedEventArgs e)
     {
-        Process.Start(new ProcessStartInfo("https://www.forzacardb.top")
+        using var _ = Process.Start(new ProcessStartInfo("https://www.forzacardb.top")
         {
             UseShellExecute = true,
         });
@@ -520,15 +533,29 @@ public partial class SettingsView : UserControl
 
     private async void OnCheckUpdateClick(object sender, RoutedEventArgs e)
     {
-        if (DataContext is not MainViewModel vm) return;
-        BindUpdateCoordinator(vm.Update);
-        await vm.Update.CheckForUpdatesAsync(manual: true);
+        try
+        {
+            if (DataContext is not MainViewModel vm) return;
+            BindUpdateCoordinator(vm.Update);
+            await vm.Update.CheckForUpdatesAsync(manual: true);
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.TryLog("SettingsView.OnCheckUpdateClick", ex);
+        }
     }
 
     private async void OnDownloadUpdateClick(object sender, RoutedEventArgs e)
     {
-        if (_boundUpdate is null) return;
-        await _boundUpdate.DownloadUpdateAsync();
+        try
+        {
+            if (_boundUpdate is null) return;
+            await _boundUpdate.DownloadUpdateAsync();
+        }
+        catch (Exception ex)
+        {
+            CrashLogger.TryLog("SettingsView.OnDownloadUpdateClick", ex);
+        }
     }
 
     private void OnSkipUpdateClick(object sender, RoutedEventArgs e) =>

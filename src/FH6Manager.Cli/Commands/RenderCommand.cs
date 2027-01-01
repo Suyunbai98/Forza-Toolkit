@@ -2,6 +2,7 @@ using System.IO.Compression;
 using FH6Manager.Core.Cars;
 using FH6Manager.Render.Baking;
 using FH6Manager.Render.Discovery;
+using FH6Manager.Render.IO;
 using FH6Manager.Render.Livery;
 using FH6Manager.Render.Models;
 
@@ -156,7 +157,7 @@ internal static class RenderCommand
                     if (index.TryResolveCarZip(carId, catalog, out var entry) && entry is not null)
                     {
                         carZipPath = entry.ZipPath;
-                        using var zip = ZipFile.OpenRead(entry.ZipPath);
+                        using var zip = SharedFileAccess.OpenZipRead(entry.ZipPath);
                         masks = CarArchiveReader.TryReadMasksXml(zip);
                     }
                 }
@@ -166,8 +167,8 @@ internal static class RenderCommand
             Directory.CreateDirectory(outDir);
             var bodyPath = Path.Combine(outDir, "body.png");
             var glassPath = Path.Combine(outDir, "glass.png");
-            File.WriteAllBytes(bodyPath, baked.BodyPng);
-            File.WriteAllBytes(glassPath, baked.GlassPng);
+            if (baked.BodyPng.Length > 0) File.WriteAllBytes(bodyPath, baked.BodyPng);
+            if (baked.GlassPng.Length > 0) File.WriteAllBytes(glassPath, baked.GlassPng);
 
             Console.WriteLine($"已烘焙 ({baked.Width}x{baked.Height}, {baked.ElapsedMs} ms): {baked.LayersDrawn} 层（回退矩形 {baked.FallbackRects}）");
             Console.WriteLine($"  Body : {bodyPath} ({baked.BodyPng.Length / 1024.0:0.0} KB)");

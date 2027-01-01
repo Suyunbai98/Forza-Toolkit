@@ -696,4 +696,109 @@ public sealed class ModelBinAndExportTests : IDisposable
         matPayload.CopyTo(result, (int)dataOffset);
         return result;
     }
+
+    [Fact]
+    public void RefineRoleByShaderPrioritizesPrimaryOverSecondaryAndExcludesBadgeGrille()
+    {
+        // 多 .materialbin：secondary 出现在前、primary 出现在后 → 应优先判定为 BodyPaint
+        var multiPayload = Encoding.ASCII.GetBytes(
+            "shaders\\carpaint_secondary.materialbin\0shaders\\carpaint.materialbin\0");
+        var multi = ModelBinParser.Parse(BuildSingleMatModelBin("custom_part", multiPayload), "body_a.modelbin");
+        Assert.Equal(MaterialRole.BodyPaint, multi.Materials[0].Role);
+
+        // carpaint_secondary 但材质名为 front_grille / hood_emblem / rear_badge → 排除，不归为 BodyPaint
+        var secPayload = Encoding.ASCII.GetBytes("shaders\\carpaint_secondary.materialbin\0");
+        var grille = ModelBinParser.Parse(BuildSingleMatModelBin("front_grille_trim", secPayload), "bumper_f.modelbin");
+        Assert.NotEqual(MaterialRole.BodyPaint, grille.Materials[0].Role);
+
+        var emblem = ModelBinParser.Parse(BuildSingleMatModelBin("hood_emblem_base", secPayload), "hood_a.modelbin");
+        Assert.NotEqual(MaterialRole.BodyPaint, emblem.Materials[0].Role);
+
+        // 正常外板件使用 carpaint_secondary → 归为 BodyPaint
+        var roof = ModelBinParser.Parse(BuildSingleMatModelBin("roof_panel", secPayload), "body_a.modelbin");
+        Assert.Equal(MaterialRole.BodyPaint, roof.Materials[0].Role);
+    }
+
+    [Fact]
+    public void ParseHandlesInvalidIndexStrideSafelyWithoutCrash()
+    {
+        var modelBin = BuildMinimalTriangleModelBin();
+        // 把 IndB blob 里的 stride 字段（offset +8）篡改为 1（非法 stride）
+        var indbTag = Encoding.ASCII.GetBytes("BdnI");
+        var blobOff = modelBin.AsSpan().IndexOf(indbTag);
+        Assert.True(blobOff >= 20);
+        var dataOff = (int)BinaryPrimitives.ReadUInt32LittleEndian(modelBin.AsSpan(blobOff + 12, 4));
+        BinaryPrimitives.WriteUInt16LittleEndian(modelBin.AsSpan(dataOff + 8, 2), 1);
+
+        var parsed = ModelBinParser.Parse(modelBin, "bad_stride.modelbin");
+        Assert.Empty(parsed.SubMeshes);
+    }
+
+    [Fact]
+    public void ExportGlbRejectsNegativeUvAndEmptySceneAndSetsGlassBlendMode()
+    {
+        var emptyScene = new CarSceneModel
+        {
+            Slug = "empty",
+            ZipPath = "empty.zip",
+            Masks = null,
+            LoadElapsedMs = 0,
+            Parts = [],
+        };
+
+        var tmp = Path.Combine(Path.GetTempPath(), $"fh6_glb_c2_{Guid.NewGuid():N}.glb");
+        try
+        {
+            Assert.Throws<ArgumentOutOfRangeException>(() => MeshExporters.ExportGlb(emptyScene, tmp, primaryUvChannel: -1));
+            Assert.Throws<InvalidOperationException>(() => MeshExporters.ExportGlb(emptyScene, tmp));
+
+            var glassScene = new CarSceneModel
+            {
+                Slug = "glass_test",
+                ZipPath = "glass_test.zip",
+                Masks = null,
+                LoadElapsedMs = 0,
+                Parts =
+                [
+                    new ParsedModelBin
+                    {
+                        SourceName = "glass.modelbin",
+                        GrubVersion = "1.1",
+                        ChunkVersions = new Dictionary<string, string>(),
+                        Materials = [],
+                        SubMeshes =
+                        [
+                            new ParsedSubMesh
+                            {
+                                Name = "windshield",
+                                MaterialId = 0,
+                                MaterialName = "glass_windshield",
+                                MaterialRole = MaterialRole.Glass,
+                                LodStart = 0,
+                                LodEnd = 0,
+                                UvChannelCount = 1,
+                                Vertices =
+                                [
+                                    new DecodedVertex(new Vector3(0, 0, 0), Vector3.UnitY, [Vector2.Zero]),
+                                    new DecodedVertex(new Vector3(1, 0, 0), Vector3.UnitY, [Vector2.UnitX]),
+                                    new DecodedVertex(new Vector3(0, 1, 0), Vector3.UnitY, [Vector2.UnitY]),
+                                ],
+                                Indices = [0, 1, 2],
+                            },
+                        ],
+                    },
+                ],
+            };
+
+            MeshExporters.ExportGlb(glassScene, tmp);
+            var bytes = File.ReadAllBytes(tmp);
+            var jsonLen = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12, 4));
+            var json = Encoding.UTF8.GetString(bytes, 20, jsonLen);
+            Assert.Contains("\"alphaMode\":\"BLEND\"", json);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
 }

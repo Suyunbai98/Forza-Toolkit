@@ -1,7 +1,8 @@
 using System.Buffers.Binary;
+using System.Collections.Concurrent;
 using System.IO.Compression;
-using System.Text.Json;
 using FH6Manager.Core.Cars;
+using FH6Manager.Render.IO;
 
 namespace FH6Manager.Render.Discovery;
 
@@ -14,7 +15,7 @@ public sealed record CarAssetEntry(int CarOrdinal, string Slug, string ZipPath);
 /// </summary>
 public sealed class CarAssetIndex
 {
-    private readonly Dictionary<int, CarAssetEntry> _byOrdinal = new();
+    private readonly ConcurrentDictionary<int, CarAssetEntry> _byOrdinal = new();
     private readonly Dictionary<string, string> _zipBySlug = new(StringComparer.OrdinalIgnoreCase);
 
     public string CarsDirectory { get; }
@@ -60,31 +61,11 @@ public sealed class CarAssetIndex
         return false;
     }
 
-    /// <summary>扫描所有车包的 .carbin 偏移 0x14 提取权威 CarOrdinal（可从缓存加载或重建）。</summary>
-    public int BuildOrLoadCache(string? cacheFilePath = null)
-    {
-        var fingerprint = ComputeDirectoryFingerprint();
-        if (!string.IsNullOrWhiteSpace(cacheFilePath) && TryLoadCache(cacheFilePath, fingerprint))
-            return _byOrdinal.Count;
-
-        foreach (var (slug, zipPath) in _zipBySlug)
-        {
-            var ordinal = TryReadCarOrdinalFromZip(zipPath, slug);
-            if (ordinal is > 0 and < 100_000)
-                _byOrdinal[ordinal.Value] = new CarAssetEntry(ordinal.Value, slug, zipPath);
-        }
-
-        if (!string.IsNullOrWhiteSpace(cacheFilePath))
-            TrySaveCache(cacheFilePath, fingerprint);
-
-        return _byOrdinal.Count;
-    }
-
     public static int? TryReadCarOrdinalFromZip(string zipPath, string? expectedSlug = null)
     {
         try
         {
-            using var archive = ZipFile.OpenRead(zipPath);
+            using var archive = SharedFileAccess.OpenZipRead(zipPath);
             ZipArchiveEntry? carbin = null;
 
             if (!string.IsNullOrWhiteSpace(expectedSlug))
@@ -110,76 +91,10 @@ public sealed class CarAssetIndex
             var ordinal = BinaryPrimitives.ReadUInt32LittleEndian(header[0x14..]);
             return ordinal is > 0 and < 100_000 ? (int)ordinal : null;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
+            System.Diagnostics.Debug.WriteLine($"[CarAssetIndex] TryReadCarOrdinalFromZip({zipPath}): {ex.Message}");
             return null;
-        }
-    }
-
-    private string ComputeDirectoryFingerprint()
-    {
-        long maxTicks = 0;
-        foreach (var zip in _zipBySlug.Values)
-        {
-            try
-            {
-                var ticks = File.GetLastWriteTimeUtc(zip).Ticks;
-                if (ticks > maxTicks) maxTicks = ticks;
-            }
-            catch { /* 忽略 */ }
-        }
-
-        return $"{_zipBySlug.Count}:{maxTicks}";
-    }
-
-    private sealed class CacheModel
-    {
-        public string Fingerprint { get; set; } = string.Empty;
-        public Dictionary<string, string> Ordinals { get; set; } = new();
-    }
-
-    private bool TryLoadCache(string cachePath, string expectedFingerprint)
-    {
-        try
-        {
-            if (!File.Exists(cachePath)) return false;
-            var model = JsonSerializer.Deserialize<CacheModel>(File.ReadAllText(cachePath));
-            if (model is null || model.Fingerprint != expectedFingerprint) return false;
-
-            foreach (var (k, slug) in model.Ordinals)
-            {
-                if (int.TryParse(k, out var ord) && _zipBySlug.TryGetValue(slug, out var zipPath))
-                    _byOrdinal[ord] = new CarAssetEntry(ord, slug, zipPath);
-            }
-
-            return _byOrdinal.Count > 0;
-        }
-        catch
-        {
-            return false;
-        }
-    }
-
-    private void TrySaveCache(string cachePath, string fingerprint)
-    {
-        try
-        {
-            var dir = Path.GetDirectoryName(cachePath);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-            var model = new CacheModel
-            {
-                Fingerprint = fingerprint,
-                Ordinals = _byOrdinal.ToDictionary(kv => kv.Key.ToString(), kv => kv.Value.Slug),
-            };
-            var json = JsonSerializer.Serialize(model, new JsonSerializerOptions { WriteIndented = false });
-            var tmp = cachePath + ".tmp";
-            File.WriteAllText(tmp, json);
-            File.Move(tmp, cachePath, overwrite: true);
-        }
-        catch
-        {
-            // 只读目录或磁盘满时静默忽略
         }
     }
 }

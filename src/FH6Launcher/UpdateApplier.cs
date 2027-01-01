@@ -16,7 +16,15 @@ internal static class UpdateApplier
 
     private const uint MB_ICONERROR = 0x00000010;
     private const string RollbackFailedMarker = "ROLLBACK_FAILED";
+    private const string ApplyingMarker = "APPLYING";
     private const long MinUserCarTableBytes = 10L * 1024;
+
+    private static readonly EnumerationOptions SafeEnumOptions = new()
+    {
+        RecurseSubdirectories = true,
+        IgnoreInaccessible = false,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+    };
 
     private static readonly UTF8Encoding Utf8NoBom = new(false);
 
@@ -59,12 +67,32 @@ internal static class UpdateApplier
             return 11;
         }
 
+        if (!ValidateDirectoryLayout(source, target, backup, out var layoutError))
+        {
+            Log(logPath, $"[ERROR] Invalid update directory layout: {layoutError}");
+            ShowError(opts, $"更新目录参数非法：{layoutError}");
+            return 14;
+        }
+
         var mutexName = BuildMutexName(target);
         using var mutex = new Mutex(initiallyOwned: true, mutexName, out var createdNew);
         if (!createdNew)
         {
             Log(logPath, "[WARN] Another updater instance is already running.");
             return 12;
+        }
+
+        // 检查是否存在未解决的回滚失败或上次中断的事务标记，严禁清空救援备份
+        var rollbackFailedMarkerPath = Path.Combine(target, ".update", RollbackFailedMarker);
+        var applyingMarkerPath = Path.Combine(target, ".update", ApplyingMarker);
+        if (File.Exists(rollbackFailedMarkerPath) ||
+            (File.Exists(applyingMarkerPath) && Directory.Exists(backup) && Directory.EnumerateFileSystemEntries(backup).Any()))
+        {
+            Log(logPath, "[ERROR] Unresolved previous update rollback/applying marker detected; aborting to preserve backup.");
+            ShowError(opts,
+                $"检测到上次更新存在未清理的异常恢复标记，为防止覆盖救援备份已中止本次更新。\n\n" +
+                $"旧版本备份位置：\n{backup}\n\n请确认程序状态正常后手动处理 .update 目录再重试。");
+            return 23;
         }
 
         Log(logPath, $"=== Update Apply Started | TargetVersion={opts.Version} | PID={opts.Pid} ===");
@@ -74,6 +102,22 @@ internal static class UpdateApplier
         {
             ShowError(opts, "主程序未在 15 秒内退出，已取消替换（未改动任何文件）。\n请手动关闭程序后重试。");
             return 13;
+        }
+
+        // 预收集 source 相对路径（跳过软链接）并在修改 target 之前校验关键入口完整性
+        var sourceFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var file in Directory.EnumerateFiles(source, "*", SafeEnumOptions))
+        {
+            var rel = NormalizeRelPath(Path.GetRelativePath(source, file));
+            if (IsProtectedPath(rel)) continue;
+            sourceFiles[rel] = file;
+        }
+
+        if (!sourceFiles.ContainsKey("程序/FH6Manager.exe"))
+        {
+            Log(logPath, $"[ERROR] Source directory missing required entry '程序/FH6Manager.exe': {source}");
+            ShowError(opts, $"更新暂存目录不完整（缺少 程序/FH6Manager.exe），已中止替换（未改动任何文件）。");
+            return 15;
         }
 
         // 2. 执行备份 + 替换（任一步失败立即逆序回滚）
@@ -87,14 +131,8 @@ internal static class UpdateApplier
             }
             Directory.CreateDirectory(backup);
 
-            // 预收集 source 相对路径（规范化为 / 分隔的小写匹配）
-            var sourceFiles = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var file in Directory.EnumerateFiles(source, "*", SearchOption.AllDirectories))
-            {
-                var rel = NormalizeRelPath(Path.GetRelativePath(source, file));
-                if (IsProtectedPath(rel)) continue;
-                sourceFiles[rel] = file;
-            }
+            // 写入持久化事务标记：若中途断电/崩溃，下次绝不覆盖救援备份
+            WriteApplyingMarker(applyingMarkerPath, opts.Version, logPath);
 
             // 2a. 探测即将覆盖的关键文件是否已解锁（应对杀软/资源管理器瞬时占用）
             foreach (var key in new[] { "启动 FH6 工具箱.exe", "程序/FH6Manager.exe", "程序/FH6Manager.dll" })
@@ -128,7 +166,7 @@ internal static class UpdateApplier
                 var managedDir = Path.Combine(target, managed);
                 if (!Directory.Exists(managedDir)) continue;
 
-                foreach (var existing in Directory.EnumerateFiles(managedDir, "*", SearchOption.AllDirectories).ToList())
+                foreach (var existing in Directory.EnumerateFiles(managedDir, "*", SafeEnumOptions).ToList())
                 {
                     var rel = NormalizeRelPath(Path.GetRelativePath(target, existing));
                     if (IsProtectedPath(rel)) continue;
@@ -141,7 +179,7 @@ internal static class UpdateApplier
                 }
             }
 
-            // 2d. 从 source 复制新文件到 target
+            // 2d. 从 source 复制新文件到 target（先登记再写，确保半截文件一定被回滚删除）
             foreach (var (rel, srcFile) in sourceFiles)
             {
                 var dstFile = Path.Combine(target, rel.Replace('/', Path.DirectorySeparatorChar));
@@ -152,10 +190,11 @@ internal static class UpdateApplier
                 if (!string.IsNullOrEmpty(dstDir))
                     EnsureDirectoryTracked(dstDir, target, ops);
 
-                CopyFileWithRetry(srcFile, dstFile, logPath);
                 ops.Add(new AppliedOp(OpKind.CreatedFile, dstFile, null));
+                CopyFileWithRetry(srcFile, dstFile, logPath);
             }
 
+            DeleteApplyingMarker(applyingMarkerPath, logPath);
             Log(logPath, $"[OK] Replaced {sourceFiles.Count} files cleanly.");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
@@ -171,6 +210,7 @@ internal static class UpdateApplier
                 return 21;
             }
 
+            DeleteApplyingMarker(applyingMarkerPath, logPath);
             ShowError(opts,
                 $"更新写入失败，已自动回滚到旧版本：{ex.Message}\n\n详细日志：{logPath}");
             return 20;
@@ -181,6 +221,8 @@ internal static class UpdateApplier
             var rollbackOk = Rollback(ops, logPath);
             if (!rollbackOk)
                 MarkRollbackFailed(target, logPath);
+            else
+                DeleteApplyingMarker(applyingMarkerPath, logPath);
 
             ShowError(opts, $"更新失败{(rollbackOk ? "（已自动回滚）" : "（回滚未完成，请勿删除 .update\\backup）")}：{ex.Message}");
             return 22;
@@ -205,7 +247,7 @@ internal static class UpdateApplier
                         psi.ArgumentList.Add("--updated-to");
                         psi.ArgumentList.Add(opts.Version);
                     }
-                    Process.Start(psi);
+                    using var _ = Process.Start(psi);
                     Log(logPath, $"[OK] Launched updated app: {launchPath}");
                 }
                 catch (Exception ex)
@@ -260,20 +302,91 @@ internal static class UpdateApplier
 
     private static bool ShouldPreserveUserCarTable(string normalizedRelPath, string sourceFile, string targetFile)
     {
-        if (!string.Equals(normalizedRelPath, "数据/cars-gitee.json", StringComparison.OrdinalIgnoreCase))
+        var isCars = string.Equals(normalizedRelPath, "数据/cars-gitee.json", StringComparison.OrdinalIgnoreCase);
+        var isWheelSpecs = string.Equals(normalizedRelPath, "数据/car_wheel_specs.json", StringComparison.OrdinalIgnoreCase);
+        if (!isCars && !isWheelSpecs)
             return false;
 
         try
         {
             var srcInfo = new FileInfo(sourceFile);
             var dstInfo = new FileInfo(targetFile);
+            var minBytes = isCars ? MinUserCarTableBytes : 1L;
             return dstInfo.Exists &&
-                   dstInfo.Length >= MinUserCarTableBytes &&
+                   dstInfo.Length >= minBytes &&
                    dstInfo.LastWriteTimeUtc > srcInfo.LastWriteTimeUtc;
         }
         catch (Exception)
         {
             return false;
+        }
+    }
+
+    private static bool ValidateDirectoryLayout(string source, string target, string backup, out string error)
+    {
+        error = string.Empty;
+        if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "source 与 target 不得为同一目录";
+            return false;
+        }
+
+        if (string.Equals(backup, target, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "backup 与 target 不得为同一目录";
+            return false;
+        }
+
+        if (string.Equals(source, backup, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "source 与 backup 不得为同一目录";
+            return false;
+        }
+
+        var sourcePrefix = source + Path.DirectorySeparatorChar;
+        var backupPrefix = backup + Path.DirectorySeparatorChar;
+        if (target.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "target 不得位于 source 目录内部";
+            return false;
+        }
+
+        if (target.StartsWith(backupPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "target 不得位于 backup 目录内部";
+            return false;
+        }
+
+        if (source.StartsWith(backupPrefix, StringComparison.OrdinalIgnoreCase) ||
+            backup.StartsWith(sourcePrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            error = "source 与 backup 不得互为父子目录";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static void WriteApplyingMarker(string markerPath, string version, string logPath)
+    {
+        var dir = Path.GetDirectoryName(markerPath);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(
+            markerPath,
+            $"version={version}{Environment.NewLine}started={DateTimeOffset.Now:O}{Environment.NewLine}",
+            Utf8NoBom);
+        Log(logPath, $"[TX] Wrote APPLYING marker: {markerPath}");
+    }
+
+    private static void DeleteApplyingMarker(string markerPath, string logPath)
+    {
+        try
+        {
+            if (File.Exists(markerPath)) File.Delete(markerPath);
+        }
+        catch (Exception ex)
+        {
+            Log(logPath, $"[WARN] Failed to delete APPLYING marker: {ex.Message}");
         }
     }
 
@@ -321,8 +434,8 @@ internal static class UpdateApplier
         }
         catch (Exception ex)
         {
-            Log(logPath, $"[WARN] WaitForProcessExit error: {ex.Message}");
-            return true;
+            Log(logPath, $"[ERROR] WaitForProcessExit error (fail-closed): {ex.Message}");
+            return false;
         }
     }
 
@@ -336,13 +449,9 @@ internal static class UpdateApplier
                 using var fs = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
                 return;
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 Thread.Sleep(120);
-            }
-            catch (UnauthorizedAccessException)
-            {
-                return;
             }
         }
 
@@ -410,6 +519,23 @@ internal static class UpdateApplier
         }
     }
 
+    private static void DeleteFileWithRetry(string path, string logPath)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path)) File.Delete(path);
+                return;
+            }
+            catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && attempt < 5)
+            {
+                Log(logPath, $"[RETRY] Delete attempt {attempt} failed for {path}: {ex.Message}");
+                Thread.Sleep(attempt * 150);
+            }
+        }
+    }
+
     private static bool Rollback(List<AppliedOp> ops, string logPath)
     {
         var allOk = true;
@@ -421,17 +547,12 @@ internal static class UpdateApplier
                 switch (op.Kind)
                 {
                     case OpKind.CreatedFile:
-                        if (File.Exists(op.TargetPath)) File.Delete(op.TargetPath);
+                        if (File.Exists(op.TargetPath)) DeleteFileWithRetry(op.TargetPath, logPath);
                         break;
 
                     case OpKind.MovedToBackup:
                         if (op.BackupPath is not null && File.Exists(op.BackupPath))
-                        {
-                            var dir = Path.GetDirectoryName(op.TargetPath);
-                            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-                            if (File.Exists(op.TargetPath)) File.Delete(op.TargetPath);
-                            File.Move(op.BackupPath, op.TargetPath);
-                        }
+                            MoveFileWithRetry(op.BackupPath, op.TargetPath, logPath);
                         break;
 
                     case OpKind.CreatedDir:

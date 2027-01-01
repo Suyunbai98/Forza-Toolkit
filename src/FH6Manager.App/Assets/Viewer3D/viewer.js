@@ -33,10 +33,28 @@ renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.90;
 
+let webglContextLost = false;
+
 canvas.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  showOverlay('WebGL 图形上下文已丢失，请尝试重新打开 3D 预览窗口');
+  webglContextLost = true;
+  if (rafId) {
+    cancelAnimationFrame(rafId);
+    rafId = 0;
+  }
+  showOverlay('WebGL 图形上下文已丢失，正在尝试恢复…');
   postToHost({ type: 'error', message: 'WebGL 上下文丢失' });
+});
+
+canvas.addEventListener('webglcontextrestored', () => {
+  webglContextLost = false;
+  try {
+    scene.environment?.dispose?.();
+    scene.environment = buildStudioEnvironment();
+  } catch (_) { /* 忽略 */ }
+  currentModelUrl = '';
+  requestRender();
+  postToHost({ type: 'contextRestored' });
 });
 
 const scene = new THREE.Scene();
@@ -527,8 +545,6 @@ async function loadScene(payload) {
     currentMatCache
   );
 
-  currentCarSlug = payload.carSlug || '';
-
   // P1 热更新分支：同车型/同套件切换涂装或 P4 二阶段贴图到位时，跳过 GLB 重载与相机重置，仅热替换贴图与车漆材质。
   if (isSameModel) {
     const [bodyTex, glassTex] = await Promise.all([
@@ -546,6 +562,7 @@ async function loadScene(payload) {
     currentGlassTex?.dispose();
     currentBodyTex = bodyTex;
     currentGlassTex = glassTex;
+    currentCarSlug = payload.carSlug || '';
 
     const keepTextures = new Set();
     if (currentBodyTex) keepTextures.add(currentBodyTex);
@@ -582,11 +599,20 @@ async function loadScene(payload) {
 
   showOverlay('正在加载 3D 车模与贴纸…');
 
-  const [bodyTex, glassTex, gltf] = await Promise.all([
+  const [bodyRes, glassRes, gltfRes] = await Promise.allSettled([
     loadTextureSafe(payload.bodyTextureUrl),
     loadTextureSafe(payload.glassTextureUrl),
     gltfLoader.loadAsync(targetModelUrl),
   ]);
+
+  const bodyTex = bodyRes.status === 'fulfilled' ? bodyRes.value : null;
+  const glassTex = glassRes.status === 'fulfilled' ? glassRes.value : null;
+  if (gltfRes.status !== 'fulfilled') {
+    bodyTex?.dispose();
+    glassTex?.dispose();
+    throw gltfRes.reason;
+  }
+  const gltf = gltfRes.value;
 
   if (token !== loadToken) {
     bodyTex?.dispose();
@@ -683,18 +709,20 @@ async function loadScene(payload) {
     disposeMaterial(m, reusedMaps, disposedOrigMats, disposedOrigMaps);
   }
 
-  // 居中并落地
+  // 居中并落地（空包围盒跳过落地偏移）
   const box = new THREE.Box3().setFromObject(root);
-  const center = box.getCenter(new THREE.Vector3());
-  const size = box.getSize(new THREE.Vector3());
-  root.position.set(-center.x, -box.min.y, -center.z);
-  currentCarSize = size;
-
-  shadowPlane.scale.set(Math.max(1, size.x / 2.2), Math.max(1, size.z / 4.4), 1);
+  if (!box.isEmpty()) {
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    root.position.set(-center.x, -box.min.y, -center.z);
+    currentCarSize = size;
+    shadowPlane.scale.set(Math.max(1, size.x / 2.2), Math.max(1, size.z / 4.4), 1);
+  }
 
   scene.add(root);
   currentRoot = root;
   currentModelUrl = targetModelUrl;
+  currentCarSlug = payload.carSlug || '';
   currentMatCache = matCache;
   currentLiveryMeshes = liveryMeshes;
 
@@ -749,6 +777,25 @@ function applyCameraPreset(preset) {
   requestRender();
 }
 
+function clearScene(message) {
+  ++loadToken;
+  if (currentRoot) {
+    scene.remove(currentRoot);
+    disposeObject(currentRoot);
+    currentRoot = null;
+  }
+  currentBodyTex?.dispose();
+  currentGlassTex?.dispose();
+  currentBodyTex = null;
+  currentGlassTex = null;
+  currentModelUrl = '';
+  currentCarSlug = '';
+  currentMatCache = null;
+  currentLiveryMeshes = [];
+  if (message) showOverlay(message);
+  requestRender();
+}
+
 function captureCover670x376() {
   const w = 670;
   const h = 376;
@@ -757,21 +804,24 @@ function captureCover670x376() {
   renderer.getSize(oldSize);
   const oldPixelRatio = renderer.getPixelRatio();
 
-  renderer.setPixelRatio(1);
-  renderer.setSize(w, h, false);
-  camera.aspect = w / h;
-  camera.updateProjectionMatrix();
-  renderer.render(scene, camera);
+  let dataUrl = '';
+  try {
+    renderer.setPixelRatio(1);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    dataUrl = canvas.toDataURL('image/png');
+  } finally {
+    renderer.setPixelRatio(oldPixelRatio);
+    renderer.setSize(oldSize.x, oldSize.y, false);
+    camera.aspect = oldAspect;
+    camera.updateProjectionMatrix();
+    requestRender();
+  }
 
-  const dataUrl = canvas.toDataURL('image/png');
-
-  renderer.setPixelRatio(oldPixelRatio);
-  renderer.setSize(oldSize.x, oldSize.y, false);
-  camera.aspect = oldAspect;
-  camera.updateProjectionMatrix();
-  requestRender();
-
-  postToHost({ type: 'coverCaptured', dataUrl });
+  if (dataUrl)
+    postToHost({ type: 'coverCaptured', dataUrl });
 }
 
 // ---- 防抖保存车型视角 ----
@@ -797,6 +847,7 @@ controls.addEventListener('change', () => {
 });
 
 window.addEventListener('resize', () => {
+  if (window.innerWidth <= 0 || window.innerHeight <= 0) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -820,6 +871,9 @@ window.chrome?.webview?.addEventListener('message', (event) => {
         postToHost({ type: 'error', message: String(err?.message || err) });
       });
       break;
+    case 'clearScene':
+      clearScene(msg.message);
+      break;
     case 'setCameraPreset':
       applyCameraPreset(msg.preset);
       break;
@@ -838,7 +892,7 @@ let needsRender = false;
 
 function renderFrame() {
   rafId = 0;
-  if (document.hidden) {
+  if (webglContextLost || document.hidden) {
     needsRender = true;
     return;
   }

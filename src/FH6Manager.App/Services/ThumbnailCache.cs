@@ -15,10 +15,13 @@ public static class ThumbnailCache
 {
     public const long MaxBytes = 256L * 1024 * 1024;
     private const long PruneToBytes = 200L * 1024 * 1024;
+    private const long PruneCheckIntervalMs = 60_000;
 
     private static readonly object Gate = new();
+    private static readonly object PruneGate = new();
     private static volatile bool _initialized;
     private static bool _enabled;
+    private static long _lastPruneCheckTick;
 
     public static string Root { get; } = Path.Combine(AppContext.BaseDirectory, "cache", "thumbs");
 
@@ -87,6 +90,7 @@ public static class ThumbnailCache
                 File.Move(temp, path, overwrite: true);
             }
 
+            CheckCacheCapacity();
             return path;
         }
         catch (Exception)
@@ -116,6 +120,7 @@ public static class ThumbnailCache
             temp = path + ".tmp-" + Guid.NewGuid().ToString("N")[..6];
             using (var stream = File.Create(temp)) data.SaveTo(stream);
             File.Move(temp, path, overwrite: true);
+            CheckCacheCapacity();
             return path;
         }
         catch (Exception)
@@ -148,12 +153,39 @@ public static class ThumbnailCache
         try
         {
             if (!Directory.Exists(Root)) return;
-            foreach (var file in Directory.GetFiles(Root, "*.png")) File.Delete(file);
+            foreach (var file in Directory.GetFiles(Root, "*.png"))
+            {
+                try { File.Delete(file); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 单个被占用文件不中断整目录清理
+                }
+            }
         }
         catch (Exception)
         {
             // 忽略
         }
+    }
+
+    internal static void CheckCacheCapacity(bool force = false, long maxBytes = MaxBytes, long pruneToBytes = PruneToBytes)
+    {
+        if (!force)
+        {
+            var now = Environment.TickCount64;
+            var last = Volatile.Read(ref _lastPruneCheckTick);
+            if (last != 0 && now - last < PruneCheckIntervalMs)
+                return;
+            if (Interlocked.CompareExchange(ref _lastPruneCheckTick, now, last) != last)
+                return;
+        }
+        else
+        {
+            Volatile.Write(ref _lastPruneCheckTick, Environment.TickCount64);
+        }
+
+        lock (PruneGate)
+            PruneIfNeeded(maxBytes, pruneToBytes);
     }
 
     private static string PathFor(string key) => Path.Combine(Root, key + ".png");
@@ -173,7 +205,7 @@ public static class ThumbnailCache
                 File.WriteAllText(probe, "1");
                 File.Delete(probe);
                 _enabled = true;
-                PruneIfNeeded();
+                CheckCacheCapacity(force: true);
             }
             catch (Exception)
             {
@@ -186,20 +218,29 @@ public static class ThumbnailCache
         }
     }
 
-    private static void PruneIfNeeded()
+    private static void PruneIfNeeded(long maxBytes = MaxBytes, long pruneToBytes = PruneToBytes)
     {
         try
         {
+            if (!Directory.Exists(Root)) return;
             var dir = new DirectoryInfo(Root);
             var files = dir.GetFiles("*.png");
             var total = files.Sum(f => f.Length);
-            if (total <= MaxBytes) return;
+            if (total <= maxBytes) return;
 
-            foreach (var file in files.OrderBy(f => f.LastAccessTimeUtc))
+            foreach (var file in files.OrderBy(f => f.LastWriteTimeUtc))
             {
-                file.Delete();
-                total -= file.Length;
-                if (total <= PruneToBytes) break;
+                try
+                {
+                    var len = file.Length;
+                    file.Delete();
+                    total -= len;
+                    if (total <= pruneToBytes) break;
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    // 跳过当前被占用的缓存文件，继续清理其余旧文件
+                }
             }
         }
         catch (Exception)

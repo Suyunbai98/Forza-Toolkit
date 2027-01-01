@@ -13,6 +13,7 @@ public static class UpdateHandoffBuilder
     public const string UpdaterFileName = "FH6Updater.exe";
     public const string UpdateFolderName = ".update";
     public const string RollbackFailedMarker = "ROLLBACK_FAILED";
+    public const string ApplyingMarker = "APPLYING";
     public const string AppExeRelativePath = @"程序\FH6Manager.exe";
 
     public static string GetUpdateRoot(string appRoot) =>
@@ -27,15 +28,11 @@ public static class UpdateHandoffBuilder
     public static bool IsAllowedExternalUrl(string? url, out Uri? safeUri)
     {
         safeUri = null;
-        if (string.IsNullOrWhiteSpace(url)) return false;
-        if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
-        if (!uri.IsDefaultPort) return false;
+        if (!TryValidateBaseHttpsUri(url, out var uri)) return false;
 
         if (string.Equals(uri.Host, "github.com", StringComparison.OrdinalIgnoreCase))
         {
-            if (uri.AbsolutePath.StartsWith("/Suyunbai98/Forza-Toolkit", StringComparison.OrdinalIgnoreCase))
+            if (MatchesPathPrefix(uri.AbsolutePath, "/Suyunbai98/Forza-Toolkit"))
             {
                 safeUri = uri;
                 return true;
@@ -45,7 +42,7 @@ public static class UpdateHandoffBuilder
 
         if (string.Equals(uri.Host, "gitee.com", StringComparison.OrdinalIgnoreCase))
         {
-            if (uri.AbsolutePath.StartsWith("/suyunbai/Forza-Toolkit", StringComparison.OrdinalIgnoreCase))
+            if (MatchesPathPrefix(uri.AbsolutePath, "/suyunbai/Forza-Toolkit"))
             {
                 safeUri = uri;
                 return true;
@@ -55,6 +52,93 @@ public static class UpdateHandoffBuilder
 
         return false;
     }
+
+    public static bool IsAllowedDownloadUrl(string? url, out Uri? safeUri)
+    {
+        safeUri = null;
+        if (!TryValidateBaseHttpsUri(url, out var uri)) return false;
+
+        var host = uri.Host;
+        if (string.Equals(host, "github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            if (MatchesPathPrefix(uri.AbsolutePath, "/Suyunbai98/Forza-Toolkit"))
+            {
+                safeUri = uri;
+                return true;
+            }
+            return false;
+        }
+
+        if (string.Equals(host, "api.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            if (MatchesPathPrefix(uri.AbsolutePath, "/repos/Suyunbai98/Forza-Toolkit"))
+            {
+                safeUri = uri;
+                return true;
+            }
+            return false;
+        }
+
+        if (string.Equals(host, "objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(host, "release-assets.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".githubusercontent.com", StringComparison.OrdinalIgnoreCase))
+        {
+            safeUri = uri;
+            return true;
+        }
+
+        if (string.Equals(host, "gitee.com", StringComparison.OrdinalIgnoreCase))
+        {
+            if (MatchesPathPrefix(uri.AbsolutePath, "/suyunbai/Forza-Toolkit"))
+            {
+                safeUri = uri;
+                return true;
+            }
+            return false;
+        }
+
+        if (host.EndsWith(".gitee.com", StringComparison.OrdinalIgnoreCase))
+        {
+            safeUri = uri;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TryValidateBaseHttpsUri(string? url, out Uri uri)
+    {
+        uri = null!;
+        if (string.IsNullOrWhiteSpace(url)) return false;
+
+        var raw = url.Trim();
+        if (ContainsPathTraversal(raw)) return false;
+        if (!Uri.TryCreate(raw, UriKind.Absolute, out var parsed)) return false;
+        if (!string.Equals(parsed.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+        if (!string.IsNullOrEmpty(parsed.UserInfo)) return false;
+        if (!parsed.IsDefaultPort) return false;
+
+        string decodedPath;
+        try { decodedPath = Uri.UnescapeDataString(parsed.AbsolutePath); }
+        catch { return false; }
+
+        if (ContainsPathTraversal(parsed.AbsolutePath) || ContainsPathTraversal(decodedPath))
+            return false;
+
+        uri = parsed;
+        return true;
+    }
+
+    private static bool ContainsPathTraversal(string value) =>
+        value.Contains("..", StringComparison.Ordinal) ||
+        value.Contains('\\', StringComparison.Ordinal) ||
+        value.Contains("%2e", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("%2f", StringComparison.OrdinalIgnoreCase) ||
+        value.Contains("%5c", StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesPathPrefix(string path, string prefix) =>
+        string.Equals(path, prefix, StringComparison.OrdinalIgnoreCase) ||
+        path.StartsWith(prefix + "/", StringComparison.OrdinalIgnoreCase);
 
     public static bool IsPortableInstall(string appRoot)
     {
@@ -166,8 +250,9 @@ public static class UpdateHandoffBuilder
         var updateRoot = GetUpdateRoot(appRoot);
         if (!Directory.Exists(updateRoot)) return;
 
-        // 若上次更新回滚失败，严禁删除 backup 救援目录
-        if (File.Exists(Path.Combine(updateRoot, RollbackFailedMarker)))
+        // 若上次更新回滚失败或替换事务意外中断，严禁删除 backup 救援目录
+        if (File.Exists(Path.Combine(updateRoot, RollbackFailedMarker)) ||
+            File.Exists(Path.Combine(updateRoot, ApplyingMarker)))
             return;
 
         try
